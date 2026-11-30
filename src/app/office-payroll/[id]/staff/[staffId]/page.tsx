@@ -90,7 +90,7 @@ function OfficePayrollStaffLinePageInner({
   const listOrApprovalHref = officePayrollReturnHref(fromParam, runId);
   const { toast } = useToast();
   const { currentUser, isLoading: userLoading } = useAppUser();
-  const { payroll } = usePermissions(currentUser);
+  const { payroll, check } = usePermissions(currentUser);
   const firestore = useFirestore();
   const { profile: companyProfile } = useCompanyDocumentProfile();
 
@@ -169,8 +169,13 @@ function OfficePayrollStaffLinePageInner({
       run.status,
     );
 
+  /** สิทธิ์แก้ — ใช้ทั้ง matrix edit_batch และ module edit (เดียวกับหน้ารายละเอียดงวด) */
   const canEditOfficePayroll = Boolean(
-    firestore && currentUser && line && run && payroll('payroll_office', 'edit_batch'),
+    firestore &&
+      currentUser &&
+      line &&
+      run &&
+      (payroll('payroll_office', 'edit_batch') || check('office_payroll', 'edit')),
   );
   const canSaveAdjustments = canEditOfficePayroll && !runBlockedForHrEditBool;
 
@@ -426,9 +431,29 @@ function OfficePayrollStaffLinePageInner({
         </div>
 
         <Card>
-          <CardHeader>
-            <CardTitle>ยอดรายเดือน (งวด internal)</CardTitle>
-            <CardDescription>ฐานและหัก ตามที่คำนวณ/capture บน line</CardDescription>
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between space-y-0">
+            <div className="space-y-1.5">
+              <CardTitle>ยอดรายเดือน (งวด internal)</CardTitle>
+              <CardDescription>ฐานและหัก ตามที่คำนวณ/capture บน line</CardDescription>
+            </div>
+            {canEditOfficePayroll ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="shrink-0"
+                disabled={!canSaveAdjustments}
+                title={
+                  runBlockedForHrEditBool
+                    ? `งวดสถานะ ${run.status} — ส่งกลับเป็น CALCULATED ก่อน`
+                    : 'ดึงเวลาสแกน/OT/ลา แล้วคำนวณใหม่เฉพาะคนนี้'
+                }
+                onClick={() => setRecalcOpen(true)}
+              >
+                <RefreshCw className="h-4 w-4 mr-2" />
+                คำนวณใหม่จากเวลา (คนนี้เท่านั้น)
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent>
             <Table>
