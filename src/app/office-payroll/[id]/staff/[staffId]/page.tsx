@@ -169,9 +169,10 @@ function OfficePayrollStaffLinePageInner({
       run.status,
     );
 
-  const canSaveAdjustments =
-    Boolean(firestore && currentUser && line && run && payroll('payroll_office', 'edit_batch')) &&
-    !runBlockedForHrEditBool;
+  const canEditOfficePayroll = Boolean(
+    firestore && currentUser && line && run && payroll('payroll_office', 'edit_batch'),
+  );
+  const canSaveAdjustments = canEditOfficePayroll && !runBlockedForHrEditBool;
 
   const handleSave = useCallback(async () => {
     if (!firestore || !currentUser || !line || !run || !canSaveAdjustments) return;
@@ -348,11 +349,30 @@ function OfficePayrollStaffLinePageInner({
               </p>
             </div>
           </div>
-          {canSaveAdjustments ? (
-            <Button type="button" variant="secondary" size="sm" onClick={() => setRecalcOpen(true)}>
-              <RefreshCw className="h-4 w-4 mr-2" />
-              คำนวณใหม่จากเวลา (คนนี้เท่านั้น)
-            </Button>
+          {canEditOfficePayroll ? (
+            <div className="flex flex-col items-stretch sm:items-end gap-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={!canSaveAdjustments}
+                title={
+                  runBlockedForHrEditBool
+                    ? `งวดสถานะ ${run.status} — ส่งกลับจากผู้จัดการเป็น CALCULATED ก่อนจึงคำนวณใหม่ได้`
+                    : 'ดึงเวลาสแกน/OT/ลา แล้วคำนวณใหม่เฉพาะคนนี้ (คงรายการปรับยอด HR)'
+                }
+                onClick={() => setRecalcOpen(true)}
+              >
+                <RefreshCw className="h-4 w-4 mr-2" />
+                คำนวณใหม่จากเวลา (คนนี้เท่านั้น)
+              </Button>
+              {runBlockedForHrEditBool ? (
+                <p className="text-[11px] text-amber-700 dark:text-amber-500 max-w-[16rem] text-right leading-snug">
+                  งวด{run.status === 'HR_REVIEW' ? 'รอผู้จัดการอนุมัติ' : `สถานะ ${run.status}`} —
+                  ส่งกลับเป็น CALCULATED ก่อนจึงแก้/คำนวณใหม่ได้
+                </p>
+              ) : null}
+            </div>
           ) : null}
         </div>
 

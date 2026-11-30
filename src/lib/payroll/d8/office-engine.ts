@@ -30,7 +30,12 @@ export type OfficePayrollD8Input = {
 
 /**
  * D8 — คำนวณบรรทัด office แบบ pure (ไม่แตะ Firestore)
- * gross = base + allowance + bonus + OT + other income
+ * gross = base + allowance + bonus + OT + other income + รายรับเพิ่ม HR
+ *
+ * ภงด. โหมด SYSTEM ตามหลักสรรพากร (กลุ่มเงินได้):
+ * - ประจำ (เงินเดือน / เบี้ยเลี้ยงคงที่รายเดือน) → × 12
+ * - ไม่ประจำในเดือนนี้ (OT / โบนัส / ค่าทำงานวันหยุด / เบี้ยขยัน·รายรับเพิ่มที่จ่ายไม่เท่ากันทุกเดือน)
+ *   → บวกเข้าประมาณการปีครั้งเดียว ไม่ × 12
  */
 export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
   grossPay: number;
@@ -40,13 +45,25 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
   netPay: number;
   snapshot: PayrollLineD8Snapshot;
 } {
-  const ot = Number(input.overtimeAmount ?? 0);
-  const other = Number(input.otherIncome ?? 0);
-  const hrAllowanceSum = (input.hrAllowanceItems ?? []).reduce(
-    (s, x) => s + Math.max(0, Number(x.amount) || 0),
-    0,
-  );
-  const grossPay = Math.max(0, input.baseSalary + input.allowance + input.bonus + ot + other + hrAllowanceSum);
+  const ot = Math.max(0, Math.round(Number(input.overtimeAmount ?? 0) * 100) / 100);
+  const other = Math.max(0, Math.round(Number(input.otherIncome ?? 0) * 100) / 100);
+  const bonus = Math.max(0, Math.round(Number(input.bonus ?? 0) * 100) / 100);
+  const baseSalary = Math.max(0, Math.round(Number(input.baseSalary ?? 0) * 100) / 100);
+  const allowance = Math.max(0, Math.round(Number(input.allowance ?? 0) * 100) / 100);
+  const hrAllowanceSum =
+    Math.round(
+      (input.hrAllowanceItems ?? []).reduce((s, x) => s + Math.max(0, Number(x.amount) || 0), 0) * 100,
+    ) / 100;
+  const grossPay =
+    Math.max(0, Math.round((baseSalary + allowance + bonus + ot + other + hrAllowanceSum) * 100) / 100);
+
+  /** ประจำ = เงินเดือน + เบี้ยเลี้ยงคงที่รายเดือน */
+  const regularEarnings = Math.round((baseSalary + allowance) * 100) / 100;
+  /**
+   * ไม่ประจำ = OT + โบนัส + รายได้อื่น (เช่น ทำงานวันหยุด) + รายรับเพิ่ม HR
+   * (เบี้ยขยัน/รายการที่แต่ละเดือนไม่เท่ากัน — บวกเดือนที่มี ไม่เฉลี่ย)
+   */
+  const irregularEarnings = Math.round((ot + bonus + other + hrAllowanceSum) * 100) / 100;
 
   const preStatutoryMap: Record<string, number> = {};
   for (const row of input.preStatutoryDeductions ?? []) {
@@ -56,10 +73,18 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
     preStatutoryMap[code] = (preStatutoryMap[code] ?? 0) + amt;
   }
   const preStatutoryTotal = Object.values(preStatutoryMap).reduce((a, b) => a + b, 0);
-  const statutoryEarningsBase = Math.max(0, Math.round((grossPay - preStatutoryTotal) * 100) / 100);
+  /** หักสาย/ขาด/ลา ไม่จ่าย — ลดฐานเงินเดือนประจำก่อนคิดภาษี */
+  const regularAfterPreStatutory = Math.max(
+    0,
+    Math.round((regularEarnings - preStatutoryTotal) * 100) / 100,
+  );
+  const statutoryEarningsBase = Math.max(
+    0,
+    Math.round((regularAfterPreStatutory + irregularEarnings) * 100) / 100,
+  );
 
   const deductSs = input.deductSocialSecurity !== false;
-  const ssoWageBase = Math.max(0, Math.round(Number(input.baseSalary) * 100) / 100);
+  const ssoWageBase = baseSalary;
   /** ปสง. office — ฐานเงินเดือนอย่างเดียว (ไม่รวม OT / เบี้ยเลี้ยง / หักขาด·สาย·ลา) */
   const ss = deductSs ? socialSecurityFromPolicy(ssoWageBase, input.policies.sso, input.asOfDate) : 0;
   /** กองทุนสงเคราะห์ลูกจ้าง — ฐานเดียวกับ ปสง. office; งวดที่ไม่หัก ปสง. ก็ไม่หักกองทุนนี้ */
@@ -79,12 +104,13 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
     pit = Math.max(0, Math.round((Number(input.pitManualAmountBaht) || 0) * 100) / 100);
     if (pit > statutoryEarningsBase) pit = Math.round(statutoryEarningsBase * 100) / 100;
   } else {
-    const pitMonthlyTaxableAfterSs = Math.max(0, Math.round((statutoryEarningsBase - ss - fund) * 100) / 100);
-    /** OT เป็นรายได้ไม่ประจำ — บวกเข้ารายได้รายปีครั้งเดียว ไม่ annualize × 12 */
-    const irregularOt = Math.max(0, Math.round(ot * 100) / 100);
-    const regularPitMonthly = Math.max(0, Math.round((pitMonthlyTaxableAfterSs - irregularOt) * 100) / 100);
+    /** ฐานประจำหลังหัก ปสง./กองทุน — นำไป × 12 */
+    const regularPitMonthly = Math.max(
+      0,
+      Math.round((regularAfterPreStatutory - ss - fund) * 100) / 100,
+    );
     pit = pitFromPolicy(regularPitMonthly, input.policies.tax, {
-      annualIrregularAddOnBaht: irregularOt > 0 ? irregularOt : undefined,
+      annualIrregularAddOnBaht: irregularEarnings > 0 ? irregularEarnings : undefined,
     });
   }
   const fixed = fixedDeductionsFromPolicy(input.policies.allowanceDeduction);
@@ -110,12 +136,14 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
     asOfDate: input.asOfDate,
     policiesApplied: policiesAppliedList(input.policies),
     earningsComponents: {
-      base: input.baseSalary,
-      allowance: input.allowance,
-      bonus: input.bonus,
+      base: baseSalary,
+      allowance,
+      bonus,
       overtime: ot,
       other_income: other,
       hr_additional_income: hrAllowanceSum,
+      pit_regular_monthly: Math.max(0, Math.round((regularAfterPreStatutory - ss - fund) * 100) / 100),
+      pit_irregular_addon: irregularEarnings,
       ...(preStatutoryTotal > 0 ? { pre_statutory_deductions_total: preStatutoryTotal } : {}),
     },
     gross: grossPay,
