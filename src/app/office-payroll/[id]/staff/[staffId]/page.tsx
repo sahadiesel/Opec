@@ -1,6 +1,5 @@
 'use client';
 
-/** Office staff line — per-person recalc + HR adjustments (deploy via GitHub App Hosting). */
 import { use, useCallback, useEffect, useMemo, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -180,32 +179,48 @@ function OfficePayrollStaffLinePageInner({
   );
   const canSaveAdjustments = canEditOfficePayroll && !runBlockedForHrEditBool;
 
+  const buildHrAdjustmentInput = useCallback(() => {
+    const allowanceItems = allowanceRows
+      .filter((r) => r.label.trim() && Number(r.amount) > 0)
+      .map((r) => ({ label: r.label.trim(), amount: Number(r.amount) }));
+    const deductionItems = deductionRows
+      .filter((r) => r.label.trim() && Number(r.amount) > 0)
+      .map((r) => ({ label: r.label.trim(), amount: Number(r.amount) }));
+    return {
+      allowanceItems,
+      deductionItems,
+      notes: adjNotes.trim() ? adjNotes.trim() : undefined,
+      deductSocialSecurity,
+      pitMode,
+      pitManualPercent:
+        pitMode === 'FLAT_3_PERCENT'
+          ? 3
+          : pitMode === 'MANUAL_PERCENT'
+            ? Number(pitManualPercent) || 0
+            : null,
+      pitManualAmountBaht: pitMode === 'MANUAL_AMOUNT' ? Number(pitManualAmountBaht) || 0 : null,
+    };
+  }, [
+    allowanceRows,
+    deductionRows,
+    adjNotes,
+    deductSocialSecurity,
+    pitMode,
+    pitManualPercent,
+    pitManualAmountBaht,
+  ]);
+
   const handleSave = useCallback(async () => {
     if (!firestore || !currentUser || !line || !run || !canSaveAdjustments) return;
     setSaving(true);
     try {
-      const allowanceItems = allowanceRows
-        .filter((r) => r.label.trim() && Number(r.amount) > 0)
-        .map((r) => ({ label: r.label.trim(), amount: Number(r.amount) }));
-      const deductionItems = deductionRows
-        .filter((r) => r.label.trim() && Number(r.amount) > 0)
-        .map((r) => ({ label: r.label.trim(), amount: Number(r.amount) }));
-
       const svc = new PayrollService(firestore);
-      await svc.applyOfficeLineHrAdjustments(runId, line.id, currentUser as User, {
-        allowanceItems,
-        deductionItems,
-        notes: adjNotes.trim() ? adjNotes.trim() : undefined,
-        deductSocialSecurity,
-        pitMode,
-        pitManualPercent:
-          pitMode === 'FLAT_3_PERCENT'
-            ? 3
-            : pitMode === 'MANUAL_PERCENT'
-              ? Number(pitManualPercent) || 0
-              : null,
-        pitManualAmountBaht: pitMode === 'MANUAL_AMOUNT' ? Number(pitManualAmountBaht) || 0 : null,
-      });
+      await svc.applyOfficeLineHrAdjustments(
+        runId,
+        line.id,
+        currentUser as User,
+        buildHrAdjustmentInput(),
+      );
       toast({
         title: 'บันทึกการปรับยอดแล้ว',
         description:
@@ -227,21 +242,22 @@ function OfficePayrollStaffLinePageInner({
     run,
     runId,
     canSaveAdjustments,
-    allowanceRows,
-    deductionRows,
-    adjNotes,
-    deductSocialSecurity,
-    pitMode,
-    pitManualPercent,
-    pitManualAmountBaht,
+    buildHrAdjustmentInput,
     toast,
   ]);
 
   const handleRecalculateFromAttendance = useCallback(async () => {
-    if (!firestore || !currentUser || !canSaveAdjustments) return;
+    if (!firestore || !currentUser || !line || !canSaveAdjustments) return;
     setRecalcBusy(true);
     try {
       const svc = new PayrollService(firestore);
+      /** บันทึกโหมดภงด./ปสง./รายรับ·หักในฟอร์มก่อน — ไม่เช่นนั้นคำนวณใหม่จะใช้ค่าเก่าในงวด */
+      await svc.applyOfficeLineHrAdjustments(
+        runId,
+        line.id,
+        currentUser as User,
+        buildHrAdjustmentInput(),
+      );
       await svc.recalculateOfficePayrollLinePreserveHrAdjustments(
         runId,
         staffId,
@@ -251,7 +267,7 @@ function OfficePayrollStaffLinePageInner({
       toast({
         title: 'คำนวณใหม่รายคนแล้ว',
         description:
-          'ดึงเวลาสแกน / OT / ลา ณ ปัจจุบัน แล้วคำนวณฐาน·หักสาย·ภงด.·ปสง. ใหม่ — รายรับเพิ่ม หักเพิ่ม และการตั้งค่า ปสง./ภงด. ที่บันทึกไว้ยังคงอยู่ (คนอื่นในงวดไม่เปลี่ยน)',
+          'บันทึกการตั้งค่าภงด./ปสง./รายรับ·หักจากฟอร์ม แล้วดึงเวลาสแกน / OT / ลา ณ ปัจจุบัน คำนวณฐาน·หักสาย·ภงด.·ปสง. ใหม่ (คนอื่นในงวดไม่เปลี่ยน)',
       });
       router.refresh();
     } catch (e) {
@@ -263,7 +279,17 @@ function OfficePayrollStaffLinePageInner({
     } finally {
       setRecalcBusy(false);
     }
-  }, [firestore, currentUser, canSaveAdjustments, runId, staffId, toast, router]);
+  }, [
+    firestore,
+    currentUser,
+    line,
+    canSaveAdjustments,
+    runId,
+    staffId,
+    buildHrAdjustmentInput,
+    toast,
+    router,
+  ]);
 
   const slipModel = useMemo(
     () => (line && run ? buildPayslipFromOfficeLine(line, run, companyProfile ?? undefined) : null),
@@ -342,44 +368,17 @@ function OfficePayrollStaffLinePageInner({
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="max-w-4xl mx-auto space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-4">
-            <Button variant="ghost" size="icon" onClick={() => router.push(runBackHref)} aria-label="กลับงวด">
-              <ArrowLeft className="h-5 w-5" />
-            </Button>
-            <div>
-              <PayrollScopeTag scope="office" showHint={false} />
-              <h1 className="text-xl font-bold">รายละเอียดจ่ายเงินพนักงาน (รายคน)</h1>
-              <p className="text-sm text-muted-foreground font-mono">
-                {run.payrollRunNo} · {formatPayrollYearMonthMmYyyyThaiBE(run.payrollMonth)}
-              </p>
-            </div>
+        <div className="flex flex-wrap items-center gap-4">
+          <Button variant="ghost" size="icon" onClick={() => router.push(runBackHref)} aria-label="กลับงวด">
+            <ArrowLeft className="h-5 w-5" />
+          </Button>
+          <div>
+            <PayrollScopeTag scope="office" showHint={false} />
+            <h1 className="text-xl font-bold">รายละเอียดจ่ายเงินพนักงาน (รายคน)</h1>
+            <p className="text-sm text-muted-foreground font-mono">
+              {run.payrollRunNo} · {formatPayrollYearMonthMmYyyyThaiBE(run.payrollMonth)}
+            </p>
           </div>
-          {canEditOfficePayroll ? (
-            <div className="flex flex-col items-stretch sm:items-end gap-1">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={!canSaveAdjustments}
-                title={
-                  runBlockedForHrEditBool
-                    ? `งวดสถานะ ${run.status} — ส่งกลับจากผู้จัดการเป็น CALCULATED ก่อนจึงคำนวณใหม่ได้`
-                    : 'ดึงเวลาสแกน/OT/ลา แล้วคำนวณใหม่เฉพาะคนนี้ (คงรายการปรับยอด HR)'
-                }
-                onClick={() => setRecalcOpen(true)}
-              >
-                <RefreshCw className="h-4 w-4 mr-2" />
-                คำนวณใหม่จากเวลา (คนนี้เท่านั้น)
-              </Button>
-              {runBlockedForHrEditBool ? (
-                <p className="text-[11px] text-amber-700 dark:text-amber-500 max-w-[16rem] text-right leading-snug">
-                  งวด{run.status === 'HR_REVIEW' ? 'รอผู้จัดการอนุมัติ' : `สถานะ ${run.status}`} —
-                  ส่งกลับเป็น CALCULATED ก่อนจึงแก้/คำนวณใหม่ได้
-                </p>
-              ) : null}
-            </div>
-          ) : null}
         </div>
 
         {isLocked && (
@@ -438,22 +437,29 @@ function OfficePayrollStaffLinePageInner({
               <CardDescription>ฐานและหัก ตามที่คำนวณ/capture บน line</CardDescription>
             </div>
             {canEditOfficePayroll ? (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                className="shrink-0"
-                disabled={!canSaveAdjustments}
-                title={
-                  runBlockedForHrEditBool
-                    ? `งวดสถานะ ${run.status} — ส่งกลับเป็น CALCULATED ก่อน`
-                    : 'ดึงเวลาสแกน/OT/ลา แล้วคำนวณใหม่เฉพาะคนนี้'
-                }
-                onClick={() => setRecalcOpen(true)}
-              >
-                <RefreshCw className="h-4 w-4 mr-2" />
-                คำนวณใหม่จากเวลา (คนนี้เท่านั้น)
-              </Button>
+              <div className="flex flex-col items-stretch sm:items-end gap-1 shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={!canSaveAdjustments}
+                  title={
+                    runBlockedForHrEditBool
+                      ? `งวดสถานะ ${run.status} — ส่งกลับเป็น CALCULATED ก่อน`
+                      : 'ดึงเวลาสแกน/OT/ลา แล้วคำนวณใหม่เฉพาะคนนี้'
+                  }
+                  onClick={() => setRecalcOpen(true)}
+                >
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  คำนวณใหม่จากเวลา (คนนี้เท่านั้น)
+                </Button>
+                {runBlockedForHrEditBool ? (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-500 max-w-[16rem] sm:text-right leading-snug">
+                    งวด{run.status === 'HR_REVIEW' ? 'รอผู้จัดการอนุมัติ' : `สถานะ ${run.status}`} —
+                    ส่งกลับเป็น CALCULATED ก่อนจึงแก้/คำนวณใหม่ได้
+                  </p>
+                ) : null}
+              </div>
             ) : null}
           </CardHeader>
           <CardContent>
@@ -535,6 +541,25 @@ function OfficePayrollStaffLinePageInner({
                   ))}
                 </ul>
               ) : null}
+              {snap.earningsComponents?.pit_monthly_base_after_ss != null ? (
+                <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1">
+                  <p className="font-medium text-foreground">ฐานภงด. (โหมดระบบ = HR Settings)</p>
+                  <div className="flex justify-between gap-4">
+                    <span className="text-muted-foreground">รายเดือนหลังหัก ปสง. (นำไป ×12)</span>
+                    <span className="tabular-nums">
+                      ฿{Number(snap.earningsComponents.pit_monthly_base_after_ss).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-muted-foreground pt-1">
+                    โหมดที่บันทึก: {line.hrLineAdjustments?.pitMode ?? 'SYSTEM'}
+                    {line.hrLineAdjustments?.pitMode === 'FLAT_3_PERCENT'
+                      ? ' (หัก 3%)'
+                      : line.hrLineAdjustments?.pitMode === 'NONE'
+                        ? ' (ไม่หัก)'
+                        : ''}
+                  </p>
+                </div>
+              ) : null}
               {snap.deductions && Object.keys(snap.deductions).length > 0 ? (
                 <div>
                   <p className="font-medium mb-1">รายการหัก (ใน snapshot):</p>
@@ -564,7 +589,8 @@ function OfficePayrollStaffLinePageInner({
           <CardHeader>
             <CardTitle>ปรับยอด (รายรับเพิ่ม / หักเพิ่มเติม)</CardTitle>
             <CardDescription>
-              เหมือนงวดลูกจ้าง: รายรับเพิ่มรวมใน gross — ภงด. และประกันสังคมคำนวณจาก gross ใหม่ — หักเพิ่มเป็นรายการแยกจาก SS / ภงด. อัตโนมัติ
+              รายรับเพิ่มรวมใน gross — ปสง. คิดจากฐานเงินเดือน — ภงด. โหมดระบบใช้สูตรเดียวกับหน้า HR Settings
+              (ฐานรายเดือนหลังหัก ปสง. ×12) หรือเลือกหัก 3% / กำหนดเอง — หักเพิ่มเป็นรายการแยก
               {runBlockedForHrEditBool ? (
                 <span className="block mt-1 text-amber-700 dark:text-amber-500">
                   งวดนี้ไม่เปิดให้แก้ไขการปรับยอด (ส่งอนุมัติผู้จัดการแล้ว / อนุมัติแล้ว / ล็อก / จ่ายแล้ว)
@@ -639,6 +665,12 @@ function OfficePayrollStaffLinePageInner({
                         <SelectItem value="MANUAL_AMOUNT">กำหนดเองเป็นจำนวนเงิน (บาท)</SelectItem>
                       </SelectContent>
                     </Select>
+                    {pitMode === 'SYSTEM' ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        ตามหน้า HR Settings: (Gross หลังหักสาย/ขาด/ลา − ปสง.) ×12 → ลดหย่อนรายปี → ขั้นบันได ÷12
+                        (เช่น Gross 34,825 → ภงด. ≈ 405.83)
+                      </p>
+                    ) : null}
                     {pitMode === 'FLAT_3_PERCENT' ? (
                       <p className="text-[11px] text-muted-foreground">
                         หัก 3% ของฐานรายได้หลังหักขาด/สาย/ลา (ก่อน ปสง.)
@@ -809,13 +841,11 @@ function OfficePayrollStaffLinePageInner({
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground space-y-2">
                 <p>
-                  ระบบจะดึงเวลาสแกน / OT / ลา / หักสาย·ขาด ณ ปัจจุบัน แล้วคำนวณฐานเงินเดือน Gross /
-                  ประกันสังคม / ภงด. ชุดใหม่ตามสูตรและ HR settings{' '}
-                  <strong className="text-foreground">ปัจจุบัน</strong>
+                  ระบบจะ<strong className="text-foreground">บันทึกการตั้งค่าภงด. / ปสง. / รายรับ·หักจากฟอร์มนี้ก่อน</strong>{' '}
+                  แล้วดึงเวลาสแกน / OT / ลา / หักสาย·ขาด ณ ปัจจุบัน มาคำนวณ Gross · ปสง. · ภงด. ใหม่
                 </p>
                 <p>
-                  <strong className="text-foreground">จะคงไว้:</strong> รายรับเพิ่ม รายการหักเพิ่ม
-                  การติ๊กประกันสังคม และโหมดภาษี ณ ที่จ่ายที่บันทึกในงวดนี้แล้ว —{' '}
+                  ถ้าเปลี่ยนโหมดภาษี (เช่น เป็นหัก 3%) ในฟอร์มด้านล่าง — กดยืนยันนี้จะใช้ค่านั้นทันที ไม่ต้องกดบันทึกแยกก่อน —{' '}
                   <strong className="text-foreground">ไม่กระทบ</strong> พนักงานคนอื่นในงวดเดียวกัน
                 </p>
                 <p className="text-xs opacity-90">

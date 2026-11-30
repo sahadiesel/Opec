@@ -32,10 +32,9 @@ export type OfficePayrollD8Input = {
  * D8 — คำนวณบรรทัด office แบบ pure (ไม่แตะ Firestore)
  * gross = base + allowance + bonus + OT + other income + รายรับเพิ่ม HR
  *
- * ภงด. โหมด SYSTEM ตามหลักสรรพากร (กลุ่มเงินได้):
- * - ประจำ (เงินเดือน / เบี้ยเลี้ยงคงที่รายเดือน) → × 12
- * - ไม่ประจำในเดือนนี้ (OT / โบนัส / ค่าทำงานวันหยุด / เบี้ยขยัน·รายรับเพิ่มที่จ่ายไม่เท่ากันทุกเดือน)
- *   → บวกเข้าประมาณการปีครั้งเดียว ไม่ × 12
+ * ภงด. โหมด SYSTEM = สูตรเดียวกับกล่องทดสอบในหน้า HR Settings
+ * (`th_pit_monthly_annualized`): ฐานรายเดือนหลังหัก ปสง.(+กองทุนถ้ามี) × 12
+ * → ลดหย่อนรายปีตามนโยบาย → ภาษีขั้นบันได ÷ 12
  */
 export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
   grossPay: number;
@@ -57,14 +56,6 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
   const grossPay =
     Math.max(0, Math.round((baseSalary + allowance + bonus + ot + other + hrAllowanceSum) * 100) / 100);
 
-  /** ประจำ = เงินเดือน + เบี้ยเลี้ยงคงที่รายเดือน */
-  const regularEarnings = Math.round((baseSalary + allowance) * 100) / 100;
-  /**
-   * ไม่ประจำ = OT + โบนัส + รายได้อื่น (เช่น ทำงานวันหยุด) + รายรับเพิ่ม HR
-   * (เบี้ยขยัน/รายการที่แต่ละเดือนไม่เท่ากัน — บวกเดือนที่มี ไม่เฉลี่ย)
-   */
-  const irregularEarnings = Math.round((ot + bonus + other + hrAllowanceSum) * 100) / 100;
-
   const preStatutoryMap: Record<string, number> = {};
   for (const row of input.preStatutoryDeductions ?? []) {
     const code = String(row.code || '').trim() || 'pre_statutory';
@@ -73,14 +64,10 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
     preStatutoryMap[code] = (preStatutoryMap[code] ?? 0) + amt;
   }
   const preStatutoryTotal = Object.values(preStatutoryMap).reduce((a, b) => a + b, 0);
-  /** หักสาย/ขาด/ลา ไม่จ่าย — ลดฐานเงินเดือนประจำก่อนคิดภาษี */
-  const regularAfterPreStatutory = Math.max(
-    0,
-    Math.round((regularEarnings - preStatutoryTotal) * 100) / 100,
-  );
+  /** ฐานเงินได้ก่อนภงด. = gross หลังหักสาย/ขาด/ลา (ไม่รวมหักเพิ่ม HR / ปสง.) */
   const statutoryEarningsBase = Math.max(
     0,
-    Math.round((regularAfterPreStatutory + irregularEarnings) * 100) / 100,
+    Math.round((grossPay - preStatutoryTotal) * 100) / 100,
   );
 
   const deductSs = input.deductSocialSecurity !== false;
@@ -92,6 +79,11 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
 
   const pitModeRaw = String(input.pitMode ?? 'SYSTEM').trim();
   const pitMode = pitModeRaw as OfficePayrollPitMode;
+  /** ฐานรายเดือนหลังหัก ปสง.(+กองทุน) — นำไป ×12 เหมือนกล่องทดสอบ HR Settings */
+  const monthlyPitBase = Math.max(
+    0,
+    Math.round((statutoryEarningsBase - ss - fund) * 100) / 100,
+  );
   let pit: number;
   if (pitMode === 'NONE') {
     pit = 0;
@@ -104,14 +96,7 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
     pit = Math.max(0, Math.round((Number(input.pitManualAmountBaht) || 0) * 100) / 100);
     if (pit > statutoryEarningsBase) pit = Math.round(statutoryEarningsBase * 100) / 100;
   } else {
-    /** ฐานประจำหลังหัก ปสง./กองทุน — นำไป × 12 */
-    const regularPitMonthly = Math.max(
-      0,
-      Math.round((regularAfterPreStatutory - ss - fund) * 100) / 100,
-    );
-    pit = pitFromPolicy(regularPitMonthly, input.policies.tax, {
-      annualIrregularAddOnBaht: irregularEarnings > 0 ? irregularEarnings : undefined,
-    });
+    pit = pitFromPolicy(monthlyPitBase, input.policies.tax);
   }
   const fixed = fixedDeductionsFromPolicy(input.policies.allowanceDeduction);
 
@@ -142,8 +127,7 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
       overtime: ot,
       other_income: other,
       hr_additional_income: hrAllowanceSum,
-      pit_regular_monthly: Math.max(0, Math.round((regularAfterPreStatutory - ss - fund) * 100) / 100),
-      pit_irregular_addon: irregularEarnings,
+      pit_monthly_base_after_ss: monthlyPitBase,
       ...(preStatutoryTotal > 0 ? { pre_statutory_deductions_total: preStatutoryTotal } : {}),
     },
     gross: grossPay,
