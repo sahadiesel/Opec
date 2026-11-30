@@ -146,7 +146,10 @@ export default function ExecutivePayrollRunStaffLinePage({
   }, [line]);
 
   const runBlockedForHrEditBool =
-    run != null && ['LOCKED', 'PAID', 'CANCELLED', 'FINANCE_APPROVED'].includes(run.status);
+    run != null &&
+    ['HR_REVIEW', 'HR_APPROVED', 'LOCKED', 'PAID', 'CANCELLED', 'FINANCE_APPROVED'].includes(
+      run.status,
+    );
 
   const canSaveAdjustments =
     Boolean(firestore && currentUser && line && run && canEdit(currentUser, 'executive_payroll')) &&
@@ -177,7 +180,12 @@ export default function ExecutivePayrollRunStaffLinePage({
         notes: adjNotes.trim() ? adjNotes.trim() : undefined,
         deductSocialSecurity,
         pitMode,
-        pitManualPercent: pitMode === 'MANUAL_PERCENT' ? Number(pitManualPercent) || 0 : null,
+        pitManualPercent:
+          pitMode === 'FLAT_3_PERCENT'
+            ? 3
+            : pitMode === 'MANUAL_PERCENT'
+              ? Number(pitManualPercent) || 0
+              : null,
         pitManualAmountBaht: pitMode === 'MANUAL_AMOUNT' ? Number(pitManualAmountBaht) || 0 : null,
         pitManualIncomeLabel: usesManualPit ? pitManualIncomeLabel.trim() : null,
       });
@@ -468,7 +476,7 @@ export default function ExecutivePayrollRunStaffLinePage({
               รายรับเพิ่มรวมใน gross — ภงด. และประกันสังคมคำนวณจาก gross ใหม่ — หักเพิ่มเป็นรายการแยกจาก SS / ภงด. อัตโนมัติ
               {runBlockedForHrEditBool ? (
                 <span className="block mt-1 text-amber-700 dark:text-amber-500">
-                  งวดนี้ไม่เปิดให้แก้ไขการปรับยอด (ล็อก / จ่ายแล้ว / ยกเลิก / การเงินอนุมัติแล้ว)
+                  งวดนี้ไม่เปิดให้แก้ไขการปรับยอด (ส่งอนุมัติผู้จัดการแล้ว / อนุมัติแล้ว / ล็อก / จ่ายแล้ว)
                 </span>
               ) : null}
             </CardDescription>

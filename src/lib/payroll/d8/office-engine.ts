@@ -65,7 +65,8 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
   /** กองทุนสงเคราะห์ลูกจ้าง — ฐานเดียวกับ ปสง. office; งวดที่ไม่หัก ปสง. ก็ไม่หักกองทุนนี้ */
   const fund = deductSs ? employeeAssistanceFundFromSsoPolicy(ssoWageBase, input.policies.sso) : 0;
 
-  const pitMode = input.pitMode ?? 'SYSTEM';
+  const pitModeRaw = String(input.pitMode ?? 'SYSTEM').trim();
+  const pitMode = pitModeRaw as OfficePayrollPitMode;
   let pit: number;
   if (pitMode === 'NONE') {
     pit = 0;

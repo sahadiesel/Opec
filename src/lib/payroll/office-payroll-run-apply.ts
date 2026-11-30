@@ -5,24 +5,38 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
+  setDoc,
+  updateDoc,
   where,
   writeBatch,
   type Firestore,
 } from 'firebase/firestore';
-import type { OfficePayrollLine, OfficePayrollRun, OfficeStaff, PayrollRunStatus } from '@/lib/types';
+import type {
+  OfficePayrollLine,
+  OfficePayrollLineHrAdjustments,
+  OfficePayrollPitMode,
+  OfficePayrollRun,
+  OfficeStaff,
+  PayrollRunStatus,
+} from '@/lib/types';
 import {
   computeOfficePayrollLineD8,
   loadPayrollPoliciesFromFirestore,
   resolvePayrollPoliciesForDate,
   runStatusToD8Lifecycle,
+  type ResolvedPayrollPolicies,
 } from '@/lib/payroll/d8';
 import { assertOfficeStaffListPayrollIdentityComplete } from '@/lib/payroll/office-staff-payroll-identity';
 import { computeOfficePayrollPeriodAdjustments } from '@/lib/payroll/office-payroll-period-deductions';
 import { resolveOfficePayrollEffectiveBaseSalary } from '@/lib/payroll/office-payroll-partial-month';
 import { sumApprovedOfficeOvertimePayInPeriod, sumOfficeRestDayWorkedPayInPeriod } from '@/lib/payroll/office-overtime-pay';
-import { loadOfficePayrollRunComputationContext } from '@/lib/payroll/office-payroll-run-context';
+import {
+  loadOfficePayrollRunComputationContext,
+  type OfficePayrollRunComputationContext,
+} from '@/lib/payroll/office-payroll-run-context';
 import {
   listScanAttendanceBlockersForOfficePayroll,
   scanAttendanceBlockersErrorMessage,
@@ -128,6 +142,298 @@ export interface ApplyOfficeRunLinesResult {
   totalDeductions: number;
 }
 
+type OfficeStaffLineParts = {
+  contractBaseSalary: number;
+  allowance: number;
+  bonus: number;
+  overtimeAmount: number;
+  restDayWorked: { days: number; amount: number };
+  effectiveBaseSalary: number;
+  payrollPreStatutoryDeductions: Array<{ code: string; amount: number }>;
+  leaveSummary: OfficePayrollLine['leaveSummary'];
+  attendanceSummary: OfficePayrollLine['attendanceSummary'];
+};
+
+/** คำนวณฐาน/OT/หักสาย·ขาด·ลา จากเวลาสแกน + นโยบาย ณ งวด — ยังไม่รวมรายรับ/หักเพิ่ม HR */
+export function computeOfficeStaffLinePartsFromContext(
+  staff: OfficeStaff,
+  run: Pick<OfficePayrollRun, 'payrollPeriodStart' | 'payrollPeriodEnd'>,
+  payrollCtx: OfficePayrollRunComputationContext,
+): OfficeStaffLineParts {
+  const contractBaseSalary = staff.monthlySalary || 0;
+  const allowance = 0;
+  const bonus = 0;
+
+  const periodAdj = computeOfficePayrollPeriodAdjustments({
+    staff,
+    periodStart: run.payrollPeriodStart,
+    periodEnd: run.payrollPeriodEnd,
+    periodEndMs: payrollCtx.periodEndMs,
+    leaveRequests: payrollCtx.leaveRequests,
+    attendanceDayRows: payrollCtx.attendanceRowsByStaffId.get(staff.id) ?? [],
+    attendancePunches: payrollCtx.punchesBySubjectKey.get(`office_staff:${staff.id}`) ?? [],
+    leaveEntitlements: payrollCtx.leaveEntitlements,
+    monthlyWorkNorm: payrollCtx.monthlyWorkNorm,
+    weeklyRestPattern: payrollCtx.weeklyRestPattern,
+    calendarHolidays: payrollCtx.calendarHolidays,
+  });
+
+  const overtimeAmount = sumApprovedOfficeOvertimePayInPeriod(
+    staff.id,
+    run.payrollPeriodStart,
+    run.payrollPeriodEnd,
+    payrollCtx.approvedOvertimeRequests,
+    {
+      monthlySalary: contractBaseSalary,
+      monthlyWorkNorm: payrollCtx.monthlyWorkNorm,
+      weeklyRestPattern: payrollCtx.weeklyRestPattern,
+      calendarHolidays: payrollCtx.calendarHolidays,
+    },
+    {
+      startYmd: staff.startDate,
+      endYmd: staff.employmentEndDate,
+    },
+  );
+
+  const restDayWorked = sumOfficeRestDayWorkedPayInPeriod(
+    staff,
+    run.payrollPeriodStart,
+    run.payrollPeriodEnd,
+    payrollCtx.attendanceRowsByStaffId.get(staff.id) ?? [],
+    {
+      monthlySalary: contractBaseSalary,
+      monthlyWorkNorm: payrollCtx.monthlyWorkNorm,
+      weeklyRestPattern: payrollCtx.weeklyRestPattern,
+      calendarHolidays: payrollCtx.calendarHolidays,
+      approvedOvertimeRequests: payrollCtx.approvedOvertimeRequests,
+    },
+  );
+
+  const { effectiveBaseSalary, payrollPreStatutoryDeductions } = resolveOfficePayrollEffectiveBaseSalary(
+    contractBaseSalary,
+    periodAdj.preStatutoryDeductions,
+  );
+
+  const attendanceSummary = periodAdj.attendanceSummary
+    ? {
+        ...periodAdj.attendanceSummary,
+        ...(restDayWorked.days > 0 || restDayWorked.amount > 0
+          ? {
+              restDayWorkedDays: restDayWorked.days,
+              restDayWorkedPayAmount: restDayWorked.amount,
+            }
+          : {}),
+      }
+    : restDayWorked.days > 0 || restDayWorked.amount > 0
+      ? {
+          scanDeductionsApplied: false,
+          lateMinutes: 0,
+          scanAbsenceDays: 0,
+          unpaidLeaveDays: 0,
+          lateDeductionAmount: 0,
+          scanAbsenceDeductionAmount: 0,
+          unpaidLeaveDeductionAmount: 0,
+          restDayWorkedDays: restDayWorked.days,
+          restDayWorkedPayAmount: restDayWorked.amount,
+        }
+      : null;
+
+  return {
+    contractBaseSalary,
+    allowance,
+    bonus,
+    overtimeAmount,
+    restDayWorked,
+    effectiveBaseSalary,
+    payrollPreStatutoryDeductions,
+    leaveSummary: periodAdj.leaveSummary.length ? periodAdj.leaveSummary : undefined,
+    attendanceSummary,
+  };
+}
+
+function resolveEnginePitMode(hr: OfficePayrollLineHrAdjustments | null | undefined): {
+  pitMode: OfficePayrollPitMode;
+  pitManualPercent?: number;
+  pitManualAmountBaht?: number;
+} {
+  const pitMode: OfficePayrollPitMode = hr?.pitMode ?? 'SYSTEM';
+  if (pitMode === 'FLAT_3_PERCENT') {
+    return { pitMode: 'MANUAL_PERCENT', pitManualPercent: 3 };
+  }
+  if (pitMode === 'MANUAL_PERCENT') {
+    return { pitMode, pitManualPercent: Number(hr?.pitManualPercent) || 0 };
+  }
+  if (pitMode === 'MANUAL_AMOUNT') {
+    return { pitMode, pitManualAmountBaht: Number(hr?.pitManualAmountBaht) || 0 };
+  }
+  return { pitMode };
+}
+
+function d8FromOfficeStaffParts(
+  asOf: string,
+  officePolicies: ResolvedPayrollPolicies,
+  parts: OfficeStaffLineParts,
+  hr: OfficePayrollLineHrAdjustments | null | undefined,
+) {
+  const enginePit = resolveEnginePitMode(hr);
+  return computeOfficePayrollLineD8({
+    asOfDate: asOf,
+    policies: officePolicies,
+    baseSalary: parts.effectiveBaseSalary,
+    allowance: parts.allowance,
+    bonus: parts.bonus,
+    overtimeAmount: parts.overtimeAmount,
+    otherIncome: parts.restDayWorked.amount,
+    hrAllowanceItems: hr?.allowanceItems ?? [],
+    hrDeductionItems: hr?.deductionItems ?? [],
+    preStatutoryDeductions: parts.payrollPreStatutoryDeductions,
+    deductSocialSecurity: hr?.deductSocialSecurity !== false,
+    pitMode: enginePit.pitMode,
+    pitManualPercent: enginePit.pitManualPercent,
+    pitManualAmountBaht: enginePit.pitManualAmountBaht,
+  });
+}
+
+/**
+ * คำนวณใหม่เฉพาะคนหนึ่งจากเวลาสแกน/OT/ลา ณ ปัจจุบัน
+ * คง hrLineAdjustments (รายรับเพิ่ม / หักเพิ่ม / ติ๊ก ปสง. / โหมดภงด.) ไว้
+ */
+export async function recalculateOneOfficeRunLinePreserveHrAdjustments(
+  firestore: Firestore,
+  runId: string,
+  staffId: string,
+): Promise<{ grossPay: number; netPay: number }> {
+  const runRef = doc(firestore, 'office_payroll_runs', runId);
+  const runSnap = await getDoc(runRef);
+  if (!runSnap.exists()) throw new Error('ไม่พบงวดเงินเดือน');
+  const run = { id: runId, ...(runSnap.data() as OfficePayrollRun) };
+
+  const blocked = [
+    'HR_REVIEW',
+    'HR_APPROVED',
+    'LOCKED',
+    'PAID',
+    'CANCELLED',
+    'FINANCE_APPROVED',
+  ] as const;
+  if ((blocked as readonly string[]).includes(run.status)) {
+    throw new Error(
+      'คำนวณใหม่รายคนได้เฉพาะก่อนส่งอนุมัติผู้จัดการ (สถานะ DRAFT / CALCULATED เท่านั้น)',
+    );
+  }
+
+  const linesSnap = await getDocs(collection(firestore, 'office_payroll_runs', runId, 'lines'));
+  const lineDoc = linesSnap.docs.find((d) => (d.data() as OfficePayrollLine).staffId === staffId);
+  if (!lineDoc) throw new Error('ไม่พบบรรทัดจ่ายของพนักงานนี้ในงวด');
+  const existingLine = { id: lineDoc.id, ...(lineDoc.data() as OfficePayrollLine) };
+  const preservedHr = existingLine.hrLineAdjustments ?? null;
+
+  const staffSnap = await getDoc(doc(firestore, 'office_staff', staffId));
+  if (!staffSnap.exists()) throw new Error('ไม่พบข้อมูลพนักงานออฟฟิศ');
+  const staff = { id: staffSnap.id, ...(staffSnap.data() as OfficeStaff) };
+
+  const asOf = run.payrollPeriodEnd || `${run.payrollMonth}-28`;
+  const policyRecords = await loadPayrollPoliciesFromFirestore(firestore);
+  const officePolicies = resolvePayrollPoliciesForDate(asOf, policyRecords, 'office');
+  const payrollCtx = await loadOfficePayrollRunComputationContext(firestore, run, policyRecords);
+
+  const scanAttendanceBlockers = listScanAttendanceBlockersForOfficePayroll([staff], payrollCtx, run);
+  if (scanAttendanceBlockers.length > 0) {
+    throw new Error(scanAttendanceBlockersErrorMessage(scanAttendanceBlockers));
+  }
+
+  const parts = computeOfficeStaffLinePartsFromContext(staff, run, payrollCtx);
+  const d8 = d8FromOfficeStaffParts(asOf, officePolicies, parts, preservedHr);
+
+  const cashAdvanceRecovery = await fetchOfficeStaffCashAdvancesPendingSalaryRecovery(
+    firestore,
+    staff.id,
+    run.payrollMonth,
+    runId,
+  );
+  const withCashAdvance = applyCashAdvanceRecoveryToOfficeD8Line(d8, cashAdvanceRecovery);
+
+  const now = Date.now();
+  const updatedLine: OfficePayrollLine = {
+    ...existingLine,
+    officePayrollRunId: runId,
+    payrollMonth: run.payrollMonth,
+    ...(staff.linkedUserId?.trim() ? { subjectLinkedUserId: staff.linkedUserId.trim() } : {}),
+    staffId: staff.id,
+    staffName: staff.fullName,
+    department: staff.department,
+    positionTitle: staff.positionTitle,
+    baseSalary: parts.effectiveBaseSalary,
+    allowance: parts.allowance,
+    bonus: parts.bonus,
+    overtimeAmount: parts.overtimeAmount,
+    otherIncome: parts.restDayWorked.amount,
+    restDayWorkedAmount: parts.restDayWorked.amount > 0 ? parts.restDayWorked.amount : undefined,
+    deductions: withCashAdvance.deductions,
+    tax: d8.tax,
+    socialSecurity: d8.socialSecurity,
+    grossPay: d8.grossPay,
+    netPay: withCashAdvance.netPay,
+    d8Snapshot: withCashAdvance.snapshot,
+    leaveSummary: parts.leaveSummary,
+    attendanceSummary: parts.attendanceSummary,
+    periodPreStatutoryDeductions: parts.payrollPreStatutoryDeductions.length
+      ? parts.payrollPreStatutoryDeductions
+      : undefined,
+    hrLineAdjustments: preservedHr,
+    updatedAt: now,
+  };
+
+  await setDoc(
+    lineDoc.ref,
+    stripUndefinedForFirestore({
+      ...updatedLine,
+      id: lineDoc.id,
+      createdAt: existingLine.createdAt ?? now,
+    }),
+  );
+
+  const linked = staff.linkedUserId?.trim();
+  if (linked) {
+    await setDoc(
+      officeStaffSelfPayrollLineIndexRef(firestore, staff.id, lineDoc.id),
+      buildOfficeStaffSelfPayrollLineIndex({ ...updatedLine, subjectLinkedUserId: linked }),
+    );
+  }
+
+  let grossAmount = 0;
+  let netAmount = 0;
+  let totalDeductions = 0;
+  let totalAllowances = 0;
+  for (const d of linesSnap.docs) {
+    const pl =
+      d.id === lineDoc.id
+        ? updatedLine
+        : ({ id: d.id, ...(d.data() as OfficePayrollLine) } as OfficePayrollLine);
+    grossAmount += Number(pl.grossPay) || 0;
+    netAmount += Number(pl.netPay) || 0;
+    totalDeductions += Number(pl.deductions) || 0;
+    const hrAllow = (pl.hrLineAdjustments?.allowanceItems ?? []).reduce(
+      (s, x) => s + (Number(x.amount) || 0),
+      0,
+    );
+    totalAllowances += (Number(pl.allowance) || 0) + (Number(pl.bonus) || 0) + hrAllow;
+  }
+  await updateDoc(runRef, {
+    grossAmount: Math.round(grossAmount * 100) / 100,
+    netAmount: Math.round(netAmount * 100) / 100,
+    totalDeductions: Math.round(totalDeductions * 100) / 100,
+    totalAllowances: Math.round(totalAllowances * 100) / 100,
+    updatedAt: now,
+  });
+
+  if (withCashAdvance.advanceIds.length > 0) {
+    await linkCashAdvancesToPayrollRecoveryBatch(firestore, runId, withCashAdvance.advanceIds);
+  }
+
+  return { grossPay: d8.grossPay, netPay: withCashAdvance.netPay };
+}
+
 /**
  * ลบบรรทัดเดิมทั้งหมด แล้วเขียนบรรทัดใหม่จากรายชื่อพนักงาน + อัปเดตยอดบนงวด
  */
@@ -166,70 +472,8 @@ export async function applyStandardOfficeRunLines(
     const lineId = standardOfficePayrollLineDocId(staff.staffCode, runId);
     const lineDoc = doc(linesCol, lineId);
 
-    const contractBaseSalary = staff.monthlySalary || 0;
-    const allowance = 0;
-    const bonus = 0;
-
-    const periodAdj = computeOfficePayrollPeriodAdjustments({
-      staff,
-      periodStart: run.payrollPeriodStart,
-      periodEnd: run.payrollPeriodEnd,
-      periodEndMs: payrollCtx.periodEndMs,
-      leaveRequests: payrollCtx.leaveRequests,
-      attendanceDayRows: payrollCtx.attendanceRowsByStaffId.get(staff.id) ?? [],
-      attendancePunches: payrollCtx.punchesBySubjectKey.get(`office_staff:${staff.id}`) ?? [],
-      leaveEntitlements: payrollCtx.leaveEntitlements,
-      monthlyWorkNorm: payrollCtx.monthlyWorkNorm,
-      weeklyRestPattern: payrollCtx.weeklyRestPattern,
-      calendarHolidays: payrollCtx.calendarHolidays,
-    });
-
-    const overtimeAmount = sumApprovedOfficeOvertimePayInPeriod(
-      staff.id,
-      run.payrollPeriodStart,
-      run.payrollPeriodEnd,
-      payrollCtx.approvedOvertimeRequests,
-      {
-        monthlySalary: contractBaseSalary,
-        monthlyWorkNorm: payrollCtx.monthlyWorkNorm,
-        weeklyRestPattern: payrollCtx.weeklyRestPattern,
-        calendarHolidays: payrollCtx.calendarHolidays,
-      },
-      {
-        startYmd: staff.startDate,
-        endYmd: staff.employmentEndDate,
-      },
-    );
-
-    const restDayWorked = sumOfficeRestDayWorkedPayInPeriod(
-      staff,
-      run.payrollPeriodStart,
-      run.payrollPeriodEnd,
-      payrollCtx.attendanceRowsByStaffId.get(staff.id) ?? [],
-      {
-        monthlySalary: contractBaseSalary,
-        monthlyWorkNorm: payrollCtx.monthlyWorkNorm,
-        weeklyRestPattern: payrollCtx.weeklyRestPattern,
-        calendarHolidays: payrollCtx.calendarHolidays,
-        approvedOvertimeRequests: payrollCtx.approvedOvertimeRequests,
-      },
-    );
-
-    const { effectiveBaseSalary, payrollPreStatutoryDeductions } = resolveOfficePayrollEffectiveBaseSalary(
-      contractBaseSalary,
-      periodAdj.preStatutoryDeductions,
-    );
-
-    const d8 = computeOfficePayrollLineD8({
-      asOfDate: asOf,
-      policies: officePolicies,
-      baseSalary: effectiveBaseSalary,
-      allowance,
-      bonus,
-      overtimeAmount,
-      otherIncome: restDayWorked.amount,
-      preStatutoryDeductions: payrollPreStatutoryDeductions,
-    });
+    const parts = computeOfficeStaffLinePartsFromContext(staff, run, payrollCtx);
+    const d8 = d8FromOfficeStaffParts(asOf, officePolicies, parts, null);
 
     const cashAdvanceRecovery = await fetchOfficeStaffCashAdvancesPendingSalaryRecovery(
       firestore,
@@ -241,30 +485,6 @@ export async function applyStandardOfficeRunLines(
       advanceIdsToLink.push(...withCashAdvance.advanceIds);
     }
 
-    const attendanceSummary = periodAdj.attendanceSummary
-      ? {
-          ...periodAdj.attendanceSummary,
-          ...(restDayWorked.days > 0 || restDayWorked.amount > 0
-            ? {
-                restDayWorkedDays: restDayWorked.days,
-                restDayWorkedPayAmount: restDayWorked.amount,
-              }
-            : {}),
-        }
-      : restDayWorked.days > 0 || restDayWorked.amount > 0
-        ? {
-            scanDeductionsApplied: false,
-            lateMinutes: 0,
-            scanAbsenceDays: 0,
-            unpaidLeaveDays: 0,
-            lateDeductionAmount: 0,
-            scanAbsenceDeductionAmount: 0,
-            unpaidLeaveDeductionAmount: 0,
-            restDayWorkedDays: restDayWorked.days,
-            restDayWorkedPayAmount: restDayWorked.amount,
-          }
-        : null;
-
     const newLine: OfficePayrollLine = {
       id: lineId,
       officePayrollRunId: runId,
@@ -274,22 +494,22 @@ export async function applyStandardOfficeRunLines(
       staffName: staff.fullName,
       department: staff.department,
       positionTitle: staff.positionTitle,
-      baseSalary: effectiveBaseSalary,
-      allowance,
-      bonus,
-      overtimeAmount,
-      otherIncome: restDayWorked.amount,
-      restDayWorkedAmount: restDayWorked.amount > 0 ? restDayWorked.amount : undefined,
+      baseSalary: parts.effectiveBaseSalary,
+      allowance: parts.allowance,
+      bonus: parts.bonus,
+      overtimeAmount: parts.overtimeAmount,
+      otherIncome: parts.restDayWorked.amount,
+      restDayWorkedAmount: parts.restDayWorked.amount > 0 ? parts.restDayWorked.amount : undefined,
       deductions: withCashAdvance.deductions,
       tax: d8.tax,
       socialSecurity: d8.socialSecurity,
       grossPay: d8.grossPay,
       netPay: withCashAdvance.netPay,
       d8Snapshot: withCashAdvance.snapshot,
-      leaveSummary: periodAdj.leaveSummary.length ? periodAdj.leaveSummary : undefined,
-      attendanceSummary,
-      periodPreStatutoryDeductions: payrollPreStatutoryDeductions.length
-        ? payrollPreStatutoryDeductions
+      leaveSummary: parts.leaveSummary,
+      attendanceSummary: parts.attendanceSummary,
+      periodPreStatutoryDeductions: parts.payrollPreStatutoryDeductions.length
+        ? parts.payrollPreStatutoryDeductions
         : undefined,
       createdAt: Date.now(),
       updatedAt: Date.now(),
@@ -307,7 +527,7 @@ export async function applyStandardOfficeRunLines(
 
     totalGross += d8.grossPay;
     totalNet += withCashAdvance.netPay;
-    totalAllowances += allowance + bonus;
+    totalAllowances += parts.allowance + parts.bonus;
     totalDeductions += withCashAdvance.deductions;
   }
 

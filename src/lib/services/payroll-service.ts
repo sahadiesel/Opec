@@ -3302,6 +3302,29 @@ export class PayrollService {
   }
 
   /**
+   * คำนวณใหม่รายคนจากเวลาสแกน/OT/ลา ณ ปัจจุบัน — คงรายรับเพิ่ม / หักเพิ่ม / โหมด ปสง.·ภงด. ที่บันทึกไว้
+   */
+  async recalculateOfficePayrollLinePreserveHrAdjustments(
+    runId: string,
+    staffId: string,
+    user: User,
+  ): Promise<{ grossPay: number; netPay: number }> {
+    assertPayrollPermission(user, 'payroll_office', 'edit_batch');
+    const { recalculateOneOfficeRunLinePreserveHrAdjustments } = await import(
+      '@/lib/payroll/office-payroll-run-apply'
+    );
+    const result = await recalculateOneOfficeRunLinePreserveHrAdjustments(this.db, runId, staffId);
+    await writeAuditLog(this.db, user, {
+      actionType: 'UPDATE',
+      entityType: 'OfficePayrollLine',
+      entityId: `${runId}_${staffId}`,
+      sourceModule: 'office',
+      afterSummary: `Recalc office line from attendance (preserve HR adj) run ${runId} staff ${staffId} gross=${result.grossPay.toFixed(2)} net=${result.netPay.toFixed(2)}`,
+    });
+    return result;
+  }
+
+  /**
    * บัญชีปรับรายรับเพิ่ม / หักเพิ่มรายคนงวดผู้บริหาร — สูตร D8 เดียวกับพนักงานออฟฟิศ
    */
   async applyExecutiveLineHrAdjustments(
@@ -3343,9 +3366,18 @@ export class PayrollService {
     const run = runSnap.data() as OfficePayrollRun;
     const line = lineSnap.data() as OfficePayrollLine;
 
-    const blocked = ['LOCKED', 'PAID', 'CANCELLED', 'FINANCE_APPROVED'] as const;
+    const blocked = [
+      'HR_REVIEW',
+      'HR_APPROVED',
+      'LOCKED',
+      'PAID',
+      'CANCELLED',
+      'FINANCE_APPROVED',
+    ] as const;
     if ((blocked as readonly string[]).includes(run.status)) {
-      throw new Error('แก้ไขรายคนได้เฉพาะก่อนอนุมัติจ่าย/ล็อกงวด (สถานะ DRAFT–HR_APPROVED)');
+      throw new Error(
+        'แก้ไขรายคนได้เฉพาะก่อนส่งอนุมัติผู้จัดการ (สถานะ DRAFT / CALCULATED เท่านั้น)',
+      );
     }
 
     const asOf = run.payrollPeriodEnd || `${run.payrollMonth}-28`;
@@ -3357,6 +3389,18 @@ export class PayrollService {
 
     const pitMode: OfficePayrollPitMode = input.pitMode ?? 'SYSTEM';
     const deductSocialSecurity = input.deductSocialSecurity !== false;
+    /**
+     * หัก 3% (ฝึกงาน) — คิดในเครื่องเป็น MANUAL_PERCENT@3 เพื่อไม่พลาดแม้ bundle เก่า
+     * ที่ยังไม่มีสาขา FLAT_3_PERCENT (จะหล่นไป SYSTEM แล้วได้ภาษี 0)
+     */
+    const enginePitMode: OfficePayrollPitMode =
+      pitMode === 'FLAT_3_PERCENT' ? 'MANUAL_PERCENT' : pitMode;
+    const enginePitManualPercent =
+      pitMode === 'FLAT_3_PERCENT'
+        ? 3
+        : enginePitMode === 'MANUAL_PERCENT'
+          ? Number(input.pitManualPercent) || 0
+          : undefined;
 
     const d8 = computeOfficePayrollLineD8({
       asOfDate: asOf,
@@ -3370,8 +3414,8 @@ export class PayrollService {
       hrDeductionItems: input.deductionItems,
       preStatutoryDeductions: line.periodPreStatutoryDeductions ?? [],
       deductSocialSecurity,
-      pitMode,
-      pitManualPercent: pitMode === 'MANUAL_PERCENT' ? Number(input.pitManualPercent) || 0 : undefined,
+      pitMode: enginePitMode,
+      pitManualPercent: enginePitManualPercent,
       pitManualAmountBaht: pitMode === 'MANUAL_AMOUNT' ? Number(input.pitManualAmountBaht) || 0 : undefined,
     });
 
