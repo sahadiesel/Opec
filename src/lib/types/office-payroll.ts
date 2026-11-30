@@ -5,7 +5,12 @@ import type { WhtTaxPaymentProofAttachment } from './tax';
 /** Domain types: office-payroll (from master types.ts split). */
 
 /** โหมดภาษีหัก ณ ที่จ่ายรายบรรทัดงวดออฟฟิศ/ผู้บริหาร */
-export type OfficePayrollPitMode = 'SYSTEM' | 'MANUAL_PERCENT' | 'MANUAL_AMOUNT';
+export type OfficePayrollPitMode =
+  | 'SYSTEM'
+  | 'FLAT_3_PERCENT'
+  | 'MANUAL_PERCENT'
+  | 'MANUAL_AMOUNT'
+  | 'NONE';
 
 /** ปรับยอดรายคนงวดพนักงานออฟฟิศ — รายรับเพิ่ม / หักเพิ่ม (คู่กับ D8 manual_ded_*) */
 export interface OfficePayrollLineHrAdjustments {
@@ -16,7 +21,11 @@ export interface OfficePayrollLineHrAdjustments {
   updatedBy?: string;
   /** ถ้า false = ไม่หักประกันสังคมในงวดนี้ (เช่น หักที่บริษัทอื่นแล้ว) — ค่าเริ่มต้นถือว่า true */
   deductSocialSecurity?: boolean;
-  /** ค่าเริ่มต้น SYSTEM = คำนวณจากนโยบาย HR */
+  /**
+   * ค่าเริ่มต้น SYSTEM = คำนวณจากนโยบาย HR
+   * FLAT_3_PERCENT = หัก 3% ของฐานภาษี (เช่น ฝึกงาน)
+   * NONE = ไม่หักภงด. ในงวดนี้
+   */
   pitMode?: OfficePayrollPitMode;
   pitManualPercent?: number | null;
   pitManualAmountBaht?: number | null;

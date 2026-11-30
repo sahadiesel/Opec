@@ -488,48 +488,89 @@ function OfficePayrollStaffLinePageInner({
               </div>
               <Separator />
               <div className="space-y-2">
-                <Label className="font-semibold text-sm">ภาษีหัก ณ ที่จ่าย (ภงด.)</Label>
-                <Select
-                  value={pitMode}
-                  onValueChange={(v) => setPitMode(v as OfficePayrollPitMode)}
-                  disabled={!canSaveAdjustments}
-                >
-                  <SelectTrigger className="max-w-md">
-                    <SelectValue placeholder="เลือกวิธีคำนวณภาษี" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="SYSTEM">คำนวณจากระบบ (นโยบาย HR / D8)</SelectItem>
-                    <SelectItem value="MANUAL_PERCENT">กำหนดเองเป็น % ของ Gross</SelectItem>
-                    <SelectItem value="MANUAL_AMOUNT">กำหนดเองเป็นจำนวนเงิน (บาท)</SelectItem>
-                  </SelectContent>
-                </Select>
-                {pitMode === 'MANUAL_PERCENT' ? (
-                  <div className="flex items-center gap-2 max-w-xs">
-                    <Input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.01}
-                      placeholder="เช่น 10"
-                      value={pitManualPercent}
-                      onChange={(e) => setPitManualPercent(e.target.value)}
+                <p className="font-semibold text-sm">ภาษีหัก ณ ที่จ่าย (ภงด.)</p>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <Checkbox
+                    checked={pitMode !== 'NONE'}
+                    onCheckedChange={(v) => {
+                      if (v === true) {
+                        setPitMode('SYSTEM');
+                      } else {
+                        setPitMode('NONE');
+                        setPitManualPercent('');
+                        setPitManualAmountBaht('');
+                      }
+                    }}
+                    disabled={!canSaveAdjustments}
+                  />
+                  <span>หักภาษี ณ ที่จ่ายในงวดนี้</span>
+                </label>
+                <p className="text-[11px] text-muted-foreground pl-6">
+                  ไม่ติ๊กเมื่อไม่ต้องหัก (เช่น ฝึกงานที่ยังไม่เข้าทำงานเต็มตัว)
+                </p>
+                {pitMode !== 'NONE' ? (
+                  <div className="space-y-2 pl-6 pt-1">
+                    <Select
+                      value={pitMode}
+                      onValueChange={(v) => {
+                        const next = v as OfficePayrollPitMode;
+                        setPitMode(next);
+                        if (next === 'FLAT_3_PERCENT') {
+                          setPitManualPercent('3');
+                          setPitManualAmountBaht('');
+                        } else if (next !== 'MANUAL_PERCENT') {
+                          setPitManualPercent('');
+                        }
+                        if (next !== 'MANUAL_AMOUNT') {
+                          setPitManualAmountBaht('');
+                        }
+                      }}
                       disabled={!canSaveAdjustments}
-                    />
-                    <span className="text-sm text-muted-foreground">% ของ Gross</span>
-                  </div>
-                ) : null}
-                {pitMode === 'MANUAL_AMOUNT' ? (
-                  <div className="flex items-center gap-2 max-w-xs">
-                    <Input
-                      type="number"
-                      min={0}
-                      step={0.01}
-                      placeholder="บาท"
-                      value={pitManualAmountBaht}
-                      onChange={(e) => setPitManualAmountBaht(e.target.value)}
-                      disabled={!canSaveAdjustments}
-                    />
-                    <span className="text-sm text-muted-foreground">บาท</span>
+                    >
+                      <SelectTrigger className="max-w-md">
+                        <SelectValue placeholder="เลือกวิธีคำนวณภาษี" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="SYSTEM">คำนวณจากระบบ (นโยบาย HR / D8)</SelectItem>
+                        <SelectItem value="FLAT_3_PERCENT">หัก 3% (เช่น ฝึกงาน)</SelectItem>
+                        <SelectItem value="MANUAL_PERCENT">กำหนดเองเป็น % ของ Gross</SelectItem>
+                        <SelectItem value="MANUAL_AMOUNT">กำหนดเองเป็นจำนวนเงิน (บาท)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {pitMode === 'FLAT_3_PERCENT' ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        หัก 3% ของฐานรายได้หลังหักขาด/สาย/ลา (ก่อน ปสง.)
+                      </p>
+                    ) : null}
+                    {pitMode === 'MANUAL_PERCENT' ? (
+                      <div className="flex items-center gap-2 max-w-xs">
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.01}
+                          placeholder="เช่น 10"
+                          value={pitManualPercent}
+                          onChange={(e) => setPitManualPercent(e.target.value)}
+                          disabled={!canSaveAdjustments}
+                        />
+                        <span className="text-sm text-muted-foreground">% ของ Gross</span>
+                      </div>
+                    ) : null}
+                    {pitMode === 'MANUAL_AMOUNT' ? (
+                      <div className="flex items-center gap-2 max-w-xs">
+                        <Input
+                          type="number"
+                          min={0}
+                          step={0.01}
+                          placeholder="บาท"
+                          value={pitManualAmountBaht}
+                          onChange={(e) => setPitManualAmountBaht(e.target.value)}
+                          disabled={!canSaveAdjustments}
+                        />
+                        <span className="text-sm text-muted-foreground">บาท</span>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>

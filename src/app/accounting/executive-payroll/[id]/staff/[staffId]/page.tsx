@@ -491,13 +491,40 @@ export default function ExecutivePayrollRunStaffLinePage({
               </div>
               <Separator />
               <div className="space-y-2">
-                <Label className="font-semibold text-sm">ภาษีหัก ณ ที่จ่าย (ภงด.)</Label>
+                <p className="font-semibold text-sm">ภาษีหัก ณ ที่จ่าย (ภงด.)</p>
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <Checkbox
+                    checked={pitMode !== 'NONE'}
+                    onCheckedChange={(v) => {
+                      if (v === true) {
+                        setPitMode('SYSTEM');
+                      } else {
+                        setPitMode('NONE');
+                        setPitManualPercent('');
+                        setPitManualAmountBaht('');
+                        setPitManualIncomeLabel('');
+                      }
+                    }}
+                    disabled={!canSaveAdjustments}
+                  />
+                  <span>หักภาษี ณ ที่จ่ายในงวดนี้</span>
+                </label>
+                <p className="text-[11px] text-muted-foreground pl-6">
+                  ไม่ติ๊กเมื่อไม่ต้องหัก (เช่น ฝึกงานที่ยังไม่เข้าทำงานเต็มตัว)
+                </p>
+                {pitMode !== 'NONE' ? (
+                <div className="space-y-2 pl-6 pt-1">
                 <Select
                   value={pitMode}
                   onValueChange={(v) => {
-                    setPitMode(v as OfficePayrollPitMode);
-                    if (v === 'SYSTEM') {
+                    const next = v as OfficePayrollPitMode;
+                    setPitMode(next);
+                    if (next === 'SYSTEM' || next === 'FLAT_3_PERCENT') {
                       setPitManualIncomeLabel('');
+                    }
+                    if (next === 'FLAT_3_PERCENT') {
+                      setPitManualPercent('3');
+                      setPitManualAmountBaht('');
                     }
                   }}
                   disabled={!canSaveAdjustments}
@@ -507,11 +534,12 @@ export default function ExecutivePayrollRunStaffLinePage({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="SYSTEM">คำนวณจากระบบ (นโยบาย HR / D8)</SelectItem>
+                    <SelectItem value="FLAT_3_PERCENT">หัก 3% (เช่น ฝึกงาน)</SelectItem>
                     <SelectItem value="MANUAL_PERCENT">กำหนดเองเป็น % ของ Gross</SelectItem>
                     <SelectItem value="MANUAL_AMOUNT">กำหนดเองเป็นจำนวนเงิน (บาท)</SelectItem>
                   </SelectContent>
                 </Select>
-                {pitMode !== 'SYSTEM' ? (
+                {pitMode !== 'SYSTEM' && pitMode !== 'FLAT_3_PERCENT' ? (
                   <div className="grid gap-3 md:grid-cols-[1fr_220px]">
                     <div className="space-y-1">
                       <Label className="text-xs text-muted-foreground">ระบุว่าเป็นค่าอะไร</Label>
@@ -569,6 +597,8 @@ export default function ExecutivePayrollRunStaffLinePage({
                       </div>
                     )}
                   </div>
+                ) : null}
+                </div>
                 ) : null}
               </div>
             </div>

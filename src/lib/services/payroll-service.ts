@@ -3393,7 +3393,7 @@ export class PayrollService {
 
     const trimmedNotes = input.notes?.trim();
     const pitManualIncomeLabel =
-      pitMode === 'MANUAL_PERCENT' || pitMode === 'MANUAL_AMOUNT'
+      pitMode === 'MANUAL_PERCENT' || pitMode === 'MANUAL_AMOUNT' || pitMode === 'FLAT_3_PERCENT'
         ? (input.pitManualIncomeLabel || '').trim()
         : '';
     const hrLineAdjustments: OfficePayrollLineHrAdjustments = {

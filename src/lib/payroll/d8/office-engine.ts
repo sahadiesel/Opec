@@ -67,7 +67,11 @@ export function computeOfficePayrollLineD8(input: OfficePayrollD8Input): {
 
   const pitMode = input.pitMode ?? 'SYSTEM';
   let pit: number;
-  if (pitMode === 'MANUAL_PERCENT') {
+  if (pitMode === 'NONE') {
+    pit = 0;
+  } else if (pitMode === 'FLAT_3_PERCENT') {
+    pit = Math.round(statutoryEarningsBase * 0.03 * 100) / 100;
+  } else if (pitMode === 'MANUAL_PERCENT') {
     const p = Math.max(0, Math.min(100, Number(input.pitManualPercent) || 0));
     pit = Math.round(((statutoryEarningsBase * p) / 100) * 100) / 100;
   } else if (pitMode === 'MANUAL_AMOUNT') {

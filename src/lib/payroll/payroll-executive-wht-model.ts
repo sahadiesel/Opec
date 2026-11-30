@@ -128,10 +128,14 @@ export function buildPayrollExecutiveWhtPrintVm(
             : 'เงินเดือน / ค่าจ้างผู้บริหาร',
     formTypeCode: manualIncomeType === 'DIVIDEND' ? 'PND2' : 'PND1',
     withholdingTaxRateDisplayTh:
-      pitMode === 'MANUAL_PERCENT' && Number.isFinite(manualPercent)
-        ? `${manualPercent}%`
-        : usesManualWht
-          ? 'กำหนดเอง'
-          : 'ตามการคำนวณ Payroll (ผู้บริหาร)',
+      pitMode === 'NONE'
+        ? 'ไม่หัก'
+        : pitMode === 'FLAT_3_PERCENT'
+          ? '3%'
+          : pitMode === 'MANUAL_PERCENT' && Number.isFinite(manualPercent)
+            ? `${manualPercent}%`
+            : usesManualWht
+              ? 'กำหนดเอง'
+              : 'ตามการคำนวณ Payroll (ผู้บริหาร)',
   };
 }

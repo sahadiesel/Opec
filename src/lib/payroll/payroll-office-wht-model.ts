@@ -173,7 +173,17 @@ export function buildPayrollOfficeWhtPrintVm(input: {
 
     taxableIncomeAmount: grossAmount,
     withholdingTaxAmount: wht,
-    withholdingTaxRateDisplayTh: 'ตามการคำนวณ Payroll (พนักงานออฟฟิศ)',
+    withholdingTaxRateDisplayTh:
+      line.hrLineAdjustments?.pitMode === 'NONE'
+        ? 'ไม่หัก'
+        : line.hrLineAdjustments?.pitMode === 'FLAT_3_PERCENT'
+          ? '3%'
+          : line.hrLineAdjustments?.pitMode === 'MANUAL_PERCENT' &&
+              Number.isFinite(Number(line.hrLineAdjustments?.pitManualPercent))
+            ? `${Number(line.hrLineAdjustments?.pitManualPercent)}%`
+            : line.hrLineAdjustments?.pitMode === 'MANUAL_AMOUNT'
+              ? 'กำหนดเอง'
+              : 'ตามการคำนวณ Payroll (พนักงานออฟฟิศ)',
     withholdingTaxWordsTh: amountToThaiBahtText(wht),
     pitZeroNote,
 
