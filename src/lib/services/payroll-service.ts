@@ -140,6 +140,7 @@ import {
   fetchWorkerCashAdvancesPendingSalaryRecoveryForWorkers,
   syncWorkerCashAdvancesForPayrollBatch,
 } from '@/lib/payroll/cash-advance-recovery';
+import { recalculateOneOfficeRunLinePreserveHrAdjustments } from '@/lib/payroll/office-payroll-run-apply';
 import { normalizeTimesheetsForPayrollLine } from '@/lib/payroll/dedupe-timesheets-for-payroll';
 import {
   filterTimesheetsForWorkerPayroll,
@@ -3310,9 +3311,6 @@ export class PayrollService {
     user: User,
   ): Promise<{ grossPay: number; netPay: number }> {
     assertPayrollPermission(user, 'payroll_office', 'edit_batch');
-    const { recalculateOneOfficeRunLinePreserveHrAdjustments } = await import(
-      '@/lib/payroll/office-payroll-run-apply'
-    );
     const result = await recalculateOneOfficeRunLinePreserveHrAdjustments(this.db, runId, staffId);
     await writeAuditLog(this.db, user, {
       actionType: 'UPDATE',
