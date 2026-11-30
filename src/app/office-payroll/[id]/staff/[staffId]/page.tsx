@@ -1,5 +1,6 @@
 'use client';
 
+/** Office staff line — per-person recalc + HR adjustments (deploy via GitHub App Hosting). */
 import { use, useCallback, useEffect, useMemo, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
