@@ -329,7 +329,7 @@ export function PurchaseVendorBillsList({ mode }: { mode: PurchaseVendorBillsLis
     return billsFiltered.reduce((sum, b) => {
       if (b.status === 'PENDING_CANCELLATION' || b.status === 'CANCELLED') return sum;
       const money = vendorBillListMoneyColumns(b, purchaseById[b.purchaseId]);
-      return sum + (money?.paid ?? Number(b.billAmount) || 0);
+      return sum + ((money?.paid ?? Number(b.billAmount)) || 0);
     }, 0);
   }, [billsFiltered, purchaseById]);
 

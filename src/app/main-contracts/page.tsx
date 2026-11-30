@@ -117,6 +117,12 @@ export default function MainContractsPage() {
     [contracts],
   );
 
+  const customersQuery = useMemoFirebase(() => {
+    if (!firestore || !isStaff) return null;
+    return collection(firestore, 'customers');
+  }, [firestore, isStaff]);
+  const { data: customers } = useCollection<Customer>(customersQuery as any);
+
   const filteredContracts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return (contracts || []).filter((c) => {
@@ -132,12 +138,6 @@ export default function MainContractsPage() {
       );
     });
   }, [contracts, searchTerm, statusFilter, yearFilterCe, monthScope, customers]);
-
-  const customersQuery = useMemoFirebase(() => {
-    if (!firestore || !isStaff) return null;
-    return collection(firestore, 'customers');
-  }, [firestore, isStaff]);
-  const { data: customers } = useCollection<Customer>(customersQuery as any);
 
   const handleCreate = async () => {
     if (!canCreateContracts) {
