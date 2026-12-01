@@ -48,6 +48,11 @@ import {
 } from '@/lib/commercial/commercial-invoice-revision';
 import { resolveBillingMode } from '@/lib/commercial/resolve-billing-mode';
 import { sellSnapshotForWorkMode } from '@/lib/commercial/position-rate-sell';
+import {
+  normalizeQuotationTaxTerms,
+  taxPercentFromTaxTerms,
+  type QuotationTaxTerms,
+} from '@/lib/commercial/quotation-tax-terms';
 import { resolveWaveMonthPeriodBounds } from '@/lib/timesheet/wave-month-payroll-bridge';
 import { lastDayOfCalendarMonth } from '@/lib/timesheet/wave-month-utils';
 import {
@@ -175,8 +180,12 @@ async function writeCommercialDraftInvoiceCore(
   });
 
   const now = Date.now();
+  const taxTerms =
+    params.fields.taxTerms ??
+    normalizeQuotationTaxTerms(undefined, params.fields.vatPercent);
   const payload: Omit<CommercialInvoice, 'id'> = {
     ...params.fields,
+    taxTerms,
     invoiceNo,
     status: 'DRAFT',
     createdAt: now,
@@ -239,33 +248,55 @@ function isTripCommercialInvoice(cur: Pick<
   );
 }
 
-/** VAT สำหรับใบแจ้งหนี้เรียกเก็บ — อ้างอิงสัญญาหลักก่อน แล้วจึงใบเสนอราคาที่ระบุ แล้วจึง quotation ของลูกค้า */
-async function resolveVatPercent(
+/**
+ * ข้อกำหนดภาษี + VAT % สำหรับใบแจ้งหนี้เรียกเก็บ
+ * — ถ้ามีใบเสนอราคาที่ระบุ ให้ยึด taxTerms / taxPercent ของใบเสนอราคาก่อน
+ * — ไม่มีแล้วค่อยอ้างสัญญาหลัก / ใบเสนอราคาของลูกค้า / ค่าเริ่มต้น 7%
+ */
+async function resolveTaxTermsAndVatPercent(
   db: Firestore,
   customerId: string,
   contractId?: string,
   quotationId?: string,
-): Promise<number> {
-  if (contractId) {
-    const mcSnap = await getDoc(doc(db, 'main_contracts', contractId));
-    if (mcSnap.exists()) {
-      const mc = mcSnap.data() as MainContract;
-      if (mc.vatPercent != null && !Number.isNaN(Number(mc.vatPercent))) return Number(mc.vatPercent);
-    }
-  }
+): Promise<{ taxTerms: QuotationTaxTerms; vatPercent: number }> {
   if (quotationId) {
     const qSnap = await getDoc(doc(db, 'quotations', quotationId));
     if (qSnap.exists()) {
       const q = qSnap.data() as Quotation;
-      if (q.taxPercent != null && !Number.isNaN(Number(q.taxPercent))) return Number(q.taxPercent);
+      if (q.taxTerms != null || q.taxPercent != null) {
+        const taxTerms = normalizeQuotationTaxTerms(q.taxTerms, q.taxPercent);
+        return { taxTerms, vatPercent: taxPercentFromTaxTerms(taxTerms) };
+      }
+    }
+  }
+  if (contractId) {
+    const mcSnap = await getDoc(doc(db, 'main_contracts', contractId));
+    if (mcSnap.exists()) {
+      const mc = mcSnap.data() as MainContract;
+      if (mc.vatPercent != null && !Number.isNaN(Number(mc.vatPercent))) {
+        const vatPercent = Number(mc.vatPercent);
+        return { taxTerms: normalizeQuotationTaxTerms(undefined, vatPercent), vatPercent };
+      }
     }
   }
   const quotationsSnap = await getDocs(
     query(collection(db, 'quotations'), where('customerId', '==', customerId)),
   );
   const q0 = quotationsSnap.docs[0]?.data() as Quotation | undefined;
-  if (q0?.taxPercent != null) return Number(q0.taxPercent);
-  return 7;
+  if (q0?.taxTerms != null || q0?.taxPercent != null) {
+    const taxTerms = normalizeQuotationTaxTerms(q0.taxTerms, q0.taxPercent);
+    return { taxTerms, vatPercent: taxPercentFromTaxTerms(taxTerms) };
+  }
+  return { taxTerms: 'VAT_7', vatPercent: 7 };
+}
+
+async function resolveVatPercent(
+  db: Firestore,
+  customerId: string,
+  contractId?: string,
+  quotationId?: string,
+): Promise<number> {
+  return (await resolveTaxTermsAndVatPercent(db, customerId, contractId, quotationId)).vatPercent;
 }
 
 /**
@@ -574,7 +605,7 @@ export async function createCommercialDraftFromQuotationPoLines(
     throw new Error('ยอดรวมเป็น 0 — ตรวจราคา/จำนวนในใบเสนอราคาหรือ PO Line');
   }
 
-  const vatPercent = await resolveVatPercent(
+  const { taxTerms, vatPercent } = await resolveTaxTermsAndVatPercent(
     db,
     po.customerId,
     po.contractId?.trim() || undefined,
@@ -594,6 +625,7 @@ export async function createCommercialDraftFromQuotationPoLines(
       periodEnd,
       issueDate,
       currency,
+      taxTerms,
       vatPercent,
       ...totals,
       withholdingTaxAmount: 0,
@@ -1389,7 +1421,12 @@ export async function createCommercialInvoiceForQuotationPos(
 
   const amountBeforeTax = roundMoney(lines.reduce((s, l) => s + l.amount, 0));
   if (amountBeforeTax <= 0) throw new Error('ยอดรวมเป็น 0 — ตรวจราคา/จำนวนในใบเสนอราคาหรือ PO Line');
-  const vatPercent = await resolveVatPercent(db, customerId, contractId, vatQuotationId);
+  const { taxTerms, vatPercent } = await resolveTaxTermsAndVatPercent(
+    db,
+    customerId,
+    contractId,
+    vatQuotationId,
+  );
   const totals = computeCommercialInvoiceVatTotals(amountBeforeTax, vatPercent);
 
   return writeCommercialDraftInvoiceCore(db, params.actor, {
@@ -1404,6 +1441,7 @@ export async function createCommercialInvoiceForQuotationPos(
       periodEnd: params.periodEnd,
       issueDate: params.issueDate,
       currency: 'THB',
+      taxTerms,
       vatPercent,
       ...totals,
       withholdingTaxAmount: 0,

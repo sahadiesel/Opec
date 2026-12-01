@@ -54,6 +54,11 @@ export interface Quotation {
   internalNotes?: string;
   subtotal: number;
   discountAmount: number;
+  /**
+   * ข้อกำหนดภาษี — ค่าเริ่มต้น VAT_7
+   * ใช้ตอนสร้างใบแจ้งหนี้ (ยังแก้บนใบแจ้งหนี้ได้)
+   */
+  taxTerms?: import('@/lib/commercial/quotation-tax-terms').QuotationTaxTerms;
   taxPercent: number;
   taxAmount: number;
   grandTotal: number;

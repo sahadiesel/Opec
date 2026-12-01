@@ -120,6 +120,15 @@ import {
 } from '@/lib/services/tax-invoice-from-commercial-service';
 import { verifyOpecCustomerPaymentForCommercial } from '@/lib/services/commercial-payment-flow-service';
 import {
+  QUOTATION_TAX_TERMS_OPTIONS,
+  isTaxExemptTerms,
+  normalizeQuotationTaxTerms,
+  quotationTaxTermsLabel,
+  taxPercentFromTaxTerms,
+  type QuotationTaxTerms,
+} from '@/lib/commercial/quotation-tax-terms';
+import { updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -199,6 +208,8 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
   const [retroPrompts, setRetroPrompts] = useState<BillingRetroPromptSet | null>(null);
   const [taxFromComBusy, setTaxFromComBusy] = useState(false);
   const [offerTaxDialogOpen, setOfferTaxDialogOpen] = useState(false);
+  const [offerExemptDialogOpen, setOfferExemptDialogOpen] = useState(false);
+  const [taxTermsSaving, setTaxTermsSaving] = useState(false);
   const [draftLines, setDraftLines] = useState<CommercialInvoiceLine[]>([]);
   const [notesDraft, setNotesDraft] = useState('');
   /** ต้องกด「แก้ไข/เพิ่มรายการ」ก่อน จึงแก้จำนวน/ราคา/หมายเหตุได้ */
@@ -352,14 +363,21 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
     );
   }, [linesEditing, printLocale]);
 
+  const invoiceTaxTerms = useMemo(
+    () => (invoice ? normalizeQuotationTaxTerms(invoice.taxTerms, invoice.vatPercent) : 'VAT_7'),
+    [invoice],
+  );
+  const invoiceIsTaxExempt = isTaxExemptTerms(invoiceTaxTerms);
+
   const previewTotals = useMemo(() => {
     if (!invoice) return { before: 0, vat: 0, total: 0 };
     const before = roundMoney(
       draftLines.reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice), 0),
     );
-    const vat = roundMoney((before * (Number(invoice.vatPercent) || 0)) / 100);
+    const vatPct = taxPercentFromTaxTerms(invoiceTaxTerms);
+    const vat = roundMoney((before * vatPct) / 100);
     return { before, vat, total: roundMoney(before + vat) };
-  }, [draftLines, invoice]);
+  }, [draftLines, invoice, invoiceTaxTerms]);
 
   const canRegenerateFromTimesheets = useMemo(() => {
     if (!invoice || !canAct || invoice.status !== 'DRAFT') return false;
@@ -680,7 +698,9 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
         title: 'ยืนยันแล้ว',
         description: 'บันทึกการยืนยันยอดเรียกเก็บ (ฝั่ง OPEC)',
       });
-      if (canCreateTax && !invoice.linkedTaxInvoiceId) {
+      if (isTaxExemptTerms(normalizeQuotationTaxTerms(invoice.taxTerms, invoice.vatPercent))) {
+        setOfferExemptDialogOpen(true);
+      } else if (canCreateTax && !invoice.linkedTaxInvoiceId) {
         setOfferTaxDialogOpen(true);
       }
     } catch (e: unknown) {
@@ -691,6 +711,38 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
       });
     } finally {
       setActionBusy(false);
+    }
+  };
+
+  const handleSaveTaxTerms = async (next: QuotationTaxTerms) => {
+    if (!firestore || !invoice || invoice.status !== 'DRAFT' || !canAct) return;
+    if (!isCommercialInvoiceLatestEditable(invoice)) {
+      toast({ variant: 'destructive', title: 'แก้ไขไม่ได้', description: 'เอกสารรุ่นนี้ถูกแทนที่แล้ว' });
+      return;
+    }
+    setTaxTermsSaving(true);
+    try {
+      const vatPercent = taxPercentFromTaxTerms(next);
+      const amountBeforeTax = roundMoney(Number(invoice.amountBeforeTax) || 0);
+      const vatAmount = roundMoney((amountBeforeTax * vatPercent) / 100);
+      const totalAmount = roundMoney(amountBeforeTax + vatAmount);
+      await updateDocumentNonBlocking(doc(firestore, 'commercial_invoices', invoice.id), {
+        taxTerms: next,
+        vatPercent,
+        vatAmount,
+        totalAmount,
+        updatedAt: Date.now(),
+      });
+      toast({ title: 'บันทึกข้อกำหนดภาษีแล้ว', description: quotationTaxTermsLabel(next) });
+    } catch (e) {
+      console.error(e);
+      toast({
+        variant: 'destructive',
+        title: 'บันทึกไม่สำเร็จ',
+        description: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setTaxTermsSaving(false);
     }
   };
 
@@ -965,7 +1017,9 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
       );
       toast({
         title: 'ยืนยันรับเงินแล้ว',
-        description: `ออกใบกำกับ ${r.taxInvoiceNo} (ISSUED) · สมุด ${r.entryNo} — ตรวจรายละเอียดที่เมนูใบกำกับ/ใบเสร็จ`,
+        description: r.taxInvoiceNo
+          ? `ออกใบกำกับ ${r.taxInvoiceNo} (ISSUED) · สมุด ${r.entryNo} — ตรวจรายละเอียดที่เมนูใบกำกับ/ใบเสร็จ`
+          : `สินค้ายกเว้นภาษี · ออกใบเสร็จและลงสมุด ${r.entryNo} แล้ว — ไม่สร้างใบกำกับภาษี`,
       });
     } catch (e: unknown) {
       toast({
@@ -1264,7 +1318,9 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                     onClick={() => void handleVerifyOpecPayment()}
                   >
                     {verifyPayBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                    ยืนยันรับเงิน · ออกใบกำกับ (ISSUED) · ลง cashbook
+                    {invoiceIsTaxExempt
+                      ? 'ยืนยันรับเงิน · ออกใบเสร็จ (ยกเว้นภาษี) · ลง cashbook'
+                      : 'ยืนยันรับเงิน · ออกใบกำกับ (ISSUED) · ลง cashbook'}
                   </Button>
                 </div>
               ) : (
@@ -1283,7 +1339,26 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
           </p>
         )}
 
-        {invoice.status === 'ISSUED' && (
+        {invoice.status === 'ISSUED' && invoiceIsTaxExempt && (
+          <Alert className="border-amber-300 bg-amber-50/90 dark:bg-amber-950/30">
+            <Info className="h-4 w-4" />
+            <AlertTitle>สินค้า/บริการยกเว้นภาษี — ไม่ต้องออกใบกำกับภาษี</AlertTitle>
+            <AlertDescription className="space-y-2 text-sm">
+              <p>
+                ตามข้อกำหนดภาษีของใบเสนอราคา/ใบแจ้งหนี้นี้ ระบบ<strong>ข้ามการออกใบกำกับภาษี</strong> —
+                เมื่อลูกค้าคอนเฟิร์มการจ่ายเงินแล้ว ให้แจ้งฝ่ายบัญชีตรวจสอบหลักฐาน แล้วออก<strong>ใบเสร็จรับเงิน</strong>ตามปกติ
+              </p>
+              <p className="text-xs text-muted-foreground">
+                สถานะแจ้งจ่ายจากลูกค้า:{' '}
+                {invoice.customerPaymentReportedAt
+                  ? `แจ้งแล้ว ${formatDateTimeThaiBE(invoice.customerPaymentReportedAt)} — รอบัญชีตรวจสอบ`
+                  : 'ยังไม่มีการแจ้งจากลูกค้า'}
+              </p>
+            </AlertDescription>
+          </Alert>
+        )}
+
+        {invoice.status === 'ISSUED' && !invoiceIsTaxExempt && (
           <Alert className="border-emerald-200 bg-emerald-50/80 dark:bg-emerald-950/25">
             <FileBadge className="h-4 w-4" />
             <AlertTitle>ขั้นตอนบัญชี — ใบกำกับภาษี แยกจาก ใบเสร็จรับเงิน</AlertTitle>
@@ -1391,6 +1466,37 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
             <div>
               <div className="text-muted-foreground text-xs">{printT(docL, 'docDate')}</div>
               <div>{formatStoredDateThaiBE(invoice.issueDate)}</div>
+            </div>
+            <div className="sm:col-span-2 space-y-1.5">
+              <div className="text-muted-foreground text-xs">ข้อกำหนดภาษี</div>
+              {invoice.status === 'DRAFT' && canAct && isLatestRevision ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={invoiceTaxTerms}
+                    disabled={taxTermsSaving}
+                    onValueChange={(v) => void handleSaveTaxTerms(v as QuotationTaxTerms)}
+                  >
+                    <SelectTrigger className="h-9 w-full max-w-md">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {taxTermsSaving ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
+                </div>
+              ) : (
+                <div className="font-medium">{quotationTaxTermsLabel(invoiceTaxTerms)}</div>
+              )}
+              {invoiceIsTaxExempt ? (
+                <p className="text-xs text-amber-800">
+                  ยกเว้นภาษี — ยืนยันใบแจ้งหนี้แล้วจะข้ามใบกำกับภาษี ไปออกใบเสร็จรับเงินได้หลังลูกค้าจ่าย
+                </p>
+              ) : null}
             </div>
             <div className={isTripInvoice && canRegenerateFromTimesheets ? 'sm:col-span-2' : undefined}>
               <div className="text-muted-foreground text-xs">
@@ -2037,6 +2143,28 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
               }}
             >
               สร้างเลย
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={offerExemptDialogOpen} onOpenChange={setOfferExemptDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>สินค้า/บริการยกเว้นภาษี</AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2 text-sm text-left">
+              <p>
+                ใบแจ้งหนี้นี้กำหนดเป็น<strong>สินค้ายกเว้นภาษี</strong> — ระบบจะ<strong>ไม่ออกใบกำกับภาษี</strong>
+              </p>
+              <p>
+                เมื่อลูกค้าคอนเฟิร์มการจ่ายเงินแล้ว ให้แจ้งฝ่ายบัญชีตรวจสอบหลักฐาน จากนั้นฝ่ายบัญชีจะออก
+                <strong>ใบเสร็จรับเงิน</strong>ตามปกติ (ข้ามขั้นตอนใบกำกับ)
+              </p>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button type="button" onClick={() => setOfferExemptDialogOpen(false)}>
+              รับทราบ
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

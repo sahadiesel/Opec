@@ -54,7 +54,14 @@ import {
   quotationPaymentTermError,
   stripStaleQuotationPaymentFields,
 } from '@/lib/commercial/quotation-payment-term';
+import {
+  QUOTATION_TAX_TERMS_OPTIONS,
+  normalizeQuotationTaxTerms,
+  taxPercentFromTaxTerms,
+  type QuotationTaxTerms,
+} from '@/lib/commercial/quotation-tax-terms';
 import { formatMoney2, roundMoney2 } from '@/lib/ops/purchase-payment-milestones';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useDocumentPrintLocale } from '@/hooks/use-document-print-locale';
 import { DocumentPrintLocaleToggle } from '@/components/documents/document-print-locale-toggle';
 import { DocumentShareButton } from '@/components/documents/document-share-controls';
@@ -288,12 +295,16 @@ export default function QuotationDetailPage({ params }: { params: Promise<{ id: 
     const subtotal = roundMoney2(
       currentLines.reduce((sum, l) => sum + roundMoney2(Number(l.lineTotal) || 0), 0),
     );
-    const taxPercent = Number(header.taxPercent ?? quotation?.taxPercent ?? 7) || 7;
+    const taxTerms = normalizeQuotationTaxTerms(
+      header.taxTerms ?? quotation?.taxTerms,
+      header.taxPercent ?? quotation?.taxPercent,
+    );
+    const taxPercent = taxPercentFromTaxTerms(taxTerms);
     const discountAmount = roundMoney2(Number(header.discountAmount ?? quotation?.discountAmount ?? 0) || 0);
     const taxable = roundMoney2(subtotal - discountAmount);
     const taxAmount = roundMoney2(taxable * (taxPercent / 100));
     const grandTotal = roundMoney2(taxable + taxAmount);
-    return { subtotal, taxAmount, grandTotal, discountAmount, taxPercent };
+    return { subtotal, taxAmount, grandTotal, discountAmount, taxPercent, taxTerms };
   };
 
   const handlePrintQuotation = async (
@@ -460,6 +471,7 @@ export default function QuotationDetailPage({ params }: { params: Promise<{ id: 
           validUntilDate: editedHeader.validUntilDate ?? quotation.validUntilDate,
           currency: editedHeader.currency ?? quotation.currency,
           discountAmount: totals.discountAmount,
+          taxTerms: totals.taxTerms,
           taxPercent: totals.taxPercent,
           notes: editedHeader.notes ?? quotation.notes,
           internalNotes: editedHeader.internalNotes ?? quotation.internalNotes,
@@ -607,6 +619,7 @@ export default function QuotationDetailPage({ params }: { params: Promise<{ id: 
             taxAmount: totals.taxAmount,
             grandTotal: totals.grandTotal,
             discountAmount: totals.discountAmount,
+            taxTerms: totals.taxTerms,
             taxPercent: totals.taxPercent,
             createdAt: Date.now(),
             updatedAt: Date.now(),
@@ -1231,7 +1244,11 @@ export default function QuotationDetailPage({ params }: { params: Promise<{ id: 
                       </div>
                     </div>
                     <div className="flex justify-between items-center text-sm">
-                      <span className="text-muted-foreground">ภาษีมูลค่าเพิ่ม ({computeTotals(displayLines, editedHeader).taxPercent}%):</span>
+                      <span className="text-muted-foreground">
+                        {computeTotals(displayLines, editedHeader).taxTerms === 'TAX_EXEMPT'
+                          ? 'สินค้ายกเว้นภาษี:'
+                          : `ภาษีมูลค่าเพิ่ม (${computeTotals(displayLines, editedHeader).taxPercent}%):`}
+                      </span>
                       <span className="font-bold">฿{formatMoney2(computeTotals(displayLines, editedHeader).taxAmount)}</span>
                     </div>
                     <Separator className="my-2" />
@@ -1251,13 +1268,46 @@ export default function QuotationDetailPage({ params }: { params: Promise<{ id: 
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4 pt-4">
-                <div className="space-y-2">
-                  <Label className="text-[10px] font-bold text-muted-foreground">การจ่ายเงิน (Term of payment)</Label>
-                  <QuotationPaymentTermFields
-                    disabled={!isEditable}
-                    value={editedHeader}
-                    onChange={(next) => setEditedHeader((prev) => mergeQuotationPayment(prev, next))}
-                  />
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label className="text-[10px] font-bold text-muted-foreground">การจ่ายเงิน (Term of payment)</Label>
+                    <QuotationPaymentTermFields
+                      disabled={!isEditable}
+                      value={editedHeader}
+                      onChange={(next) => setEditedHeader((prev) => mergeQuotationPayment(prev, next))}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-[10px] font-bold text-muted-foreground">ข้อกำหนดภาษี</Label>
+                    <Select
+                      disabled={!isEditable}
+                      value={normalizeQuotationTaxTerms(editedHeader.taxTerms, editedHeader.taxPercent)}
+                      onValueChange={(v) => {
+                        const taxTerms = v as QuotationTaxTerms;
+                        setEditedHeader((prev) => ({
+                          ...prev,
+                          taxTerms,
+                          taxPercent: taxPercentFromTaxTerms(taxTerms),
+                        }));
+                      }}
+                    >
+                      <SelectTrigger className="h-10">
+                        <SelectValue placeholder="เลือกข้อกำหนดภาษี" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {normalizeQuotationTaxTerms(editedHeader.taxTerms, editedHeader.taxPercent) === 'TAX_EXEMPT' ? (
+                      <p className="text-[11px] text-amber-800 leading-snug">
+                        สินค้า/บริการยกเว้นภาษี — ใบแจ้งหนี้จะข้ามการออกใบกำกับภาษี
+                      </p>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-1">

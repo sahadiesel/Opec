@@ -539,6 +539,11 @@ export interface CommercialInvoice {
   periodEnd: string;
   issueDate: string;
   currency: string;
+  /**
+   * ข้อกำหนดภาษีจากใบเสนอราคา (หรือที่แก้บนใบนี้) —
+   * TAX_EXEMPT = ไม่สร้างใบกำกับภาษี ไปออกใบเสร็จได้หลังลูกค้ายืนยันจ่าย
+   */
+  taxTerms?: import('@/lib/commercial/quotation-tax-terms').QuotationTaxTerms;
   vatPercent: number;
   amountBeforeTax: number;
   vatAmount: number;
@@ -752,8 +757,12 @@ export type PaymentMethod = 'TRANSFER' | 'CASH' | 'CHEQUE' | 'OTHER';
 export interface MoneyReceipt {
   id: string;
   receiptNo: string;
-  taxInvoiceId: string;
-  taxInvoiceNo: string;
+  /** ว่างได้เมื่อสินค้ายกเว้นภาษี — ออกจากใบแจ้งหนี้โดยไม่ผ่านใบกำกับ */
+  taxInvoiceId?: string;
+  taxInvoiceNo?: string;
+  /** อ้างใบแจ้งหนี้เมื่อออกใบเสร็จจากเคสยกเว้นภาษี */
+  commercialInvoiceId?: string;
+  commercialInvoiceNo?: string;
   customerId: string;
   amount: number;
   currency: string;

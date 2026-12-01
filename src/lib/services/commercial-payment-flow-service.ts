@@ -62,6 +62,140 @@ export async function verifyOpecCustomerPaymentForCommercial(
     throw new Error('อนุมัติการรับเงินครั้งนี้แล้ว');
   }
 
+  /** สินค้ายกเว้นภาษี — ไม่สร้างใบกำกับ ลง cashbook + ปิด AR จากยอดใบแจ้งหนี้ */
+  if (com.taxTerms === 'TAX_EXEMPT') {
+    const issuedAt = Date.now();
+    const issueYmd = timestampToHtmlDateValue(issuedAt);
+    const arExisting = await findArForCommercial(db, com.id);
+    const dueYmd = addDaysToHtmlDate(issueYmd, 30);
+    let arId: string;
+    if (arExisting) {
+      arId = arExisting.id;
+    } else {
+      const { code: arNo } = await generateNextDocumentCode(db, 'ar', {
+        actor: actor.displayName,
+        userId: actor.id,
+      });
+      const r = await addDoc(
+        collection(db, 'accounts_receivable'),
+        sanitizeFirestorePayload({
+          customerId: com.customerId,
+          documentNo: arNo,
+          referenceType: 'COMMERCIAL_INVOICE' as const,
+          referenceId: com.id,
+          referenceNo: com.invoiceNo,
+          issueDate: issueYmd,
+          dueDate: dueYmd,
+          debitAmount: com.totalAmount,
+          creditAmount: 0,
+          outstandingAmount: com.totalAmount,
+          status: 'OPEN' as const,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }),
+      );
+      arId = r.id;
+    }
+
+    const { code: receiptNo } = await generateNextDocumentCode(db, 'money_receipt', {
+      actor: actor.displayName,
+      userId: actor.id,
+    });
+    const receiptRef = await addDoc(
+      collection(db, 'receipts'),
+      sanitizeFirestorePayload({
+        receiptNo,
+        commercialInvoiceId: com.id,
+        commercialInvoiceNo: com.invoiceNo,
+        customerId: com.customerId,
+        amount: com.totalAmount,
+        currency: com.currency || 'THB',
+        receiptDate: params.entryDate,
+        status: 'ISSUED' as const,
+        bankAccountId: params.bankAccountId,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        createdByUid: actor.id,
+        createdByName: actor.displayName,
+      }),
+    );
+
+    const cash = await recordCashbookMovementWithBalance(db, actor, {
+      bankAccountId: params.bankAccountId,
+      direction: 'IN',
+      amount: com.totalAmount,
+      entryDate: params.entryDate,
+      description: `รับเงินลูกค้า ${com.invoiceNo} (ยกเว้นภาษี · ใบเสร็จ ${receiptNo})`.slice(0, 500),
+      paymentMethod: 'TRANSFER',
+      entryType: 'CUSTOMER_RECEIPT',
+      referenceType: 'RECEIPT',
+      referenceId: receiptRef.id,
+    });
+
+    const batch = writeBatch(db);
+    batch.update(
+      doc(db, 'receipts', receiptRef.id),
+      sanitizeFirestorePayload({
+        cashbookEntryId: cash.cashbookEntryId,
+        cashbookEntryNo: cash.entryNo,
+        updatedAt: Date.now(),
+      }),
+    );
+    if (arExisting) {
+      batch.update(
+        doc(db, 'accounts_receivable', arExisting.id),
+        sanitizeFirestorePayload({
+          creditAmount: arExisting.debitAmount,
+          outstandingAmount: 0,
+          status: 'PAID' as const,
+          updatedAt: Date.now(),
+        }),
+      );
+    } else {
+      batch.update(
+        doc(db, 'accounts_receivable', arId),
+        sanitizeFirestorePayload({
+          creditAmount: com.totalAmount,
+          outstandingAmount: 0,
+          status: 'PAID' as const,
+          updatedAt: Date.now(),
+        }),
+      );
+    }
+    batch.update(
+      comRef,
+      sanitizeFirestorePayload({
+        opecPaymentVerifiedAt: issuedAt,
+        opecPaymentVerifiedByUid: actor.id,
+        opecPaymentVerifiedByName: actor.displayName || actor.email || actor.id,
+        opecPaymentBankAccountId: params.bankAccountId,
+        opecPaymentCashbookEntryId: cash.cashbookEntryId,
+        updatedAt: issuedAt,
+        updatedByUid: actor.id,
+        updatedByName: actor.displayName || actor.email || actor.id,
+      }),
+    );
+    await batch.commit();
+
+    await writeAuditLog(db, actor, {
+      actionType: 'UPDATE',
+      entityType: 'CommercialInvoice',
+      entityId: com.id,
+      entityLabel: `${com.invoiceNo} → ยืนยันรับเงิน (ยกเว้นภาษี)`,
+      sourceModule: 'commercial_invoices',
+      linkedIds: [com.customerId, arId, receiptRef.id, params.bankAccountId],
+      afterSummary: `บัญชียืนยันรับเงินสินค้ายกเว้นภาษี — ใบเสร็จ ${receiptNo}, cashbook ${cash.entryNo}`,
+    });
+
+    return {
+      taxInvoiceId: '',
+      taxInvoiceNo: '',
+      arId,
+      cashbookEntryId: cash.cashbookEntryId,
+      entryNo: cash.entryNo,
+    };
+  }
+
   let taxId = com.linkedTaxInvoiceId?.trim();
   if (!taxId) {
     const created = await createTaxInvoiceDraftFromIssuedCommercial(db, com.id, actor);

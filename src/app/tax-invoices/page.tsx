@@ -171,7 +171,12 @@ export default function TaxInvoicesPage() {
 
   const availableCommercialInvoices = useMemo(() => {
     if (!issuedCommercial?.length) return [];
-    return issuedCommercial.filter((c) => isConfirmedLatestCommercialInvoice(c) && !c.linkedTaxInvoiceId);
+    return issuedCommercial.filter(
+      (c) =>
+        isConfirmedLatestCommercialInvoice(c) &&
+        !c.linkedTaxInvoiceId &&
+        c.taxTerms !== 'TAX_EXEMPT',
+    );
   }, [issuedCommercial]);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);

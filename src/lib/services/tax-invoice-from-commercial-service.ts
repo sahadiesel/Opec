@@ -90,6 +90,11 @@ export async function createTaxInvoiceDraftFromIssuedCommercial(
       'สร้างใบกำกับภาษีได้เฉพาะใบแจ้งหนี้ที่ยืนยันแล้ว (ISSUED) และเป็นฉบับล่าสุด — รุ่นที่ถูกแก้ไข (REVISED) ใช้ไม่ได้',
     );
   }
+  if (com.taxTerms === 'TAX_EXEMPT') {
+    throw new Error(
+      'ใบแจ้งหนี้นี้เป็นสินค้า/บริการยกเว้นภาษี — ไม่ต้องออกใบกำกับภาษี ให้ข้ามไปออกใบเสร็จรับเงินหลังลูกค้ายืนยันการจ่าย',
+    );
+  }
   const linkedTaxId = String(com.linkedTaxInvoiceId || '').trim();
   if (linkedTaxId) {
     const linkedSnap = await getDoc(doc(db, 'tax_invoices', linkedTaxId));

@@ -45,6 +45,12 @@ import {
   quotationPaymentCreateFields,
   quotationPaymentTermError,
 } from '@/lib/commercial/quotation-payment-term';
+import {
+  QUOTATION_TAX_TERMS_OPTIONS,
+  normalizeQuotationTaxTerms,
+  taxPercentFromTaxTerms,
+  type QuotationTaxTerms,
+} from '@/lib/commercial/quotation-tax-terms';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { generateNextDocumentCode, getPreviewPattern } from '@/lib/services/numbering-service';
 import { useAppUser } from '@/hooks/use-app-user';
@@ -131,6 +137,7 @@ export default function QuotationsPage() {
     projectTitle: '',
     subtotal: 0,
     discountAmount: 0,
+    taxTerms: 'VAT_7',
     taxPercent: 7,
     taxAmount: 0,
     grandTotal: 0,
@@ -159,9 +166,13 @@ export default function QuotationsPage() {
       const customer = customers?.find(c => c.id === newQuotation.customerId);
 
       // 2. Create the document
+      const taxTerms = normalizeQuotationTaxTerms(newQuotation.taxTerms, newQuotation.taxPercent);
+      const taxPercent = taxPercentFromTaxTerms(taxTerms);
       const docRef = await addDocumentNonBlocking(collection(firestore, 'quotations'), {
         ...newQuotation,
         ...quotationPaymentCreateFields(newQuotation),
+        taxTerms,
+        taxPercent,
         quotationNo: finalNo,
         baseQuotationNo: finalNo,
         revisionNo: 0,
@@ -321,11 +332,15 @@ export default function QuotationsPage() {
                 <DialogDescription>ระบุรายละเอียดเบื้องต้นเพื่อเริ่มต้นจัดทำข้อเสนอเชิงพาณิชย์</DialogDescription>
               </DialogHeader>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-4">
-                <div className="space-y-2 md:col-span-2">
+                <div className="space-y-2">
                   <Label>ชื่อใบเสนอราคา / หัวข้อโครงการ</Label>
-                  <Input value={newQuotation.projectTitle} onChange={e => setNewQuotation({...newQuotation, projectTitle: e.target.value})} placeholder="เช่น โครงการ Maintenance Platform A" />
+                  <Input
+                    value={newQuotation.projectTitle}
+                    onChange={(e) => setNewQuotation({ ...newQuotation, projectTitle: e.target.value })}
+                    placeholder="เช่น โครงการ Maintenance Platform A"
+                  />
                 </div>
-                <div className="space-y-2 md:col-span-2">
+                <div className="space-y-2">
                   <Label>เลขที่เอกสาร (Internal Ref)</Label>
                   <Input value={newQuotation.quotationNo} disabled className="bg-muted/50 font-mono font-bold" />
                   <p className="text-[10px] text-muted-foreground italic">* เลขที่จริงจะถูกออกให้โดยระบบเมื่อกดบันทึก</p>
@@ -356,12 +371,42 @@ export default function QuotationsPage() {
                     }
                   />
                 </div>
-                <div className="space-y-2 md:col-span-2">
+                <div className="space-y-2">
                   <Label>การจ่ายเงิน (Term of payment)</Label>
                   <QuotationPaymentTermFields
                     value={newQuotation}
                     onChange={(next) => setNewQuotation((prev) => mergeQuotationPayment(prev, next))}
                   />
+                </div>
+                <div className="space-y-2">
+                  <Label>ข้อกำหนดภาษี</Label>
+                  <Select
+                    value={normalizeQuotationTaxTerms(newQuotation.taxTerms, newQuotation.taxPercent)}
+                    onValueChange={(v) => {
+                      const taxTerms = v as QuotationTaxTerms;
+                      setNewQuotation({
+                        ...newQuotation,
+                        taxTerms,
+                        taxPercent: taxPercentFromTaxTerms(taxTerms),
+                      });
+                    }}
+                  >
+                    <SelectTrigger className="h-10">
+                      <SelectValue placeholder="เลือกข้อกำหนดภาษี" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {normalizeQuotationTaxTerms(newQuotation.taxTerms, newQuotation.taxPercent) === 'TAX_EXEMPT' ? (
+                    <p className="text-[10px] text-amber-800 leading-snug">
+                      สินค้า/บริการยกเว้นภาษี — เมื่อยืนยันใบแจ้งหนี้จะข้ามใบกำกับภาษี ไปออกใบเสร็จรับเงินได้
+                    </p>
+                  ) : null}
                 </div>
               </div>
               <DialogFooter>
