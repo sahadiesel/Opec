@@ -273,7 +273,7 @@ export default function QuotationsPage() {
           <Info className="h-5 w-5 text-primary" />
           <AlertTitle className="font-bold">นโยบายเลขที่เอกสาร (Quotation Numbering)</AlertTitle>
           <AlertDescription className="text-sm">
-            ระบบจะรันเลขที่ใบเสนอราคาให้โดยอัตโนมัติ (QT-YYYY-MM-XXXXX) เมื่อมีการยืนยันการบันทึก เพื่อความต่อเนื่องของข้อมูลทางบัญชี
+            ระบบจะรันเลขที่ใบเสนอราคาให้โดยอัตโนมัติ (QT-YYYY-XXXXX) เมื่อมีการยืนยันการบันทึก เพื่อความต่อเนื่องของข้อมูลทางบัญชี
           </AlertDescription>
         </Alert>
 

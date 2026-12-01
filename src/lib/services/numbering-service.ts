@@ -26,7 +26,7 @@ export const SEQUENCE_REGISTRY: Record<string, SequenceConfig> = {
   main_contract: { label: 'Main Contract', prefix: 'MC-', padding: 5, dept: 'sales', resetPolicy: 'yearly', collectionName: 'main_contracts', fieldName: 'contractNumber' },
   customer: { label: 'Customer', prefix: 'CUS-', padding: 5, dept: 'sales', resetPolicy: 'none', collectionName: 'customers', fieldName: 'customerCode' },
   customer_po: { label: 'Customer PO', prefix: 'PO-', padding: 5, dept: 'sales', resetPolicy: 'yearly', collectionName: 'purchase_orders', fieldName: 'poCode' },
-  quotation: { label: 'Quotation', prefix: 'QT-', padding: 5, dept: 'sales', resetPolicy: 'monthly', collectionName: 'quotations', fieldName: 'quotationNo' },
+  quotation: { label: 'Quotation', prefix: 'QT-', padding: 5, dept: 'sales', resetPolicy: 'yearly', collectionName: 'quotations', fieldName: 'quotationNo' },
   sales_term: { label: 'Sales Term', prefix: 'SLT-', padding: 4, dept: 'sales', resetPolicy: 'yearly', collectionName: 'sales_contract_terms', fieldName: 'contractNo' },
   cost_term: { label: 'Cost Term', prefix: 'CST-', padding: 4, dept: 'sales', resetPolicy: 'yearly', collectionName: 'labor_cost_contract_terms', fieldName: 'id' },
   billing_note: { label: 'Billing Note', prefix: 'BN-', padding: 4, dept: 'accounting', resetPolicy: 'monthly', collectionName: 'billing_notes', fieldName: 'billingNoteNo' },
