@@ -1,6 +1,10 @@
 import type { MainContract } from '@/lib/types';
 import { coerceToGregorianYmd, gregorianYmdsEqual } from '@/lib/date-thai';
 import { isBangkokWeeklyRestDayYmd } from '@/lib/attendance/bangkok-calendar';
+import {
+  resolveRatePolicyApplyMode,
+  type RatePolicyApplyMode,
+} from '@/lib/commercial/rate-policy-apply';
 
 export interface SellRestDayResolution {
   active: boolean;
@@ -8,6 +12,7 @@ export interface SellRestDayResolution {
   publicHolidayWrap?: number;
   weeklyNormalMult?: number;
   weeklyOtMult?: number;
+  applyMode?: RatePolicyApplyMode;
 }
 
 /**
@@ -19,6 +24,7 @@ export function resolveSellRestDay(
 ): SellRestDayResolution {
   const sell = contract?.rateMultiplierPolicy?.sell;
   if (!sell) return { active: false, kind: 'none' };
+  const applyMode = resolveRatePolicyApplyMode(contract?.rateMultiplierPolicy?.sellApplyMode);
 
   const ymd = coerceToGregorianYmd(dateStr);
   const holidays = contract.contractSellCalendarHolidays || [];
@@ -27,6 +33,7 @@ export function resolveSellRestDay(
       active: true,
       kind: 'public_holiday',
       publicHolidayWrap: Number(sell.publicHoliday ?? 1),
+      applyMode,
     };
   }
 
@@ -42,6 +49,7 @@ export function resolveSellRestDay(
       kind: 'weekly_rest',
       weeklyNormalMult: sunday,
       weeklyOtMult: sundayOt,
+      applyMode,
     };
   }
 

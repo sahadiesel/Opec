@@ -213,8 +213,11 @@ export interface MainContract {
       sunday: number;
       sundayOt: number;
       standby: number;
+      brief: number;
+      preMob: number;
       mobilization: number;
       demobilization: number;
+      /** @deprecated เก็บเพื่อ billing `travel_day` เดิม — ไม่แสดงในฟอร์มสัญญา */
       travel: number;
     };
     cost: {
@@ -224,10 +227,22 @@ export interface MainContract {
       sunday: number;
       sundayOt: number;
       standby: number;
+      brief: number;
+      preMob: number;
       mobilization: number;
       demobilization: number;
       travel: number;
     };
+    /**
+     * ฝั่ง Billing: ใช้ค่าใน sell เป็นตัวคูณ หรือบวกเพิ่ม (บาท)
+     * @default 'multiply'
+     */
+    sellApplyMode?: 'multiply' | 'add';
+    /**
+     * ฝั่ง Payroll: ใช้ค่าใน cost เป็นตัวคูณ หรือบวกเพิ่ม (บาท)
+     * @default 'multiply'
+     */
+    costApplyMode?: 'multiply' | 'add';
   };
   /** วันหยุดร่วมทั้งสัญญา (ทุกตำแหน่งใช้ชุดเดียวกัน) — ฝั่งวางบิล */
   contractSellWeeklyRestPattern?: 'none' | 'sat_sun' | 'sunday_only';
@@ -521,6 +536,8 @@ export interface GlobalRateMultiplierPolicy {
     sunday: number;
     sundayOt: number;
     standby: number;
+    brief: number;
+    preMob: number;
     mobilization: number;
     demobilization: number;
     travel: number;
@@ -532,6 +549,8 @@ export interface GlobalRateMultiplierPolicy {
     sunday: number;
     sundayOt: number;
     standby: number;
+    brief: number;
+    preMob: number;
     mobilization: number;
     demobilization: number;
     travel: number;

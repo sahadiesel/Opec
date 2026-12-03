@@ -13,6 +13,7 @@ import {
 } from '@/lib/payroll/timesheet-labor-base-cost';
 import { resolveMatrixCostRate, resolveOffshoreHourlyDivisor } from '@/lib/commercial/position-rate-matrix';
 import {
+  applyContractPayrollLaborOverlay,
   type WorkerGlobalLaborContext,
   workerGlobalLaborToPayrollRestSchedule,
 } from '@/lib/payroll/worker-global-labor-policy';
@@ -28,6 +29,8 @@ type GlobalCostMultiplierPolicy = {
   sunday?: number;
   sundayOt?: number;
   standby?: number;
+  brief?: number;
+  preMob?: number;
   mobilization?: number;
   demobilization?: number;
   travel?: number;
@@ -41,6 +44,8 @@ export const DEFAULT_REGISTRY_EVENT_MULTIPLIER_POLICY: GlobalCostMultiplierPolic
   sunday: 1.5,
   sundayOt: 2,
   standby: 0.5,
+  brief: 1,
+  preMob: 1,
   mobilization: 1,
   demobilization: 1,
   travel: 1,
@@ -139,8 +144,8 @@ export interface RegistryWorkerTimesheetGrossResult {
 }
 
 /**
- * ฐานค่าแรง: ลูกจ้าง + ตำแหน่ง (และ override รายคน) → work_day ใช้แพ็กต้นทุน + OT ตาม PO snapshot + ปฏิทิน/ตัวคูณ HR
- * เหตุอื่น: ตัวคูณจาก HR Settings (worker_global_labor)
+ * ฐานค่าแรง: ลูกจ้าง + ตำแหน่ง → แพ็กต้นทุนตามสัญญา
+ * ตัวคูณ/ปฏิทินจ่าย: จากสัญญาที่ timesheet อ้างถึง (fallback HR Settings ถ้าสัญญายังไม่ตั้ง)
  */
 export function computeRegistryWorkerTimesheetGross(
   ts: DailyTimesheet,
@@ -154,6 +159,7 @@ export function computeRegistryWorkerTimesheetGross(
     poContractById?: Map<string, string>;
     /** PO id → poWorkMode — ใช้แทน workMode บน daily เมื่อ PO กำหนด offshore/onshore */
     poWorkModeByPoId?: Map<string, JobMode>;
+    /** ค่าเริ่มต้นจาก HR — จะถูกทับด้วยตัวคูณ/ปฏิทินบนสัญญา */
     workerGlobalLabor: WorkerGlobalLaborContext;
   },
 ): RegistryWorkerTimesheetGrossResult {
@@ -211,8 +217,10 @@ export function computeRegistryWorkerTimesheetGross(
     };
   }
 
-  const policy = workerLaborCostPolicy(input.workerGlobalLabor);
-  const payrollRestSchedule = workerGlobalLaborToPayrollRestSchedule(input.workerGlobalLabor);
+  const laborForContract = applyContractPayrollLaborOverlay(mainContract, input.workerGlobalLabor);
+  const policy = workerLaborCostPolicy(laborForContract);
+  const payrollRestSchedule = workerGlobalLaborToPayrollRestSchedule(laborForContract);
+  const costApplyMode = laborForContract.costApplyMode;
 
   const poLine = input.poLine;
   const statedHours = poLine.normalWorkHoursSnapshot === 12 ? 12 : 8;
@@ -236,6 +244,7 @@ export function computeRegistryWorkerTimesheetGross(
       otAfterShiftMultiplier: otMult,
       standbyCostMultiplier,
       eventType: payTs.eventType,
+      applyMode: costApplyMode,
     });
     /** M1/D1: คูณจำนวนเที่ยว — SB ใช้ standbyUnits ในสูตรชม.อยู่แล้ว */
     let tripUnits = 1;

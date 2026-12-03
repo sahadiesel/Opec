@@ -48,6 +48,10 @@ import {
 import type { StatedPackageHours } from '@/lib/commercial/package-hourly-rate';
 import { resolveSellRestDay, type SellRestDayResolution } from '@/lib/commercial/sell-rest-day';
 import {
+  applyRatePolicyToAmount,
+  resolveRatePolicyApplyMode,
+} from '@/lib/commercial/rate-policy-apply';
+import {
   defaultPackageHoursForWorkMode,
   mobDayChargeKindToEventType,
   resolveTimesheetBillingCharge,
@@ -640,6 +644,16 @@ function applySellRestMultiplier(
   bucket: 'normal' | 'ot',
 ): number {
   if (!rest.active) return amount;
+  const mode = resolveRatePolicyApplyMode(rest.applyMode);
+  /** โหมดบวก: บวกที่ยอดวันแล้ว — ไม่สเกล/บวกซ้ำบน OT รายชม. */
+  if (mode === 'add') {
+    if (bucket === 'ot') return amount;
+    const factor =
+      rest.kind === 'public_holiday'
+        ? Number(rest.publicHolidayWrap ?? 0)
+        : Number(rest.weeklyNormalMult ?? 0);
+    return applyRatePolicyToAmount(amount, factor, 'add');
+  }
   if (rest.kind === 'public_holiday') {
     return amount * Math.max(0, rest.publicHolidayWrap ?? 1);
   }
@@ -722,9 +736,17 @@ function workDayFromDayRateBilling(
   if (nh > 0) {
     let dayAmt = sellRate;
     if (sellRest.active && sellRest.kind === 'public_holiday') {
-      dayAmt *= Math.max(0, sellRest.publicHolidayWrap ?? 1);
+      dayAmt = applyRatePolicyToAmount(
+        sellRate,
+        Number(sellRest.publicHolidayWrap ?? 1),
+        sellRest.applyMode,
+      );
     } else if (sellRest.active && sellRest.kind === 'weekly_rest') {
-      dayAmt *= Math.max(0, sellRest.weeklyNormalMult ?? 1);
+      dayAmt = applyRatePolicyToAmount(
+        sellRate,
+        Number(sellRest.weeklyNormalMult ?? 1),
+        sellRest.applyMode,
+      );
     }
     pushAcc(map, accKey(pos, 'work_day', dayAmt), {
       workerId: wid,
@@ -898,7 +920,14 @@ function billingNonWorkDayFromPoAndContract(
       matrixDayRate != null
         ? 1
         : poFallbackSellDayMultiplier(mainContract, ts.eventType, otRules);
-    const amt = sellRate * mult;
+    const amt =
+      matrixDayRate != null
+        ? sellRate
+        : applyRatePolicyToAmount(
+            sellRate,
+            mult,
+            mainContract?.rateMultiplierPolicy?.sellApplyMode,
+          );
     pushAcc(map, accKey(pos, ts.eventType, amt), {
       workerId: wid,
       positionId: pos,

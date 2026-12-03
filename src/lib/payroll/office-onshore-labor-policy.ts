@@ -99,6 +99,8 @@ function readWorkerCost(cfg: Record<string, unknown>): WorkerGlobalLaborCostMult
     sunday: num(o.sunday, d.sunday),
     sundayOt: num(o.sundayOt, d.sundayOt),
     standby: num(o.standby, d.standby),
+    brief: num(o.brief, d.brief),
+    preMob: num(o.preMob, d.preMob),
     mobilization: num(o.mobilization, d.mobilization),
     demobilization: num(o.demobilization, d.demobilization),
     travel: num(o.travel, d.travel),

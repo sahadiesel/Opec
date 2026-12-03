@@ -122,19 +122,21 @@ import {
 
 const NO_PERM = 'คุณไม่มีสิทธ์ในการทำรายการ';
 
+/** รูปแบบเดียวกับกฎตัวคูณฝั่งขายบนหน้าสัญญาหลัก */
 const LABOR_OT_MULT_FIELDS: readonly { key: keyof WorkerGlobalLaborCostMultipliers; label: string }[] = [
-  { key: 'otAfterShift', label: 'OT หลังกะ' },
+  { key: 'otAfterShift', label: 'OT' },
   { key: 'holiday', label: 'Holiday' },
-  { key: 'publicHoliday', label: 'นักขัตฤกษ์' },
-  { key: 'sunday', label: 'อาทิตย์' },
-  { key: 'sundayOt', label: 'อาทิตย์ OT' },
+  { key: 'publicHoliday', label: 'Public Holiday' },
+  { key: 'sunday', label: 'Sunday' },
+  { key: 'sundayOt', label: 'Sunday OT' },
 ];
 
 const LABOR_EVENT_MULT_FIELDS: readonly { key: keyof WorkerGlobalLaborCostMultipliers; label: string }[] = [
   { key: 'standby', label: 'Standby' },
+  { key: 'brief', label: 'Brief' },
+  { key: 'preMob', label: 'Pre-Mob' },
   { key: 'mobilization', label: 'Mob' },
   { key: 'demobilization', label: 'Demob' },
-  { key: 'travel', label: 'Travel' },
 ];
 
 function CompactLaborMultInput({
@@ -1478,7 +1480,7 @@ export default function HrSettingsPage() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-3">
               <Label className="text-[11px] font-semibold text-foreground">ตัวคูณลูกจ้าง Onshore</Label>
               <LaborMultiplierFieldList
                 fields={LABOR_OT_MULT_FIELDS}
@@ -1493,7 +1495,7 @@ export default function HrSettingsPage() {
                 fields={LABOR_EVENT_MULT_FIELDS}
                 cost={officeOnshoreDraft.workerCost}
                 disabled={loading || !canEdit}
-                columns={4}
+                columns={5}
                 onChange={(key, value) =>
                   setOfficeOnshoreDraft((d) => ({ ...d, workerCost: { ...d.workerCost, [key]: value } }))
                 }
@@ -1550,8 +1552,7 @@ export default function HrSettingsPage() {
                 <span className="font-mono text-xs text-muted-foreground w-[4.25rem] text-right shrink-0">—</span>
               </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold text-foreground">OT / Holiday / นักขัตฤกษ์ / อาทิตย์</Label>
+              <div className="space-y-3">
                 <LaborMultiplierFieldList
                   fields={LABOR_OT_MULT_FIELDS}
                   cost={workerLaborDraft.cost}
@@ -1561,15 +1562,11 @@ export default function HrSettingsPage() {
                     setWorkerLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
                   }
                 />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold text-foreground">Standby / Mob / Demob / Travel</Label>
                 <LaborMultiplierFieldList
                   fields={LABOR_EVENT_MULT_FIELDS}
                   cost={workerLaborDraft.cost}
                   disabled={loading || !canEdit}
-                  columns={4}
+                  columns={5}
                   onChange={(key, value) =>
                     setWorkerLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
                   }
@@ -1630,8 +1627,7 @@ export default function HrSettingsPage() {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold text-foreground">OT / Holiday / นักขัตฤกษ์ / อาทิตย์</Label>
+              <div className="space-y-3">
                 <LaborMultiplierFieldList
                   fields={LABOR_OT_MULT_FIELDS}
                   cost={lumpSumLaborDraft.cost}
@@ -1641,15 +1637,11 @@ export default function HrSettingsPage() {
                     setLumpSumLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
                   }
                 />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold text-foreground">Standby / Mob / Demob / Travel</Label>
                 <LaborMultiplierFieldList
                   fields={LABOR_EVENT_MULT_FIELDS}
                   cost={lumpSumLaborDraft.cost}
                   disabled={loading || !canEdit}
-                  columns={4}
+                  columns={5}
                   onChange={(key, value) =>
                     setLumpSumLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
                   }

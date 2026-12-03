@@ -692,7 +692,7 @@ export class PayrollService {
             ts.purchaseOrderId ||
             '?';
           missingReasons.add(
-            `${ts.date} ${ts.eventType} [${contractLabel}]: ฐานค่าแรงหรือตัวคูณได้ 0 (ตรวจอัตราต้นทุนตามสัญญา/ตำแหน่ง และ HR ตั้งค่าตัวคูณ/ปฏิทิน)`,
+            `${ts.date} ${ts.eventType} [${contractLabel}]: ฐานค่าแรงหรือตัวคูณได้ 0 (ตรวจอัตราต้นทุน/ตัวคูณ/ปฏิทินบนสัญญา)`,
           );
         }
       }
@@ -1158,6 +1158,7 @@ export class PayrollService {
               workerRec,
               { offshore: workerGlobalLabor, onshore: officeOnshoreLabor, lumpSum: lumpSumLabor },
               poWorkModeByPoId,
+              { contractMap, poContractById },
             ),
         }),
         deductionsBreakdown,
@@ -2206,6 +2207,7 @@ export class PayrollService {
             workerById.get(workerId),
             { offshore: workerGlobalLabor, onshore: officeOnshoreLabor, lumpSum: lumpSumLabor },
             poWorkModeByPoId,
+            { contractMap, poContractById },
           ),
       });
       const daySum = round2Payroll(
@@ -2951,6 +2953,7 @@ export class PayrollService {
             workerById.get(workerId),
             { offshore: workerGlobalLabor, onshore: officeOnshoreLabor, lumpSum: lumpSumLabor },
             poWorkModeByPoId,
+            { contractMap, poContractById },
           ),
       });
       const daySum = round2Payroll(
@@ -3025,6 +3028,7 @@ export class PayrollService {
             workerById.get(workerId),
             { offshore: workerGlobalLabor, onshore: officeOnshoreLabor, lumpSum: lumpSumLabor },
             poWorkModeByPoId,
+            { contractMap, poContractById },
           ),
       }),
       grossAmount: isSupplemental ? effectiveGross : workerGross,

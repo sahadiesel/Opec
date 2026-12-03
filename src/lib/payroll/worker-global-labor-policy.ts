@@ -2,11 +2,15 @@
  * ตัวคูณ + ปฏิทินวันหยุดฝั่งต้นทุนลูกจ้างบริษัท Offshore — HR Settings (`payroll_policies/policy_worker_global_labor`)
  */
 import { doc, getDoc, type Firestore } from 'firebase/firestore';
-import type { PayrollPolicyRecord } from '@/lib/types';
+import type { MainContract, PayrollPolicyRecord } from '@/lib/types';
 import type { CalendarHolidayEntry, WeeklyRestPattern } from '@/lib/contract-position-rate-extras';
 import { coerceToGregorianYmd, gregorianYmdsEqual } from '@/lib/date-thai';
 import { HR_WORKER_GLOBAL_LABOR_POLICY_ID } from '@/lib/payroll/d8/hr-statutory-policy-ids';
 import type { PayrollRestDaySchedule } from '@/lib/payroll/package-labor-cost';
+import {
+  resolveRatePolicyApplyMode,
+  type RatePolicyApplyMode,
+} from '@/lib/commercial/rate-policy-apply';
 
 export type WorkerGlobalLaborCostMultipliers = {
   otAfterShift: number;
@@ -15,8 +19,11 @@ export type WorkerGlobalLaborCostMultipliers = {
   sunday: number;
   sundayOt: number;
   standby: number;
+  brief: number;
+  preMob: number;
   mobilization: number;
   demobilization: number;
+  /** คงไว้สำหรับ timesheet `travel_day` เดิม — ไม่แสดงในฟอร์ม HR แบบเดียวกับสัญญา */
   travel: number;
 };
 
@@ -24,6 +31,8 @@ export type WorkerGlobalLaborContext = {
   cost: WorkerGlobalLaborCostMultipliers;
   weeklyRestPattern: WeeklyRestPattern;
   calendarHolidays: CalendarHolidayEntry[];
+  /** จากสัญญา — default multiply */
+  costApplyMode?: RatePolicyApplyMode;
 };
 
 /** สอดคล้องกับ DEFAULT_REGISTRY_EVENT_MULTIPLIER_POLICY เดิม */
@@ -35,12 +44,15 @@ export const DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT: WorkerGlobalLaborContext = {
     sunday: 1.5,
     sundayOt: 2,
     standby: 0.5,
+    brief: 1,
+    preMob: 1,
     mobilization: 1,
     demobilization: 1,
     travel: 1,
   },
   weeklyRestPattern: 'none',
   calendarHolidays: [],
+  costApplyMode: 'multiply',
 };
 
 function num(v: unknown, fallback: number): number {
@@ -59,6 +71,8 @@ function readCostMult(cfg: Record<string, unknown>): WorkerGlobalLaborCostMultip
     sunday: num(o.sunday, d.sunday),
     sundayOt: num(o.sundayOt, d.sundayOt),
     standby: num(o.standby, d.standby),
+    brief: num(o.brief, d.brief),
+    preMob: num(o.preMob, d.preMob),
     mobilization: num(o.mobilization, d.mobilization),
     demobilization: num(o.demobilization, d.demobilization),
     travel: num(o.travel, d.travel),
@@ -142,7 +156,10 @@ export function workerGlobalLaborContextFromPolicy(rec: PayrollPolicyRecord | nu
   };
 }
 
-export function workerGlobalLaborToPayrollRestSchedule(ctx: WorkerGlobalLaborContext): PayrollRestDaySchedule {
+export function workerGlobalLaborToPayrollRestSchedule(
+  ctx: WorkerGlobalLaborContext,
+  applyMode?: RatePolicyApplyMode | null,
+): PayrollRestDaySchedule {
   return {
     weeklyRestPattern: ctx.weeklyRestPattern,
     calendarHolidays: ctx.calendarHolidays,
@@ -151,6 +168,44 @@ export function workerGlobalLaborToPayrollRestSchedule(ctx: WorkerGlobalLaborCon
       sunday: ctx.cost.sunday,
       sundayOt: ctx.cost.sundayOt,
     },
+    applyMode: resolveRatePolicyApplyMode(applyMode ?? ctx.costApplyMode),
+  };
+}
+
+/**
+ * ตัวคูณ/ปฏิทินฝั่งจ่ายตามสัญญาที่ timesheet อ้างถึง
+ * — ราคา + ตัวคูณตามสัญญา; ถ้าสัญญายังไม่มีปฏิทิน/รูปแบบวันหยุด ใช้ค่าจาก HR เป็น fallback
+ */
+export function applyContractPayrollLaborOverlay(
+  contract: MainContract | undefined | null,
+  hrFallback: WorkerGlobalLaborContext,
+): WorkerGlobalLaborContext {
+  const costFromContract = contract?.rateMultiplierPolicy?.cost;
+  const cost: WorkerGlobalLaborCostMultipliers = {
+    ...DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT.cost,
+    ...hrFallback.cost,
+    ...(costFromContract && typeof costFromContract === 'object' ? costFromContract : {}),
+  };
+
+  const weeklyFromContract = contract?.contractCostWeeklyRestPattern;
+  const weeklyRestPattern: WeeklyRestPattern =
+    weeklyFromContract === 'none' ||
+    weeklyFromContract === 'sat_sun' ||
+    weeklyFromContract === 'sunday_only'
+      ? weeklyFromContract
+      : hrFallback.weeklyRestPattern;
+
+  const calFromContract = contract?.contractCostCalendarHolidays;
+  const calendarHolidays =
+    Array.isArray(calFromContract) && calFromContract.length > 0
+      ? calFromContract
+      : hrFallback.calendarHolidays;
+
+  return {
+    cost,
+    weeklyRestPattern,
+    calendarHolidays,
+    costApplyMode: resolveRatePolicyApplyMode(contract?.rateMultiplierPolicy?.costApplyMode),
   };
 }
 

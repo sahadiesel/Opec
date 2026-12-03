@@ -19,7 +19,10 @@ import {
   resolvePoLineForPayrollTimesheet,
   timesheetToLaborWorkMode,
 } from '@/lib/payroll/timesheet-labor-base-cost';
-import { workerGlobalLaborToPayrollRestSchedule } from '@/lib/payroll/worker-global-labor-policy';
+import {
+  applyContractPayrollLaborOverlay,
+  workerGlobalLaborToPayrollRestSchedule,
+} from '@/lib/payroll/worker-global-labor-policy';
 import { laborContextForWorker } from '@/lib/payroll/lump-sum-worker';
 import { applyLaborCostEpochToWorkerForDate } from '@/lib/payroll/remob-position-for-payroll';
 import { resolveFrozenTimesheetGrossAmount } from '@/lib/payroll/prior-paid-timesheet-gross';
@@ -401,12 +404,15 @@ function workDayPartsForTimesheet(
 
   const statedHours = poLine.normalWorkHoursSnapshot === 12 ? 12 : 8;
   const costOt = poLine.costOtRulesSnapshot as { afterShift?: number } | undefined;
-  const laborCtx = laborContextForWorker(
-    wkLive,
-    deps.workerGlobalLabor,
-    deps.lumpSumLabor ?? deps.workerGlobalLabor,
-    deps.onshoreLabor,
-    timesheetToLaborWorkMode(ts, deps.poWorkModeByPoId),
+  const laborCtx = applyContractPayrollLaborOverlay(
+    mainContract,
+    laborContextForWorker(
+      wkLive,
+      deps.workerGlobalLabor,
+      deps.lumpSumLabor ?? deps.workerGlobalLabor,
+      deps.onshoreLabor,
+      timesheetToLaborWorkMode(ts, deps.poWorkModeByPoId),
+    ),
   );
   const otMult =
     Number(costOt?.afterShift) ||

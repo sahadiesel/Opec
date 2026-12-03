@@ -14,6 +14,13 @@ import { parseWorkDayHours } from '@/lib/commercial/package-work-day-hours';
 import type { ParsedWorkDayHours } from '@/lib/commercial/package-work-day-hours';
 import { isBangkokWeeklyRestDayYmd } from '@/lib/attendance/bangkok-calendar';
 import { coerceToGregorianYmd, gregorianYmdsEqual } from '@/lib/date-thai';
+import {
+  applyRatePolicyToAmount,
+  applyRatePolicyToHourly,
+  ratePolicyDayAddend,
+  resolveRatePolicyApplyMode,
+  type RatePolicyApplyMode,
+} from '@/lib/commercial/rate-policy-apply';
 
 /** @deprecated ใช้ LEGAL_NORMAL_HOURS_PER_DAY */
 export const THAI_LEGAL_NORMAL_HOURS_PER_DAY = LEGAL_NORMAL_HOURS_PER_DAY;
@@ -104,19 +111,21 @@ export interface StandbyDayPackageCostInput {
   costPackagePerDay: number;
   statedHours: StatedPackageHours;
   otAfterShiftMultiplier: number;
-  /** ตัวคูณ standby ฝั่งต้นทุน (สัญญา/HR Settings — ปกติ 0.5) */
+  /** ตัวคูณ standby ฝั่งต้นทุน (สัญญา/HR Settings — ปกติ 0.5) หรือบาทบวกเพิ่มเมื่อ applyMode=add */
   standbyCostMultiplier: number;
   /**
    * ประเภทวัน — SB ใช้ฐานชม.ปกติ×ชม.×ตัวคูณ · M1/D1 ใช้สัดส่วนแพ็ก (ทริป)
    * ถ้าไม่ส่ง ถือเป็น standby_day
    */
   eventType?: DailyTimesheet['eventType'];
+  /** @default multiply — สูตร SB ล็อกใช้โหมดคูณ */
+  applyMode?: RatePolicyApplyMode;
 }
 
 /**
  * ฝั่งจ่ายลูกจ้าง (payroll cost) — แยกจากบิลลูกค้า (สัญญา/matrix)
  *
- * **standby_day (LOCKED — ยืนยันกับเจ้าของผลิตภัณฑ์):**
+ * **standby_day (LOCKED — ยืนยันกับเจ้าของผลิตภัณฑ์) เมื่อ applyMode=multiply:**
  *   `round2( D × standbyMult × (ชม.ที่ลง / ชม.แพ็ก) )`
  *   - ออฟชอร์แพ็ก 12: SB 8 ชม. = D×0.5×(8/12) = **(D/2/12)×8**
  *   - ตัวอย่าง D=4,300 → SB 8 ชม. = **1,433.33**
@@ -125,13 +134,15 @@ export interface StandbyDayPackageCostInput {
  *   - ถ้าสัญญาให้เรท SB ชัดเจน → ใช้สัดส่วนเรทนั้นเป็น `standbyMult` (ผ่าน caller) ไม่เปลี่ยนสูตรสัดส่วนชม.
  *   - ห้ามใช้ baseH=D/14 แล้วคูณชม.×0.5 (จะได้ 1,228.57 จาก 4,300 — ผิดกฎนี้)
  *
+ * **applyMode=add:** `round2( D × (ชม./แพ็ก) + standbyAdd )` — ใช้เมื่อสัญญาเลือกโหมดบวกเพิ่ม
+ *
  * **mobilization_day / demobilization_day:** แพ็ก × (ชม.อ้างอิง/ชม.แพ็ก) × standbyMult (ทริป) — สูตรสัดส่วนเดียวกับ SB
  */
 export function computeStandbyDayCostFromPackage(input: StandbyDayPackageCostInput): number {
   const pkg = Math.max(0, input.costPackagePerDay);
   if (pkg <= 0) return 0;
   const stated: StatedPackageHours = input.statedHours === 12 ? 12 : 8;
-  const mult = Math.max(0, input.standbyCostMultiplier);
+  const mult = Number(input.standbyCostMultiplier);
   const et = input.eventType;
   const isTrip = et === 'mobilization_day' || et === 'demobilization_day';
   const hours = resolveStandbyPaidHours(
@@ -142,10 +153,11 @@ export function computeStandbyDayCostFromPackage(input: StandbyDayPackageCostInp
 
   /** SB / M1 / D1 ฝั่งจ่าย: สัดส่วนแพ็ก × ตัวคูณ — ไม่ใช้ baseH จาก D/14 */
   const fraction = Math.min(1, hours / stated);
-  return roundMoney(pkg * fraction * mult);
+  const fractionAmount = pkg * fraction;
+  return applyRatePolicyToAmount(fractionAmount, Number.isFinite(mult) ? mult : 0, input.applyMode);
 }
 
-/** ปฏิทิน + ตัวคูณวันหยุดสำหรับ payroll ลูกจ้าง — จาก HR Settings */
+/** ปฏิทิน + ตัวคูณวันหยุดสำหรับ payroll ลูกจ้าง — จาก HR Settings / สัญญา */
 export type PayrollRestDaySchedule = {
   weeklyRestPattern: 'none' | 'sat_sun' | 'sunday_only';
   calendarHolidays: { date: string; label: string }[];
@@ -154,6 +166,8 @@ export type PayrollRestDaySchedule = {
     sunday: number;
     sundayOt?: number;
   };
+  /** โหมดใช้ตัวคูณต้นทุนจากสัญญา — default multiply */
+  applyMode?: RatePolicyApplyMode;
 };
 
 export interface RestDayResolution {
@@ -172,6 +186,7 @@ export interface RestDayResolution {
    * @deprecated สูตร work_day แพ็กไม่คูณแยก overflow/tier ด้วยค่านี้อีก — เก็บไว้เพื่ออ่านจากสัญญา/แสดงผล
    */
   weeklyOtMult?: number;
+  applyMode?: RatePolicyApplyMode;
 }
 
 /**
@@ -179,6 +194,7 @@ export interface RestDayResolution {
  */
 export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDaySchedule | undefined): RestDayResolution {
   if (!schedule) return { active: false, kind: 'none' };
+  const applyMode = resolveRatePolicyApplyMode(schedule.applyMode);
 
   const ymd = coerceToGregorianYmd(dateStr);
   const cost = schedule.costMultipliers;
@@ -188,6 +204,7 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
       active: true,
       kind: 'public_holiday',
       publicHolidayWrap: Number(cost.publicHoliday ?? 1),
+      applyMode,
     };
   }
 
@@ -203,6 +220,7 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
       kind: 'weekly_rest',
       weeklyNormalMult: sunday,
       weeklyOtMult: sundayOt,
+      applyMode,
     };
   }
 
@@ -221,6 +239,7 @@ export function resolveCostRestDay(dateStr: string, contract: MainContract | und
       sunday: Number(cost.sunday ?? 1),
       sundayOt: Number(cost.sundayOt ?? cost.sunday ?? 1),
     },
+    applyMode: resolveRatePolicyApplyMode(contract?.rateMultiplierPolicy?.costApplyMode),
   });
 }
 
@@ -342,20 +361,18 @@ function resolveWorkDayHourlyAndParts(
     };
   }
   if (rest.kind === 'public_holiday') {
-    const mult = Math.max(0, rest.publicHolidayWrap ?? 1);
     return {
       baseH,
-      effectiveNormalH: baseH * mult,
+      effectiveNormalH: applyRatePolicyToHourly(baseH, Number(rest.publicHolidayWrap ?? 1), rest.applyMode),
       effectiveOtH: weekdayOtH,
       w,
       rest,
       mode: 'public_holiday_wrap',
     };
   }
-  const sm = Math.max(0, rest.weeklyNormalMult ?? 1);
   return {
     baseH,
-    effectiveNormalH: baseH * sm,
+    effectiveNormalH: applyRatePolicyToHourly(baseH, Number(rest.weeklyNormalMult ?? 1), rest.applyMode),
     effectiveOtH: weekdayOtH,
     w,
     rest,
@@ -405,6 +422,19 @@ export function computeWorkDayPayslipAmountParts(
   const otAmount = roundMoney(
     overflowOtAmount + overflowBeyond12Amount + ot15Amount + ot20Amount + ot30Amount,
   );
+
+  /** โหมดบวกเพิ่ม: บวกบาทเข้าค่าแรงฐานของวัน (Sunday/นักขัตฤกษ์) — ไม่สเกลรายชม. */
+  const dayAdd =
+    rest.active && resolveRatePolicyApplyMode(rest.applyMode) === 'add'
+      ? ratePolicyDayAddend(
+          rest.kind === 'public_holiday' ? rest.publicHolidayWrap : rest.weeklyNormalMult,
+          'add',
+        )
+      : 0;
+  if (dayAdd !== 0) {
+    baseAmount = roundMoney(baseAmount + dayAdd);
+  }
+
   const gross = roundMoney(baseAmount + otAmount);
 
   return {

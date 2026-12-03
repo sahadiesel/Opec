@@ -3,16 +3,28 @@
  * ไม่ใช้กับสูตร D8 / ปสง. / ภงด.1 ของลูกจ้างบริษัท และไม่ใช้กับราคาขายลูกค้า
  */
 import { doc, getDoc, type Firestore } from 'firebase/firestore';
-import type { Assignment, DailyTimesheet, JobMode, PayrollBatchLine, PayrollPolicyRecord, Worker } from '@/lib/types';
+import type {
+  Assignment,
+  DailyTimesheet,
+  JobMode,
+  MainContract,
+  PayrollBatchLine,
+  PayrollPolicyRecord,
+  Worker,
+} from '@/lib/types';
 import { effectiveWorkerJobStatus } from '@/lib/ops/worker-effective-job-status';
 import { HR_LUMP_SUM_WORKER_LABOR_POLICY_ID } from '@/lib/payroll/d8/hr-statutory-policy-ids';
 import { coerceToGregorianYmd } from '@/lib/date-thai';
 import {
+  applyContractPayrollLaborOverlay,
   DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT,
   type WorkerGlobalLaborContext,
   workerGlobalLaborToPayrollRestSchedule,
 } from '@/lib/payroll/worker-global-labor-policy';
-import { timesheetToLaborWorkMode } from '@/lib/payroll/timesheet-labor-base-cost';
+import {
+  resolveEffectivePayrollContractId,
+  timesheetToLaborWorkMode,
+} from '@/lib/payroll/timesheet-labor-base-cost';
 import type { PayrollRestDaySchedule } from '@/lib/payroll/package-labor-cost';
 
 export const LUMP_SUM_WHT_DEDUCTION_KEY = 'lump_sum_wht';
@@ -26,6 +38,8 @@ export const DEFAULT_LUMP_SUM_WORKER_LABOR_CONTEXT: WorkerGlobalLaborContext = {
     sunday: 1,
     sundayOt: 1.5,
     standby: 0.5,
+    brief: 1,
+    preMob: 1,
     mobilization: 1,
     demobilization: 1,
     travel: 1,
@@ -84,7 +98,10 @@ export function laborContextForWorker(
 }
 
 export function payrollRestScheduleForTimesheet(
-  timesheet: Pick<DailyTimesheet, 'workMode' | 'purchaseOrderId' | 'poActiveBundleId'>,
+  timesheet: Pick<
+    DailyTimesheet,
+    'workMode' | 'purchaseOrderId' | 'poActiveBundleId' | 'contractId' | 'date'
+  >,
   worker: Pick<Worker, 'payrollEngagementKind'> | undefined | null,
   packs: {
     offshore: WorkerGlobalLaborContext;
@@ -92,6 +109,10 @@ export function payrollRestScheduleForTimesheet(
     lumpSum: WorkerGlobalLaborContext;
   },
   poWorkModeByPoId?: Map<string, JobMode>,
+  contractLookup?: {
+    contractMap?: Map<string, MainContract>;
+    poContractById?: Map<string, string>;
+  },
 ): PayrollRestDaySchedule {
   const labor = laborContextForWorker(
     worker,
@@ -100,7 +121,12 @@ export function payrollRestScheduleForTimesheet(
     packs.onshore,
     timesheetToLaborWorkMode(timesheet, poWorkModeByPoId),
   );
-  return workerGlobalLaborToPayrollRestSchedule(labor);
+  const contractId = resolveEffectivePayrollContractId(timesheet, contractLookup?.poContractById);
+  const contract =
+    contractId && contractLookup?.contractMap
+      ? contractLookup.contractMap.get(contractId)
+      : undefined;
+  return workerGlobalLaborToPayrollRestSchedule(applyContractPayrollLaborOverlay(contract, labor));
 }
 
 function round2(n: number): number {
@@ -168,6 +194,8 @@ function laborFromPolicyConfig(
       sunday: num(o.sunday, d.sunday),
       sundayOt: num(o.sundayOt, d.sundayOt),
       standby: num(o.standby, d.standby),
+      brief: num(o.brief, d.brief),
+      preMob: num(o.preMob, d.preMob),
       mobilization: num(o.mobilization, d.mobilization),
       demobilization: num(o.demobilization, d.demobilization),
       travel: num(o.travel, d.travel),
