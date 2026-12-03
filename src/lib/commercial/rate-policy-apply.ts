@@ -1,17 +1,80 @@
 /**
- * โหมดใช้ค่าใน rateMultiplierPolicy.sell / .cost
- * - multiply: ยอด × ค่า (ค่าเริ่มต้น — พฤติกรรมเดิม)
- * - add: ยอด + ค่า (บาท) เช่น แรง 2000 + Sunday 200 = 2200
+ * โหมดใช้ค่าใน rateMultiplierPolicy.sell / .cost — ทีละช่อง
+ * - multiply (×): ยอด × ค่า
+ * - add (+): ยอด + ค่า (บาท)
+ * - fixed (F): ใช้ค่าในช่องเป็นยอดคงที่ (ไม่คูณ/บวกกับฐาน)
  *
- * หมายเหตุ: otAfterShift ยังใช้เป็นตัวคูณเสมอ (โครงสร้างแพ็ก 8+4 OT)
+ * Legacy: sellApplyMode / costApplyMode ระดับฝั่ง → fallback เมื่อยังไม่มีโหมดรายช่อง
  */
 
-export type RatePolicyApplyMode = 'multiply' | 'add';
+export type RatePolicyApplyMode = 'multiply' | 'add' | 'fixed';
+
+export type RatePolicyFieldKey =
+  | 'otAfterShift'
+  | 'holiday'
+  | 'publicHoliday'
+  | 'sunday'
+  | 'sundayOt'
+  | 'standby'
+  | 'brief'
+  | 'preMob'
+  | 'mobilization'
+  | 'demobilization'
+  | 'travel';
+
+export type RatePolicyFieldModes = Partial<Record<RatePolicyFieldKey, RatePolicyApplyMode>>;
+
+export const RATE_POLICY_FIELD_KEYS: RatePolicyFieldKey[] = [
+  'otAfterShift',
+  'holiday',
+  'publicHoliday',
+  'sunday',
+  'sundayOt',
+  'standby',
+  'brief',
+  'preMob',
+  'mobilization',
+  'demobilization',
+  'travel',
+];
 
 export function resolveRatePolicyApplyMode(
   mode: RatePolicyApplyMode | undefined | null,
 ): RatePolicyApplyMode {
-  return mode === 'add' ? 'add' : 'multiply';
+  if (mode === 'add' || mode === 'fixed') return mode;
+  return 'multiply';
+}
+
+/** อ่านโหมดรายช่อง — fallback โหมดฝั่ง (legacy) แล้วจึง multiply */
+export function resolveRatePolicyFieldMode(
+  fieldModes: RatePolicyFieldModes | undefined | null,
+  key: RatePolicyFieldKey,
+  legacySideMode?: RatePolicyApplyMode | undefined | null,
+): RatePolicyApplyMode {
+  const fromField = fieldModes?.[key];
+  if (fromField === 'add' || fromField === 'fixed' || fromField === 'multiply') {
+    return fromField;
+  }
+  return resolveRatePolicyApplyMode(legacySideMode);
+}
+
+export function resolveContractFieldApplyMode(
+  policy:
+    | {
+        sellFieldModes?: RatePolicyFieldModes;
+        costFieldModes?: RatePolicyFieldModes;
+        sellApplyMode?: RatePolicyApplyMode;
+        costApplyMode?: RatePolicyApplyMode;
+      }
+    | undefined
+    | null,
+  side: 'sell' | 'cost',
+  key: RatePolicyFieldKey,
+): RatePolicyApplyMode {
+  if (side === 'sell') {
+    return resolveRatePolicyFieldMode(policy?.sellFieldModes, key, policy?.sellApplyMode);
+  }
+  return resolveRatePolicyFieldMode(policy?.costFieldModes, key, policy?.costApplyMode);
 }
 
 function round2(n: number): number {
@@ -24,19 +87,23 @@ export function applyRatePolicyToAmount(
   factor: number,
   mode: RatePolicyApplyMode | undefined | null,
 ): number {
-  const base = Number(baseAmount);
   const f = Number(factor);
-  if (!Number.isFinite(base) || base <= 0) return 0;
-  if (!Number.isFinite(f)) return round2(base);
-  if (resolveRatePolicyApplyMode(mode) === 'add') {
-    return round2(base + f);
+  const m = resolveRatePolicyApplyMode(mode);
+  if (m === 'fixed') {
+    return Number.isFinite(f) ? round2(Math.max(0, f)) : 0;
   }
-  return round2(base * Math.max(0, f));
+  const base = Number(baseAmount);
+  if (!Number.isFinite(base) || base < 0) return 0;
+  if (!Number.isFinite(f)) return round2(base);
+  if (m === 'add') return round2(Math.max(0, base + f));
+  return round2(Math.max(0, base * Math.max(0, f)));
 }
 
 /**
- * อัตรารายชม. — โหมดบวกไม่สเกลรายชม. (บวกเป็นยอดวันแยก)
- * โหมดคูณ: hourly × factor
+ * อัตรารายชม. (เช่น OT หลังกะ)
+ * - multiply: base × factor
+ * - add: base + factor
+ * - fixed: factor
  */
 export function applyRatePolicyToHourly(
   baseHourly: number,
@@ -45,12 +112,28 @@ export function applyRatePolicyToHourly(
 ): number {
   const base = Math.max(0, Number(baseHourly) || 0);
   const f = Number(factor);
-  if (resolveRatePolicyApplyMode(mode) === 'add') return base;
+  const m = resolveRatePolicyApplyMode(mode);
+  if (m === 'fixed') return Number.isFinite(f) ? Math.max(0, f) : 0;
   if (!Number.isFinite(f)) return base;
+  if (m === 'add') return Math.max(0, base + f);
   return Math.max(0, base * Math.max(0, f));
 }
 
-/** ค่าบวกเพิ่มรายวันเมื่อโหมด add — ไม่ใช้กับโหมดคูณ */
+/**
+ * สเกลอัตรารายชม. สำหรับวันหยุด — เฉพาะโหมดคูณ
+ * (โหมด + / F ใช้ที่ระดับยอดวัน)
+ */
+export function applyRatePolicyToRestHourly(
+  baseHourly: number,
+  factor: number,
+  mode: RatePolicyApplyMode | undefined | null,
+): number {
+  const m = resolveRatePolicyApplyMode(mode);
+  if (m !== 'multiply') return Math.max(0, Number(baseHourly) || 0);
+  return applyRatePolicyToHourly(baseHourly, factor, 'multiply');
+}
+
+/** ค่าบวกเพิ่มรายวันเมื่อโหมด add */
 export function ratePolicyDayAddend(
   factor: number | undefined | null,
   mode: RatePolicyApplyMode | undefined | null,
@@ -58,4 +141,23 @@ export function ratePolicyDayAddend(
   if (resolveRatePolicyApplyMode(mode) !== 'add') return 0;
   const f = Number(factor);
   return Number.isFinite(f) ? f : 0;
+}
+
+/** ค่าคงที่รายวันเมื่อโหมด fixed — null ถ้าไม่ใช่ fixed */
+export function ratePolicyDayFixed(
+  factor: number | undefined | null,
+  mode: RatePolicyApplyMode | undefined | null,
+): number | null {
+  if (resolveRatePolicyApplyMode(mode) !== 'fixed') return null;
+  const f = Number(factor);
+  return Number.isFinite(f) ? Math.max(0, f) : 0;
+}
+
+export function defaultRatePolicyFieldModes(
+  legacySideMode?: RatePolicyApplyMode | null,
+): RatePolicyFieldModes {
+  const m = resolveRatePolicyApplyMode(legacySideMode);
+  const out: RatePolicyFieldModes = {};
+  for (const k of RATE_POLICY_FIELD_KEYS) out[k] = m;
+  return out;
 }

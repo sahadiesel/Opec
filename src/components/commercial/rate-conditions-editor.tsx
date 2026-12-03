@@ -73,6 +73,10 @@ import { usePermissions } from '@/hooks/use-permissions';
 import { Separator } from '@/components/ui/separator';
 import { writeAuditLog } from '@/lib/services/audit-service';
 import { sortPositionsByDisplayName } from '@/lib/position-display';
+import {
+  RATE_CONDITION_EVENT_LABELS,
+  rateConditionEventSelectOptions,
+} from '@/lib/constants/rate-condition-event-labels';
 
 interface RateConditionsEditorProps {
   parentType: RateConditionParentType;
@@ -81,25 +85,8 @@ interface RateConditionsEditorProps {
   user: User;
 }
 
-const EVENT_TYPE_LABELS: Record<RateConditionEventType, string> = {
-  work_day: 'วันทำงานปกติ (Work Day)',
-  off_day_worked: 'ทำงานวันหยุด (Off Day Worked)',
-  public_holiday_worked: 'ทำงานวันหยุดนักขัตฤกษ์',
-  travel_day: 'วันเดินทาง (Travel Day)',
-  standby_day: 'วันแสตนบาย (Standby)',
-  mobilization_day: 'วันเดินทาง',
-  demobilization_day: 'วันเดินทางกลับ (De-mob)',
-  training_day: 'วันอบรม (Training)',
-  sick_leave_paid: 'ลาป่วย (Paid Sick Leave)',
-  vacation_paid: 'ลาพักร้อน (Paid Vacation)',
-  unpaid_leave: 'ลาไม่รับค่าจ้าง (Unpaid)',
-  night_shift: 'กะกลางคืน (Night Shift)',
-  half_day: 'ครึ่งวัน (Half Day)',
-  early_return: 'กลับก่อนกำหนด (Early Return)',
-  client_cancellation: 'ลูกค้ายกเลิกงาน',
-  replacement_day: 'วันเปลี่ยนตัวคนงาน',
-  other: 'อื่น ๆ (Other)'
-};
+const EVENT_TYPE_LABELS = RATE_CONDITION_EVENT_LABELS;
+const EVENT_TYPE_SELECT_OPTIONS = rateConditionEventSelectOptions();
 
 export function RateConditionsEditor({ parentType, parentId, appliesTo, user }: RateConditionsEditorProps) {
   const firestore = useFirestore();
@@ -389,8 +376,8 @@ export function RateConditionsEditor({ parentType, parentId, appliesTo, user }: 
                 <Select value={formData.eventType} onValueChange={(v: any) => setFormData({ ...formData, eventType: v })}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {Object.entries(EVENT_TYPE_LABELS).map(([key, label]) => (
-                      <SelectItem key={key} value={key}>{label}</SelectItem>
+                    {EVENT_TYPE_SELECT_OPTIONS.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -480,7 +467,7 @@ export function RateConditionsEditor({ parentType, parentId, appliesTo, user }: 
                 <div className="space-y-2">
                   <Label className="font-bold text-blue-700">ตัวคูณ (Multiplier)</Label>
                   <Input type="number" step="0.1" className="bg-white font-black text-lg" value={formData.multiplier} onChange={e => setFormData({ ...formData, multiplier: parseFloat(e.target.value) })} />
-                  <p className="text-[10px] text-muted-foreground italic">เช่น 1.5 สำหรับ OT, 0.5 สำหรับวันเดินทางครึ่งราคา</p>
+                  <p className="text-[10px] text-muted-foreground italic">เช่น 1.5 สำหรับ OT, 0.5 สำหรับวันเดินทาง (Mob) ครึ่งราคา</p>
                 </div>
               )}
 

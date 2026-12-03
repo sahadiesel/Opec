@@ -12,6 +12,7 @@ import {
   timesheetToLaborWorkMode,
 } from '@/lib/payroll/timesheet-labor-base-cost';
 import { resolveMatrixCostRate, resolveOffshoreHourlyDivisor } from '@/lib/commercial/position-rate-matrix';
+import { resolveRatePolicyFieldMode } from '@/lib/commercial/rate-policy-apply';
 import {
   applyContractPayrollLaborOverlay,
   type WorkerGlobalLaborContext,
@@ -221,6 +222,7 @@ export function computeRegistryWorkerTimesheetGross(
   const policy = workerLaborCostPolicy(laborForContract);
   const payrollRestSchedule = workerGlobalLaborToPayrollRestSchedule(laborForContract);
   const costApplyMode = laborForContract.costApplyMode;
+  const fieldModes = laborForContract.costFieldModes;
 
   const poLine = input.poLine;
   const statedHours = poLine.normalWorkHoursSnapshot === 12 ? 12 : 8;
@@ -237,6 +239,17 @@ export function computeRegistryWorkerTimesheetGross(
       contractPositionRate,
       policyStandby: Number(policy.standby ?? 0.5),
     });
+    const packageFieldKey =
+      payTs.eventType === 'mobilization_day'
+        ? 'mobilization'
+        : payTs.eventType === 'demobilization_day'
+          ? 'demobilization'
+          : 'standby';
+    const packageFieldMode = resolveRatePolicyFieldMode(
+      fieldModes,
+      packageFieldKey,
+      costApplyMode,
+    );
     const oneUnit = computeStandbyDayCostFromPackage({
       timesheet: payTs,
       costPackagePerDay: baseCost,
@@ -244,7 +257,7 @@ export function computeRegistryWorkerTimesheetGross(
       otAfterShiftMultiplier: otMult,
       standbyCostMultiplier,
       eventType: payTs.eventType,
-      applyMode: costApplyMode,
+      applyMode: packageFieldMode,
     });
     /** M1/D1: คูณจำนวนเที่ยว — SB ใช้ standbyUnits ในสูตรชม.อยู่แล้ว */
     let tripUnits = 1;

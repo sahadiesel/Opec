@@ -4,6 +4,15 @@ import { useState, use, useMemo, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import {
+  defaultRatePolicyFieldModes,
+  resolveContractFieldApplyMode,
+  resolveRatePolicyApplyMode,
+  type RatePolicyApplyMode,
+  type RatePolicyFieldKey,
+  type RatePolicyFieldModes,
+} from '@/lib/commercial/rate-policy-apply';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -167,9 +176,34 @@ const DEFAULT_RATE_POLICY: NonNullable<MainContract['rateMultiplierPolicy']> = {
     demobilization: 1,
     travel: 1,
   },
+  sellFieldModes: defaultRatePolicyFieldModes('multiply'),
+  costFieldModes: defaultRatePolicyFieldModes('multiply'),
   sellApplyMode: 'multiply',
   costApplyMode: 'multiply',
 };
+
+function normalizePolicyFieldModes(
+  modes: RatePolicyFieldModes | undefined,
+  legacy?: RatePolicyApplyMode | null,
+): RatePolicyFieldModes {
+  return {
+    ...defaultRatePolicyFieldModes(resolveRatePolicyApplyMode(legacy)),
+    ...(modes || {}),
+  };
+}
+
+function mergeRatePolicy(
+  source: MainContract['rateMultiplierPolicy'] | undefined | null,
+): NonNullable<MainContract['rateMultiplierPolicy']> {
+  return {
+    sell: { ...DEFAULT_RATE_POLICY.sell, ...(source?.sell || {}) },
+    cost: { ...DEFAULT_RATE_POLICY.cost, ...(source?.cost || {}) },
+    sellFieldModes: normalizePolicyFieldModes(source?.sellFieldModes, source?.sellApplyMode),
+    costFieldModes: normalizePolicyFieldModes(source?.costFieldModes, source?.costApplyMode),
+    sellApplyMode: resolveRatePolicyApplyMode(source?.sellApplyMode),
+    costApplyMode: resolveRatePolicyApplyMode(source?.costApplyMode),
+  };
+}
 
 type ContractSellMultiplierKey = keyof NonNullable<MainContract['rateMultiplierPolicy']>['sell'];
 type ContractCostMultiplierKey = keyof NonNullable<MainContract['rateMultiplierPolicy']>['cost'];
@@ -270,7 +304,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
   /** ตัวคูณขาย + จ่าย — แก้บนสัญญา Active ได้ */
   const [activeMultDraft, setActiveMultDraft] = useState<ContractRateMultiplierPolicy | null>(null);
   const [activeMobDraft, setActiveMobDraft] = useState<ContractMobDemobLocation[] | null>(null);
-  const [isCreatingRevision, setIsCreatingRevision] = useState(false);
   const [activeTab, setActiveTab] = useState<MainContractTab>('info');
   const [ratesViewMode, setRatesViewMode] = useState<RatesViewMode>('sheet');
   const [importHrHolidayBusySide, setImportHrHolidayBusySide] = useState<'sell' | 'cost' | null>(null);
@@ -365,21 +398,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     });
   };
 
-  const stripRevisionSuffix = (no: string) => no.replace(/R\d+$/i, '');
-  const getRevisionBaseNo = (no: string) => stripRevisionSuffix(no);
-
-  const resolveNextRevisionNo = async (baseNo: string) => {
-    if (!firestore) return 1;
-    const snapshot = await getDocs(collection(firestore, 'main_contracts'));
-    let maxRev = 0;
-    snapshot.forEach((d) => {
-      const raw = String((d.data() as any).contractNumber || '');
-      const m = raw.match(new RegExp(`^${baseNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}R(\\d+)$`, 'i'));
-      if (m) maxRev = Math.max(maxRev, Number(m[1]) || 0);
-    });
-    return maxRev + 1;
-  };
-
   const positionLabel = useCallback(
     (positionId: string) => {
       const pos = allPositions?.find((p) => p.id === positionId);
@@ -394,7 +412,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         c.status === 'revised' || c.status === 'closed' || c.status === 'expired';
       if (!canModify || historical) return false;
       if (c.status === 'pending') return true;
-      if (c.status === 'active') return canEditActivePositionRates;
+      if (c.status === 'active') return canModify || canEditActivePositionRates;
       return false;
     },
     [canModify, canEditActivePositionRates],
@@ -404,9 +422,31 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     toast({
       variant: 'destructive',
       title: 'ไม่มีสิทธิ์แก้ไขอัตราราคา',
-      description: 'สัญญา Active แก้ไขได้เฉพาะ Sales Manager / Operation Manager / Admin',
+      description: 'ต้องมีสิทธิ์แก้ไขสัญญาหลัก (main_contracts)',
     });
   };
+
+  const beginHeaderEdit = useCallback(() => {
+    if (!contract) return;
+    const r = resolveContractHolidaySchedule(contract);
+    const pol = contract.rateMultiplierPolicy || DEFAULT_RATE_POLICY;
+    setEditedMC({
+      ...contract,
+      contractSellWeeklyRestPattern: contract.contractSellWeeklyRestPattern ?? r.sellWeekly,
+      contractCostWeeklyRestPattern: contract.contractCostWeeklyRestPattern ?? r.costWeekly,
+      contractSellCalendarHolidays: contract.contractSellCalendarHolidays?.length
+        ? contract.contractSellCalendarHolidays
+        : [...r.sellHolidays],
+      contractCostCalendarHolidays: contract.contractCostCalendarHolidays?.length
+        ? contract.contractCostCalendarHolidays
+        : [...r.costHolidays],
+      rateMultiplierPolicy: mergeRatePolicy(pol),
+      mobDemobLocations: getEffectiveMobDemobLocations(contract).map((loc) => ({ ...loc })),
+    });
+    setBillingModeDraft((contract.billingMode as ContractBillingMode) || 'MONTHLY');
+    setTripBillMobDemobFeeDraft(contract.tripBillMobDemobFee === true);
+    setIsEditing(true);
+  }, [contract]);
 
   useEffect(() => {
     if (!contract) {
@@ -430,28 +470,25 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       costWeekly: r.costWeekly,
       costCal: [...r.costHolidays],
     });
-    const pol = contract.rateMultiplierPolicy || DEFAULT_RATE_POLICY;
-    setActiveMultDraft({
-      sell: { ...DEFAULT_RATE_POLICY.sell, ...(pol.sell || {}) },
-      cost: { ...DEFAULT_RATE_POLICY.cost, ...(pol.cost || {}) },
-      sellApplyMode: pol.sellApplyMode === 'add' ? 'add' : 'multiply',
-      costApplyMode: pol.costApplyMode === 'add' ? 'add' : 'multiply',
-    });
+    setActiveMultDraft(mergeRatePolicy(contract.rateMultiplierPolicy));
     setActiveMobDraft(getEffectiveMobDemobLocations(contract).map((loc) => ({ ...loc })));
   }, [contract]);
 
   const handleSaveMaster = async () => {
     if (!mcRef || !canModify || !contract) return;
-    if (contract.status !== 'pending') {
+    if (contract.status !== 'pending' && contract.status !== 'active') {
       toast({
         variant: 'destructive',
         title: 'ไม่สามารถแก้ฉบับนี้ได้',
-        description: 'กรุณาสร้างฉบับแก้ไข Pending ก่อน แล้วค่อยบันทึกข้อมูล',
+        description: 'เอกสารประวัติ (revised / closed / expired) ถูกล็อกแล้ว',
       });
       return;
     }
     const changedFields: string[] = [];
     if ((editedMC.title ?? '') !== (contract.title ?? '')) changedFields.push('title');
+    if ((editedMC.customerId ?? '') !== (contract.customerId ?? '')) changedFields.push('customerId');
+    if ((editedMC.projectId ?? '') !== (contract.projectId ?? '')) changedFields.push('projectId');
+    if ((editedMC.currency ?? '') !== (contract.currency ?? '')) changedFields.push('currency');
     if ((editedMC.startDate ?? 0) !== (contract.startDate ?? 0)) changedFields.push('startDate');
     if ((editedMC.endDate ?? 0) !== (contract.endDate ?? 0)) changedFields.push('endDate');
     if ((editedMC.billingTerms ?? '') !== (contract.billingTerms ?? '')) changedFields.push('billingTerms');
@@ -475,29 +512,26 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       ...DEFAULT_RATE_POLICY.cost,
       ...(editedMC.rateMultiplierPolicy?.cost ?? costPolicyBefore),
     };
-    const sellApplyModeNormalized =
-      (editedMC.rateMultiplierPolicy?.sellApplyMode ??
-        contract.rateMultiplierPolicy?.sellApplyMode ??
-        'multiply') === 'add'
-        ? 'add'
-        : 'multiply';
-    const costApplyModeNormalized =
-      (editedMC.rateMultiplierPolicy?.costApplyMode ??
-        contract.rateMultiplierPolicy?.costApplyMode ??
-        'multiply') === 'add'
-        ? 'add'
-        : 'multiply';
+    const mergedBefore = mergeRatePolicy(contract.rateMultiplierPolicy);
+    const sellFieldModesAfter = normalizePolicyFieldModes(
+      editedMC.rateMultiplierPolicy?.sellFieldModes ?? mergedBefore.sellFieldModes,
+      editedMC.rateMultiplierPolicy?.sellApplyMode ?? mergedBefore.sellApplyMode,
+    );
+    const costFieldModesAfter = normalizePolicyFieldModes(
+      editedMC.rateMultiplierPolicy?.costFieldModes ?? mergedBefore.costFieldModes,
+      editedMC.rateMultiplierPolicy?.costApplyMode ?? mergedBefore.costApplyMode,
+    );
     if (JSON.stringify(sellPolicyAfter) !== JSON.stringify({ ...DEFAULT_RATE_POLICY.sell, ...sellPolicyBefore })) {
       changedFields.push('rateMultiplierPolicySell');
     }
     if (JSON.stringify(costPolicyAfter) !== JSON.stringify({ ...DEFAULT_RATE_POLICY.cost, ...costPolicyBefore })) {
       changedFields.push('rateMultiplierPolicyCost');
     }
-    if (sellApplyModeNormalized !== (contract.rateMultiplierPolicy?.sellApplyMode === 'add' ? 'add' : 'multiply')) {
-      changedFields.push('rateMultiplierPolicySellApplyMode');
+    if (JSON.stringify(sellFieldModesAfter) !== JSON.stringify(mergedBefore.sellFieldModes)) {
+      changedFields.push('rateMultiplierPolicySellFieldModes');
     }
-    if (costApplyModeNormalized !== (contract.rateMultiplierPolicy?.costApplyMode === 'add' ? 'add' : 'multiply')) {
-      changedFields.push('rateMultiplierPolicyCostApplyMode');
+    if (JSON.stringify(costFieldModesAfter) !== JSON.stringify(mergedBefore.costFieldModes)) {
+      changedFields.push('rateMultiplierPolicyCostFieldModes');
     }
     const mergedH = { ...contract, ...editedMC } as MainContract;
     const hSched = resolveContractHolidaySchedule(mergedH);
@@ -531,12 +565,15 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       changedFields.push('mobDemobLocations');
     }
 
-    const nextStatus = 'pending';
+    /** Active แก้ตรงฉบับ — ไม่บังคับสร้าง Pending revision */
+    const nextStatus = contract.status === 'active' ? 'active' : 'pending';
     const mergedRatePolicy = {
       sell: sellPolicyAfter,
       cost: costPolicyAfter,
-      sellApplyMode: sellApplyModeNormalized,
-      costApplyMode: costApplyModeNormalized,
+      sellFieldModes: sellFieldModesAfter,
+      costFieldModes: costFieldModesAfter,
+      sellApplyMode: 'multiply' as const,
+      costApplyMode: 'multiply' as const,
     };
     updateDocumentNonBlocking(mcRef, {
       ...editedMC,
@@ -555,38 +592,53 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     });
     if (changedFields.length > 0) {
       await addContractChangeLog({
-        actionType: 'UPDATE_CONTRACT_HEADER',
+        actionType: nextStatus === 'active' ? 'UPDATE_ACTIVE_CONTRACT' : 'UPDATE_CONTRACT_HEADER',
         changedFields,
         beforeSummary: JSON.stringify({
           title: contract.title,
+          customerId: contract.customerId,
+          projectId: contract.projectId,
+          currency: contract.currency,
           startDate: contract.startDate,
           endDate: contract.endDate,
           billingTerms: contract.billingTerms,
           paymentTerms: contract.paymentTerms,
+          billingMode: contract.billingMode ?? 'MONTHLY',
           vatPercent: contract.vatPercent ?? 7,
           notes: contract.notes || '',
           serviceAgreementNo: contract.serviceAgreementNo || '',
           rateMultiplierPolicy: contract.rateMultiplierPolicy || null,
+          holidays: {
+            sellW: contract.contractSellWeeklyRestPattern,
+            costW: contract.contractCostWeeklyRestPattern,
+          },
         }),
         afterSummary: JSON.stringify({
           title: editedMC.title,
+          customerId: editedMC.customerId,
+          projectId: editedMC.projectId,
+          currency: editedMC.currency,
           startDate: editedMC.startDate,
           endDate: editedMC.endDate,
           billingTerms: editedMC.billingTerms,
           paymentTerms: editedMC.paymentTerms,
+          billingMode: editedMC.billingMode ?? 'MONTHLY',
           vatPercent: editedMC.vatPercent ?? 7,
           notes: editedMC.notes || '',
           serviceAgreementNo: editedMC.serviceAgreementNo || '',
           rateMultiplierPolicy: mergedRatePolicy,
+          holidays: { sellW, costW },
+          editedBy: currentUser?.displayName || 'System',
         }),
       });
     }
     setIsEditing(false);
     toast({
-      title: "บันทึกสำเร็จ",
-      description: nextStatus === 'pending'
-        ? "บันทึกเป็นร่างแก้ไขแล้ว รออนุมัติอีกครั้ง"
-        : "ข้อมูลสัญญาหลักถูกอัปเดตแล้ว",
+      title: 'บันทึกสำเร็จ',
+      description:
+        nextStatus === 'active'
+          ? `อัปเดตสัญญา Active แล้ว${changedFields.length ? ` · บันทึกประวัติ ${changedFields.length} รายการ` : ''}`
+          : 'บันทึกเป็นร่าง Pending แล้ว รออนุมัติอีกครั้ง',
     });
   };
 
@@ -594,16 +646,13 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     async (side: 'sell' | 'cost') => {
       if (!firestore || !contract) return;
       const status = contract.status;
-      const editingActive = status === 'active' && !!activeHolidayDraft;
-      const editingPending = status === 'pending' && isEditing;
-      if (!editingActive && !editingPending) {
+      const canImport =
+        isEditing && (status === 'pending' || status === 'active') && canEditContractHolidaySchedule;
+      if (!canImport) {
         toast({
           variant: 'destructive',
           title: 'ยังแก้วันหยุดไม่ได้',
-          description:
-            status === 'active'
-              ? 'ไม่มีสิทธิ์แก้ไขวันหยุดสัญญา Active'
-              : 'กด「แก้ไขข้อมูล」ก่อน หรือสร้างฉบับ Pending',
+          description: 'กด「แก้ไขข้อมูล」ก่อน แล้วจึงดึงวันหยุดจาก HR',
         });
         return;
       }
@@ -618,28 +667,19 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         const holidays = [...(ctx.calendarHolidays || [])].sort(
           (a, b) => a.date.localeCompare(b.date) || a.label.localeCompare(b.label, 'th'),
         );
-        if (editingActive) {
-          setActiveHolidayDraft((d) => {
-            if (!d) return d;
-            return side === 'sell'
-              ? { ...d, sellWeekly: weekly, sellCal: holidays }
-              : { ...d, costWeekly: weekly, costCal: holidays };
-          });
-        } else {
-          setEditedMC((prev) =>
-            side === 'sell'
-              ? {
-                  ...prev,
-                  contractSellWeeklyRestPattern: weekly,
-                  contractSellCalendarHolidays: holidays,
-                }
-              : {
-                  ...prev,
-                  contractCostWeeklyRestPattern: weekly,
-                  contractCostCalendarHolidays: holidays,
-                },
-          );
-        }
+        setEditedMC((prev) =>
+          side === 'sell'
+            ? {
+                ...prev,
+                contractSellWeeklyRestPattern: weekly,
+                contractSellCalendarHolidays: holidays,
+              }
+            : {
+                ...prev,
+                contractCostWeeklyRestPattern: weekly,
+                contractCostCalendarHolidays: holidays,
+              },
+        );
         toast({
           title: 'ดึงวันหยุดจาก HR Settings แล้ว',
           description: `ฝั่ง ${side === 'sell' ? 'Billing' : 'Payroll'} — จากปฏิทินออฟฟิศ+Onshore (${holidays.length} วัน)`,
@@ -654,7 +694,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         setImportHrHolidayBusySide(null);
       }
     },
-    [firestore, contract, isEditing, activeHolidayDraft, toast],
+    [firestore, contract, isEditing, canEditContractHolidaySchedule, toast],
   );
 
   const handleSaveActiveContractHolidays = () => {
@@ -683,20 +723,19 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
   const handleSaveActiveContractMultipliers = () => {
     if (!mcRef || !contract || !activeMultDraft || !canEditActiveContractMultipliers) return;
     if (contract.status !== 'active' || (contract.contractType || 'master') === 'supplemental') return;
+    const merged = mergeRatePolicy(activeMultDraft);
     updateDocumentNonBlocking(mcRef, {
-      rateMultiplierPolicy: {
-        sell: { ...DEFAULT_RATE_POLICY.sell, ...activeMultDraft.sell },
-        cost: { ...DEFAULT_RATE_POLICY.cost, ...activeMultDraft.cost },
-        sellApplyMode: activeMultDraft.sellApplyMode === 'add' ? 'add' : 'multiply',
-        costApplyMode: activeMultDraft.costApplyMode === 'add' ? 'add' : 'multiply',
-      },
+      rateMultiplierPolicy: merged,
       updatedAt: Date.now(),
     });
     addContractChangeLog({
       actionType: 'UPDATE_CONTRACT_MULTIPLIERS',
       changedFields: ['rateMultiplierPolicy'],
       beforeSummary: 'active_contract',
-      afterSummary: `rateMultiplierPolicy sell+cost sellMode=${activeMultDraft.sellApplyMode ?? 'multiply'} costMode=${activeMultDraft.costApplyMode ?? 'multiply'}`,
+      afterSummary: JSON.stringify({
+        sellFieldModes: merged.sellFieldModes,
+        costFieldModes: merged.costFieldModes,
+      }),
     });
     toast({ title: 'บันทึกกฎตัวคูณสัญญาแล้ว' });
   };
@@ -792,57 +831,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       }
     }
     toast({ title: 'อนุมัติสัญญาแล้ว', description: 'สัญญาถูกเปิดใช้งานเป็น Active แล้ว' });
-  };
-
-  const createPendingRevisionFromActive = async (overrideHeader?: Partial<MainContract>, overrideRates?: Partial<PositionRate>[]) => {
-    if (!firestore || !currentUser || !contract) return null;
-    setIsCreatingRevision(true);
-    try {
-      const baseNo = getRevisionBaseNo(contract.contractNumber);
-      const nextRev = await resolveNextRevisionNo(baseNo);
-      const finalNo = `${baseNo}R${nextRev}`;
-      const pendingPayload: Partial<MainContract> = {
-        ...contract,
-        ...overrideHeader,
-        contractNumber: finalNo,
-        status: 'pending',
-        parentContractId: contract.id,
-        lastSubmittedAt: Date.now(),
-        lastSubmittedBy: currentUser.displayName,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      const revisionRef = await addDoc(collection(firestore, 'main_contracts'), pendingPayload);
-      const sourceRates = overrideRates || rates || [];
-      for (const rate of sourceRates) {
-        const { id: _drop, costBaseline: _cb, ...rateData } = rate as PositionRate;
-        await addDoc(collection(firestore, 'main_contracts', revisionRef.id, 'position_rates'), {
-          ...rateData,
-          active: true,
-        });
-      }
-      await addContractChangeLog({
-        actionType: 'CREATE_PENDING_REVISION',
-        changedFields: ['status', 'contract_revision'],
-        beforeSummary: `source_contract=${contract.contractNumber}, status=active`,
-        afterSummary: `new_contract=${finalNo}, status=pending`,
-      });
-      toast({
-        title: 'สร้างฉบับแก้ไขสำเร็จ',
-        description: `สร้างฉบับ Pending: ${finalNo} แล้ว`,
-      });
-      router.push(`/main-contracts/${revisionRef.id}`);
-      return revisionRef.id;
-    } catch (error: any) {
-      toast({
-        variant: 'destructive',
-        title: 'สร้างฉบับแก้ไขไม่สำเร็จ',
-        description: error?.message || 'กรุณาลองใหม่อีกครั้ง',
-      });
-      return null;
-    } finally {
-      setIsCreatingRevision(false);
-    }
   };
 
   const handleAddRate = () => {
@@ -1180,63 +1168,44 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     const source = isSupplementalContract
       ? inheritedPolicyContract?.rateMultiplierPolicy || contract.rateMultiplierPolicy
       : (isEditing ? editedMC.rateMultiplierPolicy : contract.rateMultiplierPolicy);
-    return {
-      sell: { ...DEFAULT_RATE_POLICY.sell, ...(source?.sell || {}) },
-      cost: { ...DEFAULT_RATE_POLICY.cost, ...(source?.cost || {}) },
-      sellApplyMode: source?.sellApplyMode === 'add' ? 'add' : 'multiply',
-      costApplyMode: source?.costApplyMode === 'add' ? 'add' : 'multiply',
-    };
+    return mergeRatePolicy(source);
   })();
 
   const editingRateRow =
     editingRateId && rates ? (rates.find((r) => r.id === editingRateId) ?? null) : null;
 
+  /** โหมดแก้ไขชุดเดียว — Active/Pending กด「แก้ไขข้อมูล」แล้วแก้ได้ (ไม่บังคับสร้างฉบับ Pending) */
+  const headerEditUnlocked = isEditing && (isPendingContract || isActiveContract);
   const multSellDisabled =
     isSupplementalContract ||
-    (isActiveContract ? !canEditActiveContractMultipliers : !isEditing || !isPendingContract);
+    !headerEditUnlocked ||
+    (isActiveContract && !canEditActiveContractMultipliers && !canEditSellSide);
   const multCostDisabled =
     isSupplementalContract ||
     !canViewCostFields ||
-    (isActiveContract ? !canEditActiveContractMultipliers : !isEditing || !isPendingContract);
-  const policySellLive =
-    isActiveContract && activeMultDraft ? activeMultDraft.sell : effectiveRatePolicy.sell;
-  const policyCostLive =
-    isActiveContract && activeMultDraft ? activeMultDraft.cost : effectiveRatePolicy.cost;
-  const sellApplyModeLive: 'multiply' | 'add' =
-    isActiveContract && activeMultDraft
-      ? activeMultDraft.sellApplyMode === 'add'
-        ? 'add'
-        : 'multiply'
-      : effectiveRatePolicy.sellApplyMode === 'add'
-        ? 'add'
-        : 'multiply';
-  const costApplyModeLive: 'multiply' | 'add' =
-    isActiveContract && activeMultDraft
-      ? activeMultDraft.costApplyMode === 'add'
-        ? 'add'
-        : 'multiply'
-      : effectiveRatePolicy.costApplyMode === 'add'
-        ? 'add'
-        : 'multiply';
+    !headerEditUnlocked ||
+    (isActiveContract ? !canEditActiveContractMultipliers : false);
+  const policySellLive = effectiveRatePolicy.sell;
+  const policyCostLive = effectiveRatePolicy.cost;
 
   const mobLocationsLive: ContractMobDemobLocation[] = (() => {
     if (isSupplementalContract) return getEffectiveMobDemobLocations(inheritedPolicyContract || contract);
-    if (isActiveContract && activeMobDraft) return activeMobDraft;
-    if (isPendingContract && isEditing) {
+    if (headerEditUnlocked) {
       return getEffectiveMobDemobLocations({ mobDemobLocations: editedMC.mobDemobLocations });
     }
     return getEffectiveMobDemobLocations(contract);
   })();
   const mobLocationsDisabled =
     isSupplementalContract ||
-    (isActiveContract ? !canEditActiveContractMultipliers : !isEditing || !isPendingContract);
+    !headerEditUnlocked ||
+    (isActiveContract && !canEditActiveContractMultipliers);
 
   const canMutatePositionRates =
     contractAllowsPositionRateMutation(contract);
 
   const holidayScheduleSource = ((): MainContract => {
     if (isSupplementalContract) return (inheritedPolicyContract || contract) as MainContract;
-    if (isPendingContract && isEditing) return { ...contract, ...editedMC } as MainContract;
+    if (headerEditUnlocked) return { ...contract, ...editedMC } as MainContract;
     return contract;
   })();
   const holidayResolved = resolveContractHolidaySchedule(holidayScheduleSource);
@@ -1265,16 +1234,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
             ) : null}
           </div>
           <div className="flex gap-2">
-            {isActiveContract && canModify ? (
-              <Button
-                variant="outline"
-                disabled={isCreatingRevision}
-                onClick={() => createPendingRevisionFromActive()}
-              >
-                {isCreatingRevision ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                สร้างฉบับแก้ไข (Pending)
-              </Button>
-            ) : isPendingContract && canModify ? (
+            {(isActiveContract || isPendingContract) && canModify && !isSupplementalContract ? (
               <>
                 <Button
                   variant="outline"
@@ -1283,40 +1243,44 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       setEditedMC(contract);
                       setIsEditing(false);
                     } else {
-                      const r = resolveContractHolidaySchedule(contract);
-                      setEditedMC({
-                        ...contract,
-                        contractSellWeeklyRestPattern: contract.contractSellWeeklyRestPattern ?? r.sellWeekly,
-                        contractCostWeeklyRestPattern: contract.contractCostWeeklyRestPattern ?? r.costWeekly,
-                        contractSellCalendarHolidays:
-                          contract.contractSellCalendarHolidays?.length ? contract.contractSellCalendarHolidays : [...r.sellHolidays],
-                        contractCostCalendarHolidays:
-                          contract.contractCostCalendarHolidays?.length ? contract.contractCostCalendarHolidays : [...r.costHolidays],
-                      });
-                      setIsEditing(true);
+                      beginHeaderEdit();
                     }
                   }}
                 >
                   {isEditing ? 'ยกเลิก' : 'แก้ไขข้อมูล'}
                 </Button>
-                {isSystemAdmin(currentUser) && (
+                {isPendingContract && isSystemAdmin(currentUser) && (
                   <Button variant="destructive" onClick={handleDeleteDraftContract}>
                     ลบฉบับร่าง
                   </Button>
                 )}
               </>
-            ) : !canModify && (isActiveContract || isPendingContract) ? null : (
-              <Button variant="outline" disabled={isHistoricalLockedContract}>
+            ) : isPendingContract && canModify && isSupplementalContract ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  if (isEditing) {
+                    setEditedMC(contract);
+                    setIsEditing(false);
+                  } else {
+                    beginHeaderEdit();
+                  }
+                }}
+              >
+                {isEditing ? 'ยกเลิก' : 'แก้ไขข้อมูล'}
+              </Button>
+            ) : isHistoricalLockedContract ? (
+              <Button variant="outline" disabled>
                 เอกสารประวัติ (ล็อก)
               </Button>
-            )}
+            ) : null}
             {isPendingContract && canApproveContract && (
               <Button className="gap-2 bg-green-600 hover:bg-green-700" onClick={handleApproveContract}>
                 อนุมัติสัญญา (Approve)
               </Button>
             )}
-            {isEditing && isPendingContract && canModify && (
-              <Button className="gap-2" onClick={handleSaveMaster}>
+            {isEditing && canModify && (isActiveContract || isPendingContract) && (
+              <Button className="gap-2" onClick={() => void handleSaveMaster()}>
                 <Save className="h-4 w-4" /> บันทึก
               </Button>
             )}
@@ -1335,21 +1299,22 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
             <Card>
               <CardHeader><CardTitle>รายละเอียดสัญญาหลัก (Master Agreement Header)</CardTitle></CardHeader>
               <CardContent className="space-y-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.05fr)_minmax(13rem,0.9fr)_minmax(0,1.4fr)_minmax(0,1.05fr)_minmax(0,0.95fr)]">
                   <div className="space-y-2">
                     <Label>ชื่อสัญญา (Contract Title)</Label>
-                    <Input disabled={!isEditing || !isPendingContract} value={isEditing ? editedMC.title : contract.title} onChange={e => setEditedMC({...editedMC, title: e.target.value})} />
+                    <Input disabled={!headerEditUnlocked} value={isEditing ? editedMC.title : contract.title} onChange={e => setEditedMC({...editedMC, title: e.target.value})} />
                   </div>
-                  <div className="space-y-2">
-                    <Label>รหัสสัญญา (Contract Code)</Label>
-                    <Input disabled value={contract.contractNumber} />
+                  <div className="space-y-2 min-w-0">
+                    <Label className="whitespace-nowrap">รหัสสัญญา (Contract Code)</Label>
+                    <Input disabled value={contract.contractNumber} className="font-mono text-sm" />
                   </div>
-                  <div className="space-y-2">
-                    <Label>เลขที่สัญญาของลูกค้า (Service Agreement No.)</Label>
+                  <div className="space-y-2 min-w-0">
+                    <Label>เลขที่สัญญาลูกค้า (Service Agreement No.)</Label>
                     <Input
-                      disabled={!isEditing || !isPendingContract}
+                      disabled={!headerEditUnlocked}
                       value={
-                        isEditing && isPendingContract
+                        headerEditUnlocked
                           ? (editedMC.serviceAgreementNo ?? '')
                           : (contract.serviceAgreementNo ?? '')
                       }
@@ -1359,7 +1324,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                   </div>
                   <div className="space-y-2">
                     <Label>ลูกค้า (Customer)</Label>
-                    <Select disabled={!isEditing || !isPendingContract} onValueChange={v => setEditedMC({...editedMC, customerId: v})} value={isEditing ? editedMC.customerId : contract.customerId}>
+                    <Select disabled={!headerEditUnlocked} onValueChange={v => setEditedMC({...editedMC, customerId: v})} value={isEditing ? editedMC.customerId : contract.customerId}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {customers?.map(c => (
@@ -1370,12 +1335,14 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                   </div>
                   <div className="space-y-2">
                     <Label>รหัสโครงการ (Project ID - ถ้ามี)</Label>
-                    <Input disabled={!isEditing || !isPendingContract} value={isEditing ? editedMC.projectId : contract.projectId} onChange={e => setEditedMC({...editedMC, projectId: e.target.value})} />
+                    <Input disabled={!headerEditUnlocked} value={isEditing ? editedMC.projectId : contract.projectId} onChange={e => setEditedMC({...editedMC, projectId: e.target.value})} />
                   </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                   <div className="space-y-2">
                     <Label>วันที่เริ่มสัญญา</Label>
                     <DatePickerThaiBE
-                      disabled={!isEditing || !isPendingContract || isSupplementalContract}
+                      disabled={!headerEditUnlocked || isSupplementalContract}
                       value={isEditing ? editedMC.startDate ?? contract.startDate : contract.startDate}
                       onChange={(ts) => setEditedMC({ ...editedMC, startDate: ts })}
                     />
@@ -1383,14 +1350,14 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                   <div className="space-y-2">
                     <Label>วันที่สิ้นสุดสัญญา</Label>
                     <DatePickerThaiBE
-                      disabled={!isEditing || !isPendingContract || isSupplementalContract}
+                      disabled={!headerEditUnlocked || isSupplementalContract}
                       value={isEditing ? editedMC.endDate ?? contract.endDate : contract.endDate}
                       onChange={(ts) => setEditedMC({ ...editedMC, endDate: ts })}
                     />
                   </div>
                   <div className="space-y-2">
                     <Label>สกุลเงิน (Currency)</Label>
-                    <Select disabled={!isEditing || !isPendingContract || isSupplementalContract} onValueChange={v => setEditedMC({...editedMC, currency: v})} value={isEditing ? editedMC.currency : contract.currency}>
+                    <Select disabled={!headerEditUnlocked || isSupplementalContract} onValueChange={v => setEditedMC({...editedMC, currency: v})} value={isEditing ? editedMC.currency : contract.currency}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="THB">THB</SelectItem>
@@ -1409,161 +1376,144 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       step="0.01"
                       min={0}
                       max={100}
-                      disabled={!isEditing || !isPendingContract || isSupplementalContract}
+                      disabled={!headerEditUnlocked || isSupplementalContract}
                       value={isEditing ? (editedMC.vatPercent ?? contract.vatPercent ?? 7) : (contract.vatPercent ?? 7)}
                       onChange={(e) => setEditedMC({ ...editedMC, vatPercent: Number(e.target.value) })}
                     />
                   </div>
-                  <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.5fr)] gap-4 items-start">
-                    <div className="space-y-2">
-                      <Label>เงื่อนไขการวางบิล (Billing Terms)</Label>
-                      <Input disabled={!isEditing || !isPendingContract || isSupplementalContract} value={isEditing ? editedMC.billingTerms : contract.billingTerms} onChange={e => setEditedMC({...editedMC, billingTerms: e.target.value})} />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>เงื่อนไขการชำระเงิน (Payment Terms)</Label>
-                      <Input disabled={!isEditing || !isPendingContract || isSupplementalContract} value={isEditing ? editedMC.paymentTerms : contract.paymentTerms} onChange={e => setEditedMC({...editedMC, paymentTerms: e.target.value})} />
-                    </div>
-                    <div className="space-y-2 min-w-0">
-                      <Label>โหมดวางบิล (Billing Mode)</Label>
-                      <Select
-                        disabled={
-                          !canModify ||
-                          isSupplementalContract ||
-                          (isPendingContract ? !isEditing : !isActiveContract)
-                        }
-                        value={
-                          isPendingContract && isEditing
-                            ? (editedMC.billingMode ?? contract.billingMode ?? 'MONTHLY')
-                            : isActiveContract
-                              ? billingModeDraft
-                              : (contract.billingMode ?? 'MONTHLY')
-                        }
-                        onValueChange={(v) => {
-                          const mode = v as ContractBillingMode;
-                          if (isPendingContract && isEditing) {
-                            setEditedMC({ ...editedMC, billingMode: mode });
-                          } else if (isActiveContract) {
-                            setBillingModeDraft(mode);
-                          }
-                        }}
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="MONTHLY">MONTHLY — ปิด PO+เดือน แล้วออก invoice รวม</SelectItem>
-                          <SelectItem value="TRIP">TRIP — วางบิลตามรอบ M1→D1 (หลายคนต่อ invoice ได้)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground">
-                        ปัจจุบัน: {billingModeLabel(
-                          isPendingContract && isEditing
-                            ? (editedMC.billingMode ?? contract.billingMode)
-                            : isActiveContract
-                              ? billingModeDraft
-                              : contract.billingMode,
-                        )}
-                        {' · '}
-                        Payroll ปิดรายเดือนเหมือนเดิมทั้งสองโหมด
-                      </p>
-                      {isActiveContract && canModify && !isSupplementalContract && (
-                        <Button type="button" variant="secondary" size="sm" onClick={handleSaveBillingMode}>
-                          บันทึกการตั้งค่าวางบิล Trip
-                        </Button>
-                      )}
-                    </div>
-                    <div className="space-y-2 min-w-0">
-                      <Label className="invisible select-none" aria-hidden>
-                        รายละเอียดโหมดวางบิล
-                      </Label>
-                      {(contract.billingMode === 'TRIP' ||
-                        billingModeDraft === 'TRIP' ||
-                        editedMC.billingMode === 'TRIP') ? (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/30 space-y-2">
-                          <p className="font-medium text-amber-900 dark:text-amber-100">ทำใบแจ้งหนี้แบบ Trip</p>
-                          <p className="text-muted-foreground text-xs leading-relaxed">
-                            หลังปิด Payroll รายเดือน → ไปที่{' '}
-                            <Link href="/accounting/trip-billing" className="font-medium text-primary underline">
-                              ทำใบแจ้งหนี้แบบ Trip
-                            </Link>
-                            {' '}→ เลือก PO → ซิงก์ → อนุมัติชุด → สร้าง Invoice
-                          </p>
-                          <div className="space-y-2 pt-1 border-t border-amber-200/80 dark:border-amber-800">
-                            <Label>คิดค่า Mob/Demob ไป-กลับ (MOB fee) ใน invoice Trip</Label>
-                            <Select
-                              disabled={
-                                !canModify ||
-                                isSupplementalContract ||
-                                (isPendingContract ? !isEditing : !isActiveContract)
-                              }
-                              value={
-                                isPendingContract && isEditing
-                                  ? editedMC.tripBillMobDemobFee === true
-                                    ? 'yes'
-                                    : 'no'
-                                  : isActiveContract
-                                    ? tripBillMobDemobFeeDraft
-                                      ? 'yes'
-                                      : 'no'
-                                    : contract.tripBillMobDemobFee === true
-                                      ? 'yes'
-                                      : 'no'
-                              }
-                              onValueChange={(v) => {
-                                const enabled = v === 'yes';
-                                if (isPendingContract && isEditing) {
-                                  setEditedMC({ ...editedMC, tripBillMobDemobFee: enabled });
-                                } else if (isActiveContract) {
-                                  setTripBillMobDemobFeeDraft(enabled);
-                                }
-                              }}
-                            >
-                              <SelectTrigger>
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="no">ไม่มี — ไม่เพิ่มบรรทัดค่า MOB</SelectItem>
-                                <SelectItem value="yes">มี — 1 คน / 1 trip = 1 ค่า MOB (จากตารางราคา)</SelectItem>
-                              </SelectContent>
-                            </Select>
-                            <p className="text-xs text-muted-foreground">
-                              อัตราดึงจากคอลัมน์ Mob/Demob ในตารางราคา offshore — ถ้ามีหลายจุด (เช่น Songkhla / Sattahip)
-                              ระบบจะถามตอนสร้าง invoice
-                            </p>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="rounded-lg border border-slate-200 bg-muted/40 p-3 text-sm">
-                          <p className="font-medium">ใบแจ้งหนี้แบบ Monthly</p>
-                          <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
-                            หลังปิด PO+เดือน →{' '}
-                            <Link href="/draft-invoices" className="font-medium text-primary underline">
-                              ทำใบแจ้งหนี้แบบ Monthly
-                            </Link>
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                  <div className="space-y-2">
+                    <Label>เงื่อนไขการวางบิล (Billing Terms)</Label>
+                    <Input disabled={!headerEditUnlocked || isSupplementalContract} value={isEditing ? editedMC.billingTerms : contract.billingTerms} onChange={e => setEditedMC({...editedMC, billingTerms: e.target.value})} />
                   </div>
+                  <div className="space-y-2">
+                    <Label>เงื่อนไขการชำระเงิน (Payment Terms)</Label>
+                    <Input disabled={!headerEditUnlocked || isSupplementalContract} value={isEditing ? editedMC.paymentTerms : contract.paymentTerms} onChange={e => setEditedMC({...editedMC, paymentTerms: e.target.value})} />
+                  </div>
+                  <div className="space-y-2 min-w-0 sm:col-span-2 lg:col-span-2">
+                    <Label>โหมดวางบิล (Billing Mode)</Label>
+                    <Select
+                      disabled={!canModify || isSupplementalContract || !headerEditUnlocked}
+                      value={
+                        headerEditUnlocked
+                          ? (editedMC.billingMode ?? contract.billingMode ?? 'MONTHLY')
+                          : (contract.billingMode ?? 'MONTHLY')
+                      }
+                      onValueChange={(v) => {
+                        const mode = v as ContractBillingMode;
+                        setEditedMC({ ...editedMC, billingMode: mode });
+                        setBillingModeDraft(mode);
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="MONTHLY">MONTHLY — ปิด PO+เดือน แล้วออก invoice รวม</SelectItem>
+                        <SelectItem value="TRIP">TRIP — วางบิลตามรอบ M1→D1 (หลายคนต่อ invoice ได้)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      ปัจจุบัน: {billingModeLabel(
+                        headerEditUnlocked
+                          ? (editedMC.billingMode ?? contract.billingMode)
+                          : contract.billingMode,
+                      )}
+                      {' · '}
+                      Payroll ปิดรายเดือนเหมือนเดิมทั้งสองโหมด
+                    </p>
+                  </div>
+                  <div className="space-y-2 min-w-0">
+                    <Label>คำแนะนำ</Label>
+                    {(contract.billingMode === 'TRIP' ||
+                      billingModeDraft === 'TRIP' ||
+                      editedMC.billingMode === 'TRIP') ? (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/30 space-y-2">
+                        <p className="font-medium text-amber-900 dark:text-amber-100">ทำใบแจ้งหนี้แบบ Trip</p>
+                        <p className="text-muted-foreground text-xs leading-relaxed">
+                          หลังปิด Payroll รายเดือน → ไปที่{' '}
+                          <Link href="/accounting/trip-billing" className="font-medium text-primary underline">
+                            ทำใบแจ้งหนี้แบบ Trip
+                          </Link>
+                          {' '}→ เลือก PO → ซิงก์ → อนุมัติชุด → สร้าง Invoice
+                        </p>
+                        <div className="space-y-2 pt-1 border-t border-amber-200/80 dark:border-amber-800">
+                          <Label>คิดค่า Mob/Demob ไป-กลับ (MOB fee) ใน invoice Trip</Label>
+                          <Select
+                            disabled={!canModify || isSupplementalContract || !headerEditUnlocked}
+                            value={
+                              headerEditUnlocked
+                                ? editedMC.tripBillMobDemobFee === true
+                                  ? 'yes'
+                                  : 'no'
+                                : contract.tripBillMobDemobFee === true
+                                  ? 'yes'
+                                  : 'no'
+                            }
+                            onValueChange={(v) => {
+                              const enabled = v === 'yes';
+                              setEditedMC({ ...editedMC, tripBillMobDemobFee: enabled });
+                              setTripBillMobDemobFeeDraft(enabled);
+                            }}
+                          >
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="no">ไม่มี — ไม่เพิ่มบรรทัดค่า MOB</SelectItem>
+                              <SelectItem value="yes">มี — 1 คน / 1 trip = 1 ค่า MOB (จากตารางราคา)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">
+                            อัตราดึงจากคอลัมน์ Mob/Demob ในตารางราคา offshore — ถ้ามีหลายจุด (เช่น Songkhla / Sattahip)
+                            ระบบจะถามตอนสร้าง invoice
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-slate-200 bg-muted/40 p-3 text-sm h-10 flex items-center">
+                        <p className="text-muted-foreground text-xs leading-snug truncate">
+                          <span className="font-medium text-foreground">Monthly</span>
+                          {' · '}
+                          <Link href="/draft-invoices" className="font-medium text-primary underline">
+                            ทำใบแจ้งหนี้
+                          </Link>
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
                 </div>
 
                 <div className="space-y-3 rounded-lg border p-4">
-                  <div>
-                    <Label className="text-base font-semibold">กฎตัวคูณประจำสัญญา</Label>
-                    {isSupplementalContract && (
-                      <p className="text-xs text-muted-foreground mt-1">
-                        สัญญาเพิ่มเติมจะ inherit กฎตัวคูณจากสัญญาหลักอัตโนมัติ
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:items-start md:gap-4">
+                    <div className="min-w-0">
+                      <Label className="text-base font-semibold">กฎตัวคูณประจำสัญญา</Label>
+                      {isSupplementalContract && (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          สัญญาเพิ่มเติมจะ inherit กฎตัวคูณจากสัญญาหลักอัตโนมัติ
+                        </p>
+                      )}
+                      {isActiveContract && !isSupplementalContract && (
+                        <p className="text-xs text-amber-800 mt-1">
+                          สัญญา Active: กด「แก้ไขข้อมูล」ด้านบน แล้วแก้ตัวคูณ/ปฏิทิน/เงื่อนไขในชุดเดียวกัน — ระบบบันทึกประวัติและผู้แก้ไข
+                        </p>
+                      )}
+                      <p className="text-xs text-muted-foreground mt-2">
+                        Billing = วางบิลลูกค้า · Payroll = จ่ายลูกจ้างตามสัญญานี้ · แต่ละช่องเลือกโหมดได้อิสระ
                       </p>
-                    )}
-                    {isActiveContract && !isSupplementalContract && (
-                      <p className="text-xs text-amber-800 mt-1">
-                        สัญญา Active: แก้ได้เฉพาะ Admin / HR Manager / Operations Manager แล้วกด &quot;บันทึกกฎตัวคูณ&quot; ด้านล่าง
+                    </div>
+                    <div className="rounded-md border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground space-y-1 md:justify-self-stretch">
+                      <p className="font-medium text-foreground">ความหมายปุ่มโหมดแต่ละช่อง</p>
+                      <p>
+                        <span className="font-semibold text-foreground">(×)</span> ใช้ค่าในช่องเป็นตัวคูณ — เช่น 2,000 × 1.5
                       </p>
-                    )}
-                    <p className="text-xs text-muted-foreground mt-2">
-                      Billing = วางบิลลูกค้า · Payroll = จ่ายลูกจ้างตามสัญญานี้ · เลือกโหมดคูณหรือบวกเพิ่มได้คนละฝั่ง
-                      (เช่น บิลคูณ / payroll บวก) · OT ใช้เป็นตัวคูณแพ็กเสมอ
-                    </p>
+                      <p>
+                        <span className="font-semibold text-foreground">(+)</span> ใช้ค่าในช่องเป็นตัวบวก (บาท) — เช่น 2,000 + 200 = 2,200
+                      </p>
+                      <p>
+                        <span className="font-semibold text-foreground">(F)</span> ใช้ค่าในช่องเป็นค่าคงที่ — ไม่คูณ/บวกกับฐาน ใช้ตัวเลขในช่องตรง ๆ
+                      </p>
+                    </div>
                   </div>
                   {(() => {
                     const patchSide = (
@@ -1572,13 +1522,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       raw: string,
                     ) => {
                       const v = Number(raw) || 0;
-                      if (isActiveContract && activeMultDraft) {
-                        setActiveMultDraft({
-                          ...activeMultDraft,
-                          [side]: { ...activeMultDraft[side], [key]: v },
-                        });
-                        return;
-                      }
                       setEditedMC({
                         ...editedMC,
                         rateMultiplierPolicy: {
@@ -1587,65 +1530,80 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                         },
                       });
                     };
-                    const patchApplyMode = (side: 'sell' | 'cost', mode: 'multiply' | 'add') => {
-                      const modeKey = side === 'sell' ? 'sellApplyMode' : 'costApplyMode';
-                      if (isActiveContract && activeMultDraft) {
-                        setActiveMultDraft({
-                          ...activeMultDraft,
-                          [modeKey]: mode,
-                        });
-                        return;
-                      }
+                    const patchFieldMode = (
+                      side: 'sell' | 'cost',
+                      key: RatePolicyFieldKey,
+                      mode: RatePolicyApplyMode,
+                    ) => {
+                      const modesKey = side === 'sell' ? 'sellFieldModes' : 'costFieldModes';
+                      const prev = effectiveRatePolicy[modesKey] || {};
                       setEditedMC({
                         ...editedMC,
                         rateMultiplierPolicy: {
                           ...effectiveRatePolicy,
-                          [modeKey]: mode,
+                          [modesKey]: { ...prev, [key]: mode },
                         },
                       });
                     };
-                    const applyModeSelect = (
+                    const fieldModeToggle = (
                       side: 'sell' | 'cost',
+                      key: RatePolicyFieldKey,
                       disabled: boolean,
-                      live: 'multiply' | 'add',
-                    ) => (
-                      <Select
-                        disabled={disabled}
-                        value={live}
-                        onValueChange={(v) => patchApplyMode(side, v === 'add' ? 'add' : 'multiply')}
-                      >
-                        <SelectTrigger className="h-8 w-[148px] text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="multiply">ตัวคูณ (×)</SelectItem>
-                          <SelectItem value="add">บวกเพิ่ม (+บาท)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    );
+                      live: RatePolicyApplyMode,
+                    ) => {
+                      const opts: { mode: RatePolicyApplyMode; mark: string; title: string }[] = [
+                        { mode: 'multiply', mark: '×', title: 'ตัวคูณ' },
+                        { mode: 'add', mark: '+', title: 'บวกเพิ่ม' },
+                        { mode: 'fixed', mark: 'F', title: 'ค่าคงที่' },
+                      ];
+                      return (
+                        <div className="inline-flex rounded border bg-background p-0.5 gap-0.5">
+                          {opts.map((o) => (
+                            <button
+                              key={o.mode}
+                              type="button"
+                              title={o.title}
+                              disabled={disabled}
+                              onClick={() => patchFieldMode(side, key, o.mode)}
+                              className={cn(
+                                'h-5 min-w-[1.35rem] rounded px-1 text-[10px] font-bold leading-none',
+                                live === o.mode
+                                  ? 'bg-primary text-primary-foreground'
+                                  : 'text-muted-foreground hover:bg-muted',
+                                disabled && 'opacity-50 cursor-not-allowed',
+                              )}
+                            >
+                              {o.mark}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    };
                     const multField = (
                       side: 'sell' | 'cost',
                       key: ContractSellMultiplierKey,
                       label: string,
                       disabled: boolean,
                       live: ContractRateMultiplierPolicy['sell'] | ContractRateMultiplierPolicy['cost'],
-                      applyMode: 'multiply' | 'add',
                     ) => {
-                      const isOt = key === 'otAfterShift';
-                      const addMode = applyMode === 'add' && !isOt;
+                      const fieldKey = key as RatePolicyFieldKey;
+                      const mode = resolveContractFieldApplyMode(effectiveRatePolicy, side, fieldKey);
+                      const step = mode === 'multiply' ? '0.1' : '1';
                       return (
                         <div key={`${side}-${key}`} className="space-y-1 min-w-0">
-                          <Label
-                            htmlFor={`${side}-mult-${key}`}
-                            className="text-[11px] font-medium text-muted-foreground"
-                          >
-                            {label}
-                            {addMode ? ' (+)' : isOt && applyMode === 'add' ? ' (×)' : ''}
-                          </Label>
+                          <div className="flex items-center justify-between gap-1">
+                            <Label
+                              htmlFor={`${side}-mult-${key}`}
+                              className="text-[11px] font-medium text-muted-foreground truncate"
+                            >
+                              {label}
+                            </Label>
+                            {fieldModeToggle(side, fieldKey, disabled, mode)}
+                          </div>
                           <Input
                             id={`${side}-mult-${key}`}
                             type="number"
-                            step={addMode ? '1' : '0.1'}
+                            step={step}
                             disabled={disabled}
                             value={live[key]}
                             onChange={(e) => patchSide(side, key, e.target.value)}
@@ -1672,73 +1630,29 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                         className={`grid gap-4 ${canViewCostFields ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
                       >
                         <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h4 className="text-sm font-bold text-primary">ฝั่งลูกค้า (Billing)</h4>
-                            {applyModeSelect('sell', multSellDisabled, sellApplyModeLive)}
-                          </div>
-                          {sellApplyModeLive === 'add' ? (
-                            <p className="text-[11px] text-muted-foreground">
-                              โหมดบวกเพิ่ม: เช่น Sunday = 200, แรงวัน 2,000 → บิล 2,200 · OT ยังเป็นตัวคูณแพ็ก
-                            </p>
-                          ) : null}
+                          <h4 className="text-sm font-bold text-primary">ฝั่งลูกค้า (Billing)</h4>
                           <div className="grid grid-cols-5 gap-2">
                             {otKeys.map((f) =>
-                              multField(
-                                'sell',
-                                f.key,
-                                f.label,
-                                multSellDisabled,
-                                policySellLive,
-                                sellApplyModeLive,
-                              ),
+                              multField('sell', f.key, f.label, multSellDisabled, policySellLive),
                             )}
                           </div>
                           <div className="grid grid-cols-5 gap-2">
                             {eventKeys.map((f) =>
-                              multField(
-                                'sell',
-                                f.key,
-                                f.label,
-                                multSellDisabled,
-                                policySellLive,
-                                sellApplyModeLive,
-                              ),
+                              multField('sell', f.key, f.label, multSellDisabled, policySellLive),
                             )}
                           </div>
                         </div>
                         {canViewCostFields ? (
                           <div className="space-y-3 rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <h4 className="text-sm font-bold text-amber-900">ฝั่งลูกจ้าง (Payroll)</h4>
-                              {applyModeSelect('cost', multCostDisabled, costApplyModeLive)}
-                            </div>
-                            {costApplyModeLive === 'add' ? (
-                              <p className="text-[11px] text-muted-foreground">
-                                โหมดบวกเพิ่ม: กรอกบาทที่บวกเพิ่มต่อวัน · OT ยังเป็นตัวคูณแพ็ก
-                              </p>
-                            ) : null}
+                            <h4 className="text-sm font-bold text-amber-900">ฝั่งลูกจ้าง (Payroll)</h4>
                             <div className="grid grid-cols-5 gap-2">
                               {otKeys.map((f) =>
-                                multField(
-                                  'cost',
-                                  f.key,
-                                  f.label,
-                                  multCostDisabled,
-                                  policyCostLive,
-                                  costApplyModeLive,
-                                ),
+                                multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
                               )}
                             </div>
                             <div className="grid grid-cols-5 gap-2">
                               {eventKeys.map((f) =>
-                                multField(
-                                  'cost',
-                                  f.key,
-                                  f.label,
-                                  multCostDisabled,
-                                  policyCostLive,
-                                  costApplyModeLive,
-                                ),
+                                multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
                               )}
                             </div>
                           </div>
@@ -1746,18 +1660,13 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       </div>
                     );
                   })()}
-                  {isActiveContract && !isSupplementalContract && canEditActiveContractMultipliers && (
-                    <Button type="button" variant="secondary" size="sm" onClick={handleSaveActiveContractMultipliers}>
-                      บันทึกกฎตัวคูณ (Active)
-                    </Button>
-                  )}
                 </div>
 
                 {isSupplementalContract ? (
                   <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
                     <Label className="text-base font-semibold">วันหยุด / วันพิเศษ (จากสัญญาหลัก)</Label>
                     <p className="text-xs text-muted-foreground">
-                      สัญญาเพิ่มเติมใช้ชุดวันหยุดเดียวกับสัญญาที่ inherit — แก้ไขที่สัญญาหลักที่ Active / ฉบับแก้ไข Pending
+                      สัญญาเพิ่มเติมใช้ชุดวันหยุดเดียวกับสัญญาที่ inherit — แก้ไขที่สัญญาหลัก Active
                     </p>
                     <ContractHolidayScheduleSection
                       disabled
@@ -1773,45 +1682,10 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       setCostCalendarHolidays={(_fn) => {}}
                     />
                   </div>
-                ) : isActiveContract && activeHolidayDraft ? (
-                  <div className="space-y-3">
-                    <ContractHolidayScheduleSection
-                      disabled={!canEditContractHolidaySchedule}
-                      canViewCostFields={canViewCostFields}
-                      showPayrollSide
-                      sellWeeklyPattern={activeHolidayDraft.sellWeekly}
-                      setSellWeeklyPattern={(v) => setActiveHolidayDraft((d) => (d ? { ...d, sellWeekly: v } : d))}
-                      costWeeklyPattern={activeHolidayDraft.costWeekly}
-                      setCostWeeklyPattern={(v) => setActiveHolidayDraft((d) => (d ? { ...d, costWeekly: v } : d))}
-                      sellCalendarHolidays={activeHolidayDraft.sellCal}
-                      setSellCalendarHolidays={(fn) =>
-                        setActiveHolidayDraft((d) => {
-                          if (!d) return d;
-                          const next = typeof fn === 'function' ? fn(d.sellCal) : d.sellCal;
-                          return { ...d, sellCal: next };
-                        })
-                      }
-                      costCalendarHolidays={activeHolidayDraft.costCal}
-                      setCostCalendarHolidays={(fn) =>
-                        setActiveHolidayDraft((d) => {
-                          if (!d) return d;
-                          const next = typeof fn === 'function' ? fn(d.costCal) : d.costCal;
-                          return { ...d, costCal: next };
-                        })
-                      }
-                      onImportFromHrSettings={handleImportHolidaysFromHrSettings}
-                      importFromHrBusySide={importHrHolidayBusySide}
-                    />
-                    {canEditContractHolidaySchedule && (
-                      <Button type="button" variant="secondary" size="sm" onClick={handleSaveActiveContractHolidays}>
-                        บันทึกวันหยุดสัญญา (Active)
-                      </Button>
-                    )}
-                  </div>
                 ) : (
                   <div className="space-y-3">
                     <ContractHolidayScheduleSection
-                      disabled={!isPendingContract || !isEditing || !canEditContractHolidaySchedule}
+                      disabled={!headerEditUnlocked || !canEditContractHolidaySchedule}
                       canViewCostFields={canViewCostFields}
                       showPayrollSide
                       sellWeeklyPattern={holidayResolved.sellWeekly}
@@ -1833,8 +1707,10 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       onImportFromHrSettings={handleImportHolidaysFromHrSettings}
                       importFromHrBusySide={importHrHolidayBusySide}
                     />
-                    {isPendingContract && !isEditing && (
-                      <p className="text-xs text-muted-foreground">กด &quot;แก้ไขข้อมูล&quot; เพื่อแก้วันหยุด (บันทึกรวมกับปุ่มบันทึกสัญญา)</p>
+                    {!isEditing && (
+                      <p className="text-xs text-muted-foreground">
+                        กด &quot;แก้ไขข้อมูล&quot; เพื่อแก้วันหยุด / ตัวคูณ / เงื่อนไข (บันทึกรวมกับปุ่มบันทึก — มีประวัติผู้แก้ไข)
+                      </p>
                     )}
                   </div>
                 )}
@@ -1843,13 +1719,9 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                   <ContractMobDemobLocationsSection
                     locations={mobLocationsLive}
                     disabled={mobLocationsDisabled}
-                    showSaveButton={isActiveContract && !isSupplementalContract && canEditActiveContractMultipliers}
+                    showSaveButton={false}
                     onSave={handleSaveActiveMobDemobLocations}
                     onChange={(next) => {
-                      if (isActiveContract && activeMobDraft) {
-                        setActiveMobDraft(next);
-                        return;
-                      }
                       setEditedMC({ ...editedMC, mobDemobLocations: next });
                     }}
                   />
@@ -1874,7 +1746,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
 
                 <div className="space-y-2">
                   <Label>หมายเหตุสัญญา</Label>
-                  <Textarea disabled={!isEditing || !isPendingContract} value={isEditing ? editedMC.notes : contract.notes} onChange={e => setEditedMC({...editedMC, notes: e.target.value})} />
+                  <Textarea disabled={!headerEditUnlocked} value={isEditing ? editedMC.notes : contract.notes} onChange={e => setEditedMC({...editedMC, notes: e.target.value})} />
                 </div>
               </CardContent>
             </Card>
@@ -1899,7 +1771,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                     )}
                     {isActiveContract && canMutatePositionRates && (
                       <span className="block mt-1 text-emerald-800 font-medium">
-                        สัญญา Active: แก้ไขอัตราได้ผ่านปุ่มแก้ไข (ดินสอ) — ระบบบันทึก log ว่าใครแก้ไขเมื่อไหร่ (แท็บประวัติแก้ไข)
+                        สัญญา Active: แก้ไขอัตราได้ผ่านปุ่มแก้ไข (ดินสอ) โดยไม่ต้องสร้างฉบับ Pending — ระบบบันทึก log ว่าใครแก้ไขเมื่อไหร่ (แท็บประวัติแก้ไข)
                       </span>
                     )}
                     {contract.commercialTermsOwner === 'sales' && (

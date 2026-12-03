@@ -234,15 +234,51 @@ export interface MainContract {
       travel: number;
     };
     /**
-     * ฝั่ง Billing: ใช้ค่าใน sell เป็นตัวคูณ หรือบวกเพิ่ม (บาท)
-     * @default 'multiply'
+     * โหมดรายช่องฝั่ง Billing: multiply (×) | add (+) | fixed (F)
      */
-    sellApplyMode?: 'multiply' | 'add';
+    sellFieldModes?: Partial<
+      Record<
+        | 'otAfterShift'
+        | 'holiday'
+        | 'publicHoliday'
+        | 'sunday'
+        | 'sundayOt'
+        | 'standby'
+        | 'brief'
+        | 'preMob'
+        | 'mobilization'
+        | 'demobilization'
+        | 'travel',
+        'multiply' | 'add' | 'fixed'
+      >
+    >;
     /**
-     * ฝั่ง Payroll: ใช้ค่าใน cost เป็นตัวคูณ หรือบวกเพิ่ม (บาท)
-     * @default 'multiply'
+     * โหมดรายช่องฝั่ง Payroll
      */
-    costApplyMode?: 'multiply' | 'add';
+    costFieldModes?: Partial<
+      Record<
+        | 'otAfterShift'
+        | 'holiday'
+        | 'publicHoliday'
+        | 'sunday'
+        | 'sundayOt'
+        | 'standby'
+        | 'brief'
+        | 'preMob'
+        | 'mobilization'
+        | 'demobilization'
+        | 'travel',
+        'multiply' | 'add' | 'fixed'
+      >
+    >;
+    /**
+     * @deprecated ใช้ sellFieldModes — fallback เมื่อยังไม่มีโหมดรายช่อง
+     */
+    sellApplyMode?: 'multiply' | 'add' | 'fixed';
+    /**
+     * @deprecated ใช้ costFieldModes — fallback เมื่อยังไม่มีโหมดรายช่อง
+     */
+    costApplyMode?: 'multiply' | 'add' | 'fixed';
   };
   /** วันหยุดร่วมทั้งสัญญา (ทุกตำแหน่งใช้ชุดเดียวกัน) — ฝั่งวางบิล */
   contractSellWeeklyRestPattern?: 'none' | 'sat_sun' | 'sunday_only';

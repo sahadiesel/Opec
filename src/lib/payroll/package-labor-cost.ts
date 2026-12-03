@@ -16,10 +16,13 @@ import { isBangkokWeeklyRestDayYmd } from '@/lib/attendance/bangkok-calendar';
 import { coerceToGregorianYmd, gregorianYmdsEqual } from '@/lib/date-thai';
 import {
   applyRatePolicyToAmount,
-  applyRatePolicyToHourly,
+  applyRatePolicyToRestHourly,
   ratePolicyDayAddend,
+  ratePolicyDayFixed,
   resolveRatePolicyApplyMode,
+  resolveRatePolicyFieldMode,
   type RatePolicyApplyMode,
+  type RatePolicyFieldModes,
 } from '@/lib/commercial/rate-policy-apply';
 
 /** @deprecated ใช้ LEGAL_NORMAL_HOURS_PER_DAY */
@@ -166,8 +169,10 @@ export type PayrollRestDaySchedule = {
     sunday: number;
     sundayOt?: number;
   };
-  /** โหมดใช้ตัวคูณต้นทุนจากสัญญา — default multiply */
+  /** @deprecated fallback เมื่อยังไม่มี costFieldModes */
   applyMode?: RatePolicyApplyMode;
+  /** โหมดรายช่องฝั่ง cost */
+  costFieldModes?: RatePolicyFieldModes;
 };
 
 export interface RestDayResolution {
@@ -194,7 +199,6 @@ export interface RestDayResolution {
  */
 export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDaySchedule | undefined): RestDayResolution {
   if (!schedule) return { active: false, kind: 'none' };
-  const applyMode = resolveRatePolicyApplyMode(schedule.applyMode);
 
   const ymd = coerceToGregorianYmd(dateStr);
   const cost = schedule.costMultipliers;
@@ -204,7 +208,11 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
       active: true,
       kind: 'public_holiday',
       publicHolidayWrap: Number(cost.publicHoliday ?? 1),
-      applyMode,
+      applyMode: resolveRatePolicyFieldMode(
+        schedule.costFieldModes,
+        'publicHoliday',
+        schedule.applyMode,
+      ),
     };
   }
 
@@ -220,7 +228,7 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
       kind: 'weekly_rest',
       weeklyNormalMult: sunday,
       weeklyOtMult: sundayOt,
-      applyMode,
+      applyMode: resolveRatePolicyFieldMode(schedule.costFieldModes, 'sunday', schedule.applyMode),
     };
   }
 
@@ -231,6 +239,7 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
 export function resolveCostRestDay(dateStr: string, contract: MainContract | undefined): RestDayResolution {
   const cost = contract?.rateMultiplierPolicy?.cost;
   if (!cost) return { active: false, kind: 'none' };
+  const policy = contract?.rateMultiplierPolicy;
   return resolvePayrollRestDay(dateStr, {
     weeklyRestPattern: contract?.contractCostWeeklyRestPattern || 'none',
     calendarHolidays: contract?.contractCostCalendarHolidays || [],
@@ -239,7 +248,8 @@ export function resolveCostRestDay(dateStr: string, contract: MainContract | und
       sunday: Number(cost.sunday ?? 1),
       sundayOt: Number(cost.sundayOt ?? cost.sunday ?? 1),
     },
-    applyMode: resolveRatePolicyApplyMode(contract?.rateMultiplierPolicy?.costApplyMode),
+    applyMode: resolveRatePolicyApplyMode(policy?.costApplyMode),
+    costFieldModes: policy?.costFieldModes,
   });
 }
 
@@ -363,7 +373,11 @@ function resolveWorkDayHourlyAndParts(
   if (rest.kind === 'public_holiday') {
     return {
       baseH,
-      effectiveNormalH: applyRatePolicyToHourly(baseH, Number(rest.publicHolidayWrap ?? 1), rest.applyMode),
+      effectiveNormalH: applyRatePolicyToRestHourly(
+        baseH,
+        Number(rest.publicHolidayWrap ?? 1),
+        rest.applyMode,
+      ),
       effectiveOtH: weekdayOtH,
       w,
       rest,
@@ -372,7 +386,11 @@ function resolveWorkDayHourlyAndParts(
   }
   return {
     baseH,
-    effectiveNormalH: applyRatePolicyToHourly(baseH, Number(rest.weeklyNormalMult ?? 1), rest.applyMode),
+    effectiveNormalH: applyRatePolicyToRestHourly(
+      baseH,
+      Number(rest.weeklyNormalMult ?? 1),
+      rest.applyMode,
+    ),
     effectiveOtH: weekdayOtH,
     w,
     rest,
@@ -423,16 +441,17 @@ export function computeWorkDayPayslipAmountParts(
     overflowOtAmount + overflowBeyond12Amount + ot15Amount + ot20Amount + ot30Amount,
   );
 
-  /** โหมดบวกเพิ่ม: บวกบาทเข้าค่าแรงฐานของวัน (Sunday/นักขัตฤกษ์) — ไม่สเกลรายชม. */
-  const dayAdd =
-    rest.active && resolveRatePolicyApplyMode(rest.applyMode) === 'add'
-      ? ratePolicyDayAddend(
-          rest.kind === 'public_holiday' ? rest.publicHolidayWrap : rest.weeklyNormalMult,
-          'add',
-        )
-      : 0;
-  if (dayAdd !== 0) {
-    baseAmount = roundMoney(baseAmount + dayAdd);
+  /** โหมด + / F ที่ระดับยอดวัน (Sunday / นักขัตฤกษ์) */
+  if (rest.active) {
+    const factor =
+      rest.kind === 'public_holiday' ? rest.publicHolidayWrap : rest.weeklyNormalMult;
+    const fixed = ratePolicyDayFixed(factor, rest.applyMode);
+    if (fixed != null) {
+      baseAmount = roundMoney(fixed);
+    } else {
+      const dayAdd = ratePolicyDayAddend(factor, rest.applyMode);
+      if (dayAdd !== 0) baseAmount = roundMoney(baseAmount + dayAdd);
+    }
   }
 
   const gross = roundMoney(baseAmount + otAmount);

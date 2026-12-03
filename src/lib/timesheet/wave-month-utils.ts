@@ -43,9 +43,10 @@ export function timesheetEventAbbrev(et: RateConditionEventType | string | undef
   const map: Record<string, string> = {
     work_day: 'W',
     standby_day: 'SB',
-    travel_day: 'T',
-    mobilization_day: 'M1',
-    demobilization_day: 'D1',
+    /** travel_day เลิกใช้ — รหัสเดียวกับ Mob */
+    travel_day: 'MO',
+    mobilization_day: 'MO',
+    demobilization_day: 'DMOB',
     unpaid_leave: 'UL',
     off_day_worked: 'OW',
     public_holiday_worked: 'PH',

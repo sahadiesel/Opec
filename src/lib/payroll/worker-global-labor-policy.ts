@@ -10,6 +10,7 @@ import type { PayrollRestDaySchedule } from '@/lib/payroll/package-labor-cost';
 import {
   resolveRatePolicyApplyMode,
   type RatePolicyApplyMode,
+  type RatePolicyFieldModes,
 } from '@/lib/commercial/rate-policy-apply';
 
 export type WorkerGlobalLaborCostMultipliers = {
@@ -31,8 +32,9 @@ export type WorkerGlobalLaborContext = {
   cost: WorkerGlobalLaborCostMultipliers;
   weeklyRestPattern: WeeklyRestPattern;
   calendarHolidays: CalendarHolidayEntry[];
-  /** จากสัญญา — default multiply */
+  /** @deprecated fallback — ใช้ costFieldModes */
   costApplyMode?: RatePolicyApplyMode;
+  costFieldModes?: RatePolicyFieldModes;
 };
 
 /** สอดคล้องกับ DEFAULT_REGISTRY_EVENT_MULTIPLIER_POLICY เดิม */
@@ -169,6 +171,7 @@ export function workerGlobalLaborToPayrollRestSchedule(
       sundayOt: ctx.cost.sundayOt,
     },
     applyMode: resolveRatePolicyApplyMode(applyMode ?? ctx.costApplyMode),
+    costFieldModes: ctx.costFieldModes,
   };
 }
 
@@ -206,6 +209,7 @@ export function applyContractPayrollLaborOverlay(
     weeklyRestPattern,
     calendarHolidays,
     costApplyMode: resolveRatePolicyApplyMode(contract?.rateMultiplierPolicy?.costApplyMode),
+    costFieldModes: contract?.rateMultiplierPolicy?.costFieldModes,
   };
 }
 

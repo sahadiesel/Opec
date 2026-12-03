@@ -186,9 +186,9 @@ export function humanizeWorkerEarningsKey(key: string): string {
     standby_day: 'Standby / พร้อมปฏิบัติงาน',
     off_day_worked: 'วันหยุดทำงาน (Off day)',
     public_holiday_worked: 'วันหยุดนักขัตฤกษ์ (ทำงาน)',
-    mobilization_day: 'Mobilization',
-    demobilization_day: 'Demobilization',
-    travel_day: 'เดินทาง (Travel)',
+    mobilization_day: 'วันเดินทาง (Mob)',
+    demobilization_day: 'วันเดินทางกลับ (Demob)',
+    travel_day: 'วันเดินทาง (Mob)',
     hr_allowances: 'เบี้ยเลี้ยง / รายได้พิเศษ (ปรับ HR)',
     standby: 'Standby',
   };

@@ -134,15 +134,9 @@ import {
 } from '@/components/ui/dialog';
 import type { MobDayChargeSpec } from '@/lib/types';
 import { resolveMatrixCostRate } from '@/lib/commercial/position-rate-matrix';
+import { TIMESHEET_WAVE_EVENT_OPTIONS } from '@/lib/constants/rate-condition-event-labels';
 
-const EVENT_TYPE_OPTIONS: { label: string; value: RateConditionEventType }[] = [
-  { label: 'วันทำงาน (Work)', value: 'work_day' },
-  { label: 'วันเดินทาง (Travel)', value: 'travel_day' },
-  { label: 'สแตนด์บาย (Standby)', value: 'standby_day' },
-  { label: 'Mob (MO)', value: 'mobilization_day' },
-  { label: 'วันเดินทางกลับ (Demob)', value: 'demobilization_day' },
-  { label: 'ไม่จ่ายค่าแรง (Unpaid)', value: 'unpaid_leave' },
-];
+const EVENT_TYPE_OPTIONS = TIMESHEET_WAVE_EVENT_OPTIONS;
 
 /** ค่าใน dropdown — ล้างช่องวันนั้น (ไม่บันทึก timesheet / ไม่แสดงสถานะ) */
 const PO_DAILY_BOARD_EVENT_CLEAR = '__po_daily_empty__';
@@ -163,7 +157,8 @@ function waveBoardStatusCode(
   if (et === 'work_day') return 'W';
   if (et === 'standby_day') return 'SB';
   const rest: Partial<Record<RateConditionEventType, string>> = {
-    travel_day: 'TV',
+    /** travel_day เลิกใช้ — แสดงรหัสเดียวกับ Mob */
+    travel_day: 'MO',
     mobilization_day: 'MO',
     /** Dmob คิดเงินแนวเดียวกับ working — แสดง DMOB ให้ตรงภาษา Ops */
     demobilization_day: 'DMOB',

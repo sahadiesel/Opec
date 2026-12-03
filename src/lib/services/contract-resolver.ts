@@ -256,7 +256,7 @@ export function resolveBestRateCondition(
  */
 export function validateContractTermCoverage(
   conditions: RateCondition[],
-  requiredEvents: RateConditionEventType[] = ['work_day', 'travel_day', 'standby_day']
+  requiredEvents: RateConditionEventType[] = ['work_day', 'mobilization_day', 'standby_day']
 ): { isValid: boolean; missingEvents: RateConditionEventType[] } {
   const existingEvents = new Set(conditions.filter(c => c.isActive).map(c => c.eventType));
   const missingEvents = requiredEvents.filter(e => !existingEvents.has(e));

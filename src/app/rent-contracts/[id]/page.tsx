@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { doc } from 'firebase/firestore';
 import {
   ArrowLeft,
+  Eye,
   FileText,
   Loader2,
   Play,
@@ -18,6 +19,14 @@ import { AppShell } from '@/components/layout/app-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -54,7 +63,10 @@ import {
   updateEquipmentRentalContract,
 } from '@/lib/services/equipment-rental-contract-service';
 import { buildEquipmentRentalContractPrintHtml } from '@/lib/documents/equipment-rental-contract-print';
-import { openStandardPrintWindow } from '@/lib/documents/standard-document-print';
+import {
+  openStandardPrintWindow,
+  wrapStandardPrintDocument,
+} from '@/lib/documents/standard-document-print';
 import { formatStoredDateRangeThaiBE, formatDateThaiBE } from '@/lib/date-thai';
 
 function statusBadge(status: EquipmentRentalContractStatus) {
@@ -170,6 +182,8 @@ export default function RentContractDetailPage() {
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<EquipmentRentalLineDraft[]>([emptyEquipmentRentalLineDraft()]);
   const [details, setDetails] = useState(emptyEquipmentRentalDetailsDraft());
+  const [viewContractOpen, setViewContractOpen] = useState(false);
+  const [viewContractHtml, setViewContractHtml] = useState('');
 
   const reloadInvoices = useCallback(async () => {
     if (!firestore || !id) return;
@@ -332,22 +346,38 @@ export default function RentContractDetailPage() {
     }
   };
 
+  const buildContractBodyHtml = useCallback(() => {
+    if (!contract) return '';
+    const lessor = resolveOpecLessorFromCompanyProfile(companyProfile);
+    return buildEquipmentRentalContractPrintHtml({
+      ...contract,
+      id,
+      lessorName: lessor.lessorName || contract.lessorName,
+      lessorAddress: lessor.lessorAddress || contract.lessorAddress,
+      lessorTaxId: lessor.lessorTaxId || contract.lessorTaxId,
+      lessorAuthorizedSignatory:
+        lessor.lessorAuthorizedSignatory || contract.lessorAuthorizedSignatory,
+      lessorIsIndividual: false,
+    });
+  }, [companyProfile, contract, id]);
+
+  const handleViewContract = () => {
+    if (!contract) return;
+    const body = buildContractBodyHtml();
+    setViewContractHtml(
+      wrapStandardPrintDocument(`สัญญาเช่าเครื่องจักรกล-${contract.contractNo}`, body, {
+        lang: 'th',
+      }),
+    );
+    setViewContractOpen(true);
+  };
+
   const handlePrint = async () => {
     if (!contract) return;
-    const lessor = resolveOpecLessorFromCompanyProfile(companyProfile);
     const ok = await openStandardPrintWindow({
       windowTitle: `สัญญาเช่าเครื่องจักรกล-${contract.contractNo}`,
       suggestedFileName: `Equipment-Rental-${contract.contractNo}`,
-      bodyInnerHtml: buildEquipmentRentalContractPrintHtml({
-        ...contract,
-        id,
-        lessorName: lessor.lessorName || contract.lessorName,
-        lessorAddress: lessor.lessorAddress || contract.lessorAddress,
-        lessorTaxId: lessor.lessorTaxId || contract.lessorTaxId,
-        lessorAuthorizedSignatory:
-          lessor.lessorAuthorizedSignatory || contract.lessorAuthorizedSignatory,
-        lessorIsIndividual: false,
-      }),
+      bodyInnerHtml: buildContractBodyHtml(),
       htmlLang: 'th',
     });
     if (!ok) toast({ variant: 'destructive', title: 'กรุณาอนุญาตป๊อปอัปเพื่อพิมพ์เอกสาร' });
@@ -435,8 +465,18 @@ export default function RentContractDetailPage() {
                   {contract.billingDayOfMonth} ของเดือน
                 </p>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  disabled={busy}
+                  onClick={handleViewContract}
+                >
+                  <Eye className="h-3.5 w-3.5 mr-1" /> ดูสัญญา
+                </Button>
               {canEdit && (
-                <div className="flex flex-wrap gap-1.5">
+                <>
                   <Button size="sm" variant="outline" className="h-8" disabled={busy} onClick={() => void handlePrint()}>
                     <Printer className="h-3.5 w-3.5 mr-1" /> พิมพ์สัญญา
                   </Button>
@@ -490,9 +530,46 @@ export default function RentContractDetailPage() {
                       <Ban className="h-3.5 w-3.5 mr-1" /> ยกเลิก
                     </Button>
                   )}
-                </div>
+                </>
               )}
+              </div>
             </div>
+
+            <Dialog open={viewContractOpen} onOpenChange={setViewContractOpen}>
+              <DialogContent className="max-w-4xl w-[96vw] h-[90vh] flex flex-col p-0 gap-0">
+                <DialogHeader className="px-4 pt-4 pb-2 border-b shrink-0">
+                  <DialogTitle>ดูสัญญา — {contract.contractNo}</DialogTitle>
+                  <DialogDescription>
+                    อ่านข้อความสัญญาฉบับเต็มก่อนพิมพ์หรือเปิดใช้งาน · เลื่อนดูได้ทั้งฉบับ
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex-1 min-h-0 bg-muted/30 px-3 py-3">
+                  {viewContractHtml ? (
+                    <iframe
+                      title={`ดูสัญญา-${contract.contractNo}`}
+                      className="w-full h-full min-h-[60vh] rounded-md border bg-white"
+                      srcDoc={viewContractHtml}
+                    />
+                  ) : null}
+                </div>
+                <DialogFooter className="px-4 py-3 border-t shrink-0 gap-2 sm:gap-2">
+                  <Button type="button" variant="outline" onClick={() => setViewContractOpen(false)}>
+                    ปิด
+                  </Button>
+                  {canEdit ? (
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        setViewContractOpen(false);
+                        void handlePrint();
+                      }}
+                    >
+                      <Printer className="h-3.5 w-3.5 mr-1" /> พิมพ์สัญญา
+                    </Button>
+                  ) : null}
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
 
             {editing ? (
               <Card>

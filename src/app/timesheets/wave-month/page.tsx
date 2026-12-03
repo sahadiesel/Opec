@@ -58,6 +58,7 @@ import {
   waveMonthCellTimesheetVisible,
   waveRoundMonthLabel,
 } from '@/lib/constants/timesheet-ui';
+import { TIMESHEET_WAVE_EVENT_OPTIONS } from '@/lib/constants/rate-condition-event-labels';
 import { compareAssignmentWorkerNamesTh } from '@/lib/ops/mobilization-worker-name';
 import { assignmentOverlapsYearMonthForPoDailyBoard } from '@/lib/ops/timesheet-hub-po-month';
 import { syncPoActiveAutoDailyForAssignment, purgeStalePoActiveAutoDailyForCalendarMonth } from '@/lib/timesheet/po-active-auto-daily-sync';
@@ -209,15 +210,8 @@ function chunkIds<T>(arr: T[], size: number): T[][] {
 /** Firestore `in` — ใช้ช่วงที่ปลอดภัยสำหรับ mobilizations.poId */
 const FIRESTORE_IN_CHUNK_PO = 30;
 
-/** ตัวเลือกประเภทวัน — ให้ตรงกับหน้าลงรายวัน (wave-board) */
-const EVENT_TYPE_OPTIONS: { label: string; value: RateConditionEventType }[] = [
-  { label: 'วันทำงาน (Work)', value: 'work_day' },
-  { label: 'วันเดินทาง (Travel)', value: 'travel_day' },
-  { label: 'สแตนด์บาย (Standby)', value: 'standby_day' },
-  { label: 'Mob (MO)', value: 'mobilization_day' },
-  { label: 'วันเดินทางกลับ (Demob)', value: 'demobilization_day' },
-  { label: 'ไม่จ่ายค่าแรง (Unpaid)', value: 'unpaid_leave' },
-];
+/** ตัวเลือกประเภทวัน — ให้ตรงกับหน้าลงรายวัน (wave-board) · ไม่มี Travel Day */
+const EVENT_TYPE_OPTIONS = TIMESHEET_WAVE_EVENT_OPTIONS;
 
 /** ค่าใน dropdown — ล้างช่องวันนั้น (ลบ timesheet / แสดงเป็นว่าง) */
 const WAVE_MONTH_EVENT_CLEAR = '__wave_month_empty__';

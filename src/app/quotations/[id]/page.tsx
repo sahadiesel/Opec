@@ -47,7 +47,10 @@ import { canView, canEdit } from '@/lib/permissions';
 import { officerCanAccessDocument } from '@/lib/documents/own-created-list';
 
 import { buildQuotationPrintHtml, openStandardPrintWindow } from '@/lib/documents/standard-document-print';
-import { QuotationPaymentTermFields } from '@/components/commercial/quotation-payment-term-fields';
+import {
+  QuotationPaymentFieldSlot,
+  QuotationPaymentTermFields,
+} from '@/components/commercial/quotation-payment-term-fields';
 import {
   mergeQuotationPayment,
   quotationPaymentCreateFields,
@@ -1268,46 +1271,45 @@ export default function QuotationDetailPage({ params }: { params: Promise<{ id: 
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4 pt-4">
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label className="text-[10px] font-bold text-muted-foreground">การจ่ายเงิน (Term of payment)</Label>
-                    <QuotationPaymentTermFields
-                      disabled={!isEditable}
-                      value={editedHeader}
-                      onChange={(next) => setEditedHeader((prev) => mergeQuotationPayment(prev, next))}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-[10px] font-bold text-muted-foreground">ข้อกำหนดภาษี</Label>
-                    <Select
-                      disabled={!isEditable}
-                      value={normalizeQuotationTaxTerms(editedHeader.taxTerms, editedHeader.taxPercent)}
-                      onValueChange={(v) => {
-                        const taxTerms = v as QuotationTaxTerms;
-                        setEditedHeader((prev) => ({
-                          ...prev,
-                          taxTerms,
-                          taxPercent: taxPercentFromTaxTerms(taxTerms),
-                        }));
-                      }}
-                    >
-                      <SelectTrigger className="h-10">
-                        <SelectValue placeholder="เลือกข้อกำหนดภาษี" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {normalizeQuotationTaxTerms(editedHeader.taxTerms, editedHeader.taxPercent) === 'TAX_EXEMPT' ? (
-                      <p className="text-[11px] text-amber-800 leading-snug">
-                        สินค้า/บริการยกเว้นภาษี — ใบแจ้งหนี้จะข้ามการออกใบกำกับภาษี
-                      </p>
-                    ) : null}
-                  </div>
+                <div className="space-y-2">
+                  <Label className="text-[10px] font-bold text-muted-foreground">การจ่ายเงิน (Term of payment)</Label>
+                  <QuotationPaymentTermFields
+                    disabled={!isEditable}
+                    value={editedHeader}
+                    onChange={(next) => setEditedHeader((prev) => mergeQuotationPayment(prev, next))}
+                    endSlot={
+                      <QuotationPaymentFieldSlot label="ข้อกำหนดภาษี" className="w-full min-w-[14rem]">
+                        <Select
+                          disabled={!isEditable}
+                          value={normalizeQuotationTaxTerms(editedHeader.taxTerms, editedHeader.taxPercent)}
+                          onValueChange={(v) => {
+                            const taxTerms = v as QuotationTaxTerms;
+                            setEditedHeader((prev) => ({
+                              ...prev,
+                              taxTerms,
+                              taxPercent: taxPercentFromTaxTerms(taxTerms),
+                            }));
+                          }}
+                        >
+                          <SelectTrigger className="h-10">
+                            <SelectValue placeholder="เลือกข้อกำหนดภาษี" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </QuotationPaymentFieldSlot>
+                    }
+                  />
+                  {normalizeQuotationTaxTerms(editedHeader.taxTerms, editedHeader.taxPercent) === 'TAX_EXEMPT' ? (
+                    <p className="text-[11px] text-amber-800 leading-snug">
+                      สินค้า/บริการยกเว้นภาษี — ใบแจ้งหนี้จะข้ามการออกใบกำกับภาษี
+                    </p>
+                  ) : null}
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-1">

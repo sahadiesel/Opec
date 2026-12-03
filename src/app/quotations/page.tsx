@@ -39,7 +39,10 @@ import {
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CustomerSearchSelect } from '@/components/commercial/customer-search-select';
-import { QuotationPaymentTermFields } from '@/components/commercial/quotation-payment-term-fields';
+import {
+  QuotationPaymentFieldSlot,
+  QuotationPaymentTermFields,
+} from '@/components/commercial/quotation-payment-term-fields';
 import {
   mergeQuotationPayment,
   quotationPaymentCreateFields,
@@ -376,32 +379,33 @@ export default function QuotationsPage() {
                   <QuotationPaymentTermFields
                     value={newQuotation}
                     onChange={(next) => setNewQuotation((prev) => mergeQuotationPayment(prev, next))}
+                    endSlot={
+                      <QuotationPaymentFieldSlot label="ข้อกำหนดภาษี" className="w-full min-w-[14rem]">
+                        <Select
+                          value={normalizeQuotationTaxTerms(newQuotation.taxTerms, newQuotation.taxPercent)}
+                          onValueChange={(v) => {
+                            const taxTerms = v as QuotationTaxTerms;
+                            setNewQuotation({
+                              ...newQuotation,
+                              taxTerms,
+                              taxPercent: taxPercentFromTaxTerms(taxTerms),
+                            });
+                          }}
+                        >
+                          <SelectTrigger className="h-10">
+                            <SelectValue placeholder="เลือกข้อกำหนดภาษี" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </QuotationPaymentFieldSlot>
+                    }
                   />
-                </div>
-                <div className="space-y-2">
-                  <Label>ข้อกำหนดภาษี</Label>
-                  <Select
-                    value={normalizeQuotationTaxTerms(newQuotation.taxTerms, newQuotation.taxPercent)}
-                    onValueChange={(v) => {
-                      const taxTerms = v as QuotationTaxTerms;
-                      setNewQuotation({
-                        ...newQuotation,
-                        taxTerms,
-                        taxPercent: taxPercentFromTaxTerms(taxTerms),
-                      });
-                    }}
-                  >
-                    <SelectTrigger className="h-10">
-                      <SelectValue placeholder="เลือกข้อกำหนดภาษี" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
                   {normalizeQuotationTaxTerms(newQuotation.taxTerms, newQuotation.taxPercent) === 'TAX_EXEMPT' ? (
                     <p className="text-[10px] text-amber-800 leading-snug">
                       สินค้า/บริการยกเว้นภาษี — เมื่อยืนยันใบแจ้งหนี้จะข้ามใบกำกับภาษี ไปออกใบเสร็จรับเงินได้

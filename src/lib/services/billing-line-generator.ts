@@ -49,7 +49,9 @@ import type { StatedPackageHours } from '@/lib/commercial/package-hourly-rate';
 import { resolveSellRestDay, type SellRestDayResolution } from '@/lib/commercial/sell-rest-day';
 import {
   applyRatePolicyToAmount,
+  resolveContractFieldApplyMode,
   resolveRatePolicyApplyMode,
+  type RatePolicyFieldKey,
 } from '@/lib/commercial/rate-policy-apply';
 import {
   defaultPackageHoursForWorkMode,
@@ -644,15 +646,18 @@ function applySellRestMultiplier(
   bucket: 'normal' | 'ot',
 ): number {
   if (!rest.active) return amount;
-  const mode = resolveRatePolicyApplyMode(rest.applyMode);
-  /** โหมดบวก: บวกที่ยอดวันแล้ว — ไม่สเกล/บวกซ้ำบน OT รายชม. */
-  if (mode === 'add') {
+  const mode =
+    bucket === 'ot' && rest.kind === 'weekly_rest'
+      ? resolveRatePolicyApplyMode(rest.otApplyMode ?? rest.applyMode)
+      : resolveRatePolicyApplyMode(rest.applyMode);
+  /** โหมด + / F ที่ยอดวัน — ไม่สเกล OT รายชม. ซ้ำ */
+  if (mode === 'add' || mode === 'fixed') {
     if (bucket === 'ot') return amount;
     const factor =
       rest.kind === 'public_holiday'
         ? Number(rest.publicHolidayWrap ?? 0)
         : Number(rest.weeklyNormalMult ?? 0);
-    return applyRatePolicyToAmount(amount, factor, 'add');
+    return applyRatePolicyToAmount(amount, factor, mode);
   }
   if (rest.kind === 'public_holiday') {
     return amount * Math.max(0, rest.publicHolidayWrap ?? 1);
@@ -829,6 +834,25 @@ function pushAcc(map: Map<string, LineAcc>, key: string, row: PushAccRow) {
   }
 }
 
+function sellFieldKeyForFlatEvent(eventType: string): RatePolicyFieldKey | null {
+  switch (eventType) {
+    case 'standby_day':
+      return 'standby';
+    case 'travel_day':
+      return 'travel';
+    case 'mobilization_day':
+      return 'mobilization';
+    case 'demobilization_day':
+      return 'demobilization';
+    case 'public_holiday_worked':
+      return 'publicHoliday';
+    case 'off_day_worked':
+      return 'holiday';
+    default:
+      return null;
+  }
+}
+
 /**
  * ประเภทวัน flat รายวัน (ไม่ใช่ work_day): ฐานราคา/วัน จาก PO line × ตัวคูณขายตามสัญญาหลัก
  */
@@ -920,14 +944,14 @@ function billingNonWorkDayFromPoAndContract(
       matrixDayRate != null
         ? 1
         : poFallbackSellDayMultiplier(mainContract, ts.eventType, otRules);
+    const fieldKey = sellFieldKeyForFlatEvent(ts.eventType);
+    const fieldMode = fieldKey
+      ? resolveContractFieldApplyMode(mainContract?.rateMultiplierPolicy, 'sell', fieldKey)
+      : resolveRatePolicyApplyMode(mainContract?.rateMultiplierPolicy?.sellApplyMode);
     const amt =
       matrixDayRate != null
         ? sellRate
-        : applyRatePolicyToAmount(
-            sellRate,
-            mult,
-            mainContract?.rateMultiplierPolicy?.sellApplyMode,
-          );
+        : applyRatePolicyToAmount(sellRate, mult, fieldMode);
     pushAcc(map, accKey(pos, ts.eventType, amt), {
       workerId: wid,
       positionId: pos,
@@ -1007,13 +1031,12 @@ function descriptionForLine(acc: LineAcc, positionTitle: string): string {
     case 'standby_day':
       return `${title} — สแตนด์บาย (${qtyPhrase})`;
     case 'travel_day':
-      return `${title} — วันเดินทาง (${qtyPhrase})`;
+    case 'mobilization_day':
+      return `${title} — วันเดินทาง (Mob) (${qtyPhrase})`;
     case 'public_holiday_worked':
       return `${title} — ทำงานวันหยุดนักขัตฤกษ์ (${qtyPhrase})`;
-    case 'mobilization_day':
-      return `${title} — โมบิไลเซชัน (${qtyPhrase})`;
     case 'demobilization_day':
-      return `${title} — ดีโมบิไลเซชัน (${qtyPhrase})`;
+      return `${title} — วันเดินทางกลับ (Demob) (${qtyPhrase})`;
     case 'sell_overflow_normal':
       return `${title} — ชม.ปกติเกินกรอบ 8 ชม. (ขาย) (${qtyPhrase})`;
     default:

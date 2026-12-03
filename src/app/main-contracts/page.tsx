@@ -364,7 +364,7 @@ export default function MainContractsPage() {
                   <p className="text-[10px] text-muted-foreground italic">* ระบบจะรันเลขที่จริงให้อัตโนมัติเมื่อกดบันทึก</p>
                 </div>
                 <div className="grid gap-2">
-                  <Label>เลขที่สัญญาของลูกค้า (Service Agreement No.)</Label>
+                  <Label>เลขที่สัญญาลูกค้า (Service Agreement No.)</Label>
                   <Input
                     value={newContract.serviceAgreementNo ?? ''}
                     onChange={(e) => setNewContract({ ...newContract, serviceAgreementNo: e.target.value })}
