@@ -50,3 +50,22 @@ export function buildWorkerGroupWhtDocumentNo(input: {
   const batch = compactBatchKey(input.batchId);
   return `WHT-WRK-${ym}-${type}${batch}-${worker}`;
 }
+
+/** ตัวเลขท้ายงวดเท่านั้น — ไม่เอาตัวอักษรจาก Firestore id */
+function batchNumberDigits(batchId: string): string {
+  const digits = String(batchId || '').replace(/\D/g, '');
+  const n = digits || '0';
+  return n.slice(-8).padStart(4, '0');
+}
+
+/** ลูกจ้างเหมา 50 ทวิ — WHT-LS-N80126060-0020 (ไม่ใส่ปีเดือน / Firestore id) */
+export function buildLumpSumGroupWhtDocumentNo(input: {
+  workerCode: string;
+  batchId: string;
+  batchType?: string;
+}): string {
+  const worker = trailingDigits(input.workerCode, 4);
+  const type = String(input.batchType || '').toUpperCase() === 'SUPPLEMENTAL' ? 'S' : 'N';
+  const batch = batchNumberDigits(input.batchId);
+  return `WHT-LS-${type}${batch}-${worker}`;
+}

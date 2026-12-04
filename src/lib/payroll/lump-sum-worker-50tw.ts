@@ -14,6 +14,7 @@ import {
   type WithholdingCertificateDocumentPrintBaseOptions,
 } from '@/lib/documents/withholding-certificate-50-tw-print';
 import { buildWhtElectronicDataFromDocument, buildWhtPayerSnapshotFromCompany } from '@/lib/wht/wht-certificate-build';
+import { buildLumpSumGroupWhtDocumentNo } from '@/lib/wht/wht-document-no';
 import type { CompanyProfileWhtInput } from '@/lib/wht/wht-certificate-build';
 import { DEFAULT_LUMP_SUM_WHT_RATE_PERCENT } from '@/lib/payroll/lump-sum-worker';
 import {
@@ -111,7 +112,13 @@ export function buildLumpSumWorker50TwCertificate(input: {
     id: `lump-50tw-${batch.id}-${line.id}`,
     documentStatus: paid ? 'ISSUED' : 'DRAFT',
     xmlExportStatus: 'NOT_EXPORTED',
-    certificateNo: paid ? `WHT-LS-${batch.id}-${line.workerId}`.slice(0, 40) : undefined,
+    certificateNo: paid
+      ? buildLumpSumGroupWhtDocumentNo({
+          workerCode: worker.workerCode || '',
+          batchId: batch.id,
+          batchType: batch.batchType,
+        })
+      : undefined,
     taxCondition: 'WITHHOLDING',
     incomeTypeCode: 'SERVICE_CONTRACT',
     incomeTypeDisplayTh: 'ค่าจ้างทำของ / ค่าบริการ (ลูกจ้างแบบเหมา)',
