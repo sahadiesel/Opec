@@ -3,6 +3,7 @@
 import { useState, use, useMemo, useCallback, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
+import { COMPANY_NAV_BAR_HEIGHT } from '@/components/company-site/nav-bar-style';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -21,6 +22,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { 
   Trash2, 
   Save, 
@@ -74,6 +76,7 @@ import {
   getEffectiveMobDemobLocations,
   patchRateSheetCell,
   preparePositionRateMatrixPayload,
+  recalculatePositionRateMatrixFromContractPolicy,
   sanitizeMobDemobLocations,
   sanitizePositionRateMatrix,
 } from '@/lib/commercial/position-rate-matrix';
@@ -1203,6 +1206,63 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
   const canMutatePositionRates =
     contractAllowsPositionRateMutation(contract);
 
+  const handleRecalculateRatesFromPolicy = async () => {
+    if (!firestore || !contract) throw new Error('ไม่พบสัญญา');
+    if (!contractAllowsPositionRateMutation(contract)) {
+      showActiveRatesLockedToast();
+      throw new Error('ไม่มีสิทธิ์แก้ไขอัตราราคา');
+    }
+    const list = ratesSortedByPosition ?? [];
+    if (list.length === 0) return { updated: 0 };
+
+    let updated = 0;
+    for (const rate of list) {
+      const computed = recalculatePositionRateMatrixFromContractPolicy(
+        rate.rateMatrix,
+        effectiveRatePolicy,
+        {
+          normalOnshoreHours: effectiveNormalWorkHoursOnshore(rate),
+          normalOffshoreHours: effectiveNormalWorkHoursOffshore(rate),
+        },
+      );
+      const prev = sanitizePositionRateMatrix(rate.rateMatrix) ?? createEmptyPositionRateMatrix();
+      const nextMatrix = sanitizePositionRateMatrix({
+        sell: canEditSellSide ? computed.sell : prev.sell,
+        cost: canEditCostSide ? computed.cost : prev.cost,
+      }) ?? createEmptyPositionRateMatrix();
+      const sync = preparePositionRateMatrixPayload(
+        { ...rate, rateMatrix: nextMatrix },
+        { syncLegacySell: canEditSellSide },
+      );
+      const payload: Record<string, unknown> = {
+        rateMatrix: sync.rateMatrix ?? nextMatrix,
+        updatedAt: Date.now(),
+      };
+      if (canEditSellSide) {
+        if (sync.sellRate != null) payload.sellRate = sync.sellRate;
+        if (sync.sellRateOnshore != null) payload.sellRateOnshore = sync.sellRateOnshore;
+        if (sync.sellRateOffshore != null) payload.sellRateOffshore = sync.sellRateOffshore;
+      }
+      updateDocumentNonBlocking(
+        doc(firestore, 'main_contracts', id, 'position_rates', rate.id),
+        payload,
+      );
+      updated++;
+    }
+
+    await addContractChangeLog({
+      actionType: 'RECALCULATE_RATES_FROM_POLICY',
+      changedFields: ['rateMatrix', 'sellRate', 'sellRateOnshore', 'sellRateOffshore'],
+      beforeSummary: 'manual_recalculate',
+      afterSummary: JSON.stringify({
+        updated,
+        sellFieldModes: effectiveRatePolicy.sellFieldModes,
+        costFieldModes: effectiveRatePolicy.costFieldModes,
+      }),
+    });
+    return { updated };
+  };
+
   const holidayScheduleSource = ((): MainContract => {
     if (isSupplementalContract) return (inheritedPolicyContract || contract) as MainContract;
     if (headerEditUnlocked) return { ...contract, ...editedMC } as MainContract;
@@ -1210,90 +1270,101 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
   })();
   const holidayResolved = resolveContractHolidaySchedule(holidayScheduleSource);
 
+  const headerActions = (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {(isActiveContract || isPendingContract) && canModify && !isSupplementalContract ? (
+        <>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (isEditing) {
+                setEditedMC(contract);
+                setIsEditing(false);
+              } else {
+                beginHeaderEdit();
+              }
+            }}
+          >
+            {isEditing ? 'ยกเลิก' : 'แก้ไขข้อมูล'}
+          </Button>
+          {isPendingContract && isSystemAdmin(currentUser) && (
+            <Button variant="destructive" onClick={handleDeleteDraftContract}>
+              ลบฉบับร่าง
+            </Button>
+          )}
+        </>
+      ) : isPendingContract && canModify && isSupplementalContract ? (
+        <Button
+          variant="outline"
+          onClick={() => {
+            if (isEditing) {
+              setEditedMC(contract);
+              setIsEditing(false);
+            } else {
+              beginHeaderEdit();
+            }
+          }}
+        >
+          {isEditing ? 'ยกเลิก' : 'แก้ไขข้อมูล'}
+        </Button>
+      ) : isHistoricalLockedContract ? (
+        <Button variant="outline" disabled>
+          เอกสารประวัติ (ล็อก)
+        </Button>
+      ) : null}
+      {isPendingContract && canApproveContract && (
+        <Button className="gap-2 bg-green-600 hover:bg-green-700" onClick={handleApproveContract}>
+          อนุมัติสัญญา (Approve)
+        </Button>
+      )}
+      {isEditing && canModify && (isActiveContract || isPendingContract) && (
+        <Button className="gap-2" onClick={() => void handleSaveMaster()}>
+          <Save className="h-4 w-4" /> บันทึก
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" asChild>
-            <Link href="/main-contracts"><ArrowLeft className="h-5 w-5" /></Link>
-          </Button>
-          <div className="flex-1">
-            <div className="flex items-center gap-3">
-              <h1 className="text-3xl font-bold tracking-tight">{contract.title}</h1>
-              <Badge variant="outline" className="font-mono text-primary border-primary/20">{contract.contractNumber}</Badge>
-              <Badge variant={contract.status === 'active' ? 'default' : 'secondary'}>{contract.status.toUpperCase()}</Badge>
-            </div>
-            <p className="text-muted-foreground flex items-center gap-2 mt-1">
-              <Building2 className="h-4 w-4" /> {customer?.name || 'Loading customer...'}
-            </p>
-            {contract.serviceAgreementNo?.trim() ? (
-              <p className="text-sm text-muted-foreground mt-1">
-                เลขที่สัญญาลูกค้า (Service Agreement No.):{' '}
-                <span className="font-mono font-medium text-foreground">{contract.serviceAgreementNo}</span>
-              </p>
-            ) : null}
-          </div>
-          <div className="flex gap-2">
-            {(isActiveContract || isPendingContract) && canModify && !isSupplementalContract ? (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    if (isEditing) {
-                      setEditedMC(contract);
-                      setIsEditing(false);
-                    } else {
-                      beginHeaderEdit();
-                    }
-                  }}
-                >
-                  {isEditing ? 'ยกเลิก' : 'แก้ไขข้อมูล'}
-                </Button>
-                {isPendingContract && isSystemAdmin(currentUser) && (
-                  <Button variant="destructive" onClick={handleDeleteDraftContract}>
-                    ลบฉบับร่าง
-                  </Button>
-                )}
-              </>
-            ) : isPendingContract && canModify && isSupplementalContract ? (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  if (isEditing) {
-                    setEditedMC(contract);
-                    setIsEditing(false);
-                  } else {
-                    beginHeaderEdit();
-                  }
-                }}
-              >
-                {isEditing ? 'ยกเลิก' : 'แก้ไขข้อมูล'}
-              </Button>
-            ) : isHistoricalLockedContract ? (
-              <Button variant="outline" disabled>
-                เอกสารประวัติ (ล็อก)
-              </Button>
-            ) : null}
-            {isPendingContract && canApproveContract && (
-              <Button className="gap-2 bg-green-600 hover:bg-green-700" onClick={handleApproveContract}>
-                อนุมัติสัญญา (Approve)
-              </Button>
-            )}
-            {isEditing && canModify && (isActiveContract || isPendingContract) && (
-              <Button className="gap-2" onClick={() => void handleSaveMaster()}>
-                <Save className="h-4 w-4" /> บันทึก
-              </Button>
-            )}
-          </div>
-        </div>
-
         <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as MainContractTab)} className="w-full">
-          <TabsList className="grid grid-cols-4 w-full md:w-fit h-auto p-1 bg-muted/50">
-            <TabsTrigger value="info" className="gap-2 py-2 px-6"><FileText className="h-4 w-4" /> ข้อมูลสัญญาหลัก</TabsTrigger>
-            <TabsTrigger value="rates" className="gap-2 py-2 px-6"><CircleDollarSign className="h-4 w-4" /> อัตราราคาตามตำแหน่ง</TabsTrigger>
-            <TabsTrigger value="pos" className="gap-2 py-2 px-6"><ShoppingCart className="h-4 w-4" /> Customer PO</TabsTrigger>
-            <TabsTrigger value="logs" className="gap-2 py-2 px-6"><History className="h-4 w-4" /> ประวัติแก้ไข</TabsTrigger>
-          </TabsList>
+          <div
+            className="sticky z-20 -mx-6 space-y-4 border-b bg-background/95 px-6 pb-3 pt-1 backdrop-blur supports-[backdrop-filter]:bg-background/85"
+            style={{ top: COMPANY_NAV_BAR_HEIGHT }}
+          >
+            <div className="flex items-center gap-4">
+              <Button variant="ghost" size="icon" asChild>
+                <Link href="/main-contracts"><ArrowLeft className="h-5 w-5" /></Link>
+              </Button>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-3">
+                  <h1 className="text-3xl font-bold tracking-tight">{contract.title}</h1>
+                  <Badge variant="outline" className="font-mono text-primary border-primary/20">{contract.contractNumber}</Badge>
+                  <Badge variant={contract.status === 'active' ? 'default' : 'secondary'}>{contract.status.toUpperCase()}</Badge>
+                </div>
+                <p className="text-muted-foreground flex items-center gap-2 mt-1">
+                  <Building2 className="h-4 w-4 shrink-0" /> {customer?.name || 'Loading customer...'}
+                </p>
+                {contract.serviceAgreementNo?.trim() ? (
+                  <p className="text-sm text-muted-foreground mt-1">
+                    เลขที่สัญญาลูกค้า (Service Agreement No.):{' '}
+                    <span className="font-mono font-medium text-foreground">{contract.serviceAgreementNo}</span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <TabsList className="grid h-auto w-full grid-cols-4 bg-muted/50 p-1 md:w-fit">
+                <TabsTrigger value="info" className="gap-2 py-2 px-6"><FileText className="h-4 w-4" /> ข้อมูลสัญญาหลัก</TabsTrigger>
+                <TabsTrigger value="rates" className="gap-2 py-2 px-6"><CircleDollarSign className="h-4 w-4" /> อัตราราคาตามตำแหน่ง</TabsTrigger>
+                <TabsTrigger value="pos" className="gap-2 py-2 px-6"><ShoppingCart className="h-4 w-4" /> Customer PO</TabsTrigger>
+                <TabsTrigger value="logs" className="gap-2 py-2 px-6"><History className="h-4 w-4" /> ประวัติแก้ไข</TabsTrigger>
+              </TabsList>
+              {headerActions}
+            </div>
+          </div>
 
           <TabsContent value="info" className="mt-6">
             <Card>
@@ -1592,12 +1663,19 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       return (
                         <div key={`${side}-${key}`} className="space-y-1 min-w-0">
                           <div className="flex items-center justify-between gap-1">
-                            <Label
-                              htmlFor={`${side}-mult-${key}`}
-                              className="text-[11px] font-medium text-muted-foreground truncate"
-                            >
-                              {label}
-                            </Label>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Label
+                                  htmlFor={`${side}-mult-${key}`}
+                                  className="min-w-0 cursor-default truncate text-[11px] font-medium text-muted-foreground"
+                                >
+                                  {label}
+                                </Label>
+                              </TooltipTrigger>
+                              <TooltipContent side="top" className="text-xs font-medium">
+                                {label}
+                              </TooltipContent>
+                            </Tooltip>
                             {fieldModeToggle(side, fieldKey, disabled, mode)}
                           </div>
                           <Input
@@ -1626,38 +1704,40 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       { key: 'demobilization', label: 'Demob' },
                     ];
                     return (
-                      <div
-                        className={`grid gap-4 ${canViewCostFields ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
-                      >
-                        <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
-                          <h4 className="text-sm font-bold text-primary">ฝั่งลูกค้า (Billing)</h4>
-                          <div className="grid grid-cols-5 gap-2">
-                            {otKeys.map((f) =>
-                              multField('sell', f.key, f.label, multSellDisabled, policySellLive),
-                            )}
-                          </div>
-                          <div className="grid grid-cols-5 gap-2">
-                            {eventKeys.map((f) =>
-                              multField('sell', f.key, f.label, multSellDisabled, policySellLive),
-                            )}
-                          </div>
-                        </div>
-                        {canViewCostFields ? (
-                          <div className="space-y-3 rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
-                            <h4 className="text-sm font-bold text-amber-900">ฝั่งลูกจ้าง (Payroll)</h4>
+                      <TooltipProvider delayDuration={200}>
+                        <div
+                          className={`grid gap-4 ${canViewCostFields ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
+                        >
+                          <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
+                            <h4 className="text-sm font-bold text-primary">ฝั่งลูกค้า (Billing)</h4>
                             <div className="grid grid-cols-5 gap-2">
                               {otKeys.map((f) =>
-                                multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
+                                multField('sell', f.key, f.label, multSellDisabled, policySellLive),
                               )}
                             </div>
                             <div className="grid grid-cols-5 gap-2">
                               {eventKeys.map((f) =>
-                                multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
+                                multField('sell', f.key, f.label, multSellDisabled, policySellLive),
                               )}
                             </div>
                           </div>
-                        ) : null}
-                      </div>
+                          {canViewCostFields ? (
+                            <div className="space-y-3 rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
+                              <h4 className="text-sm font-bold text-amber-900">ฝั่งลูกจ้าง (Payroll)</h4>
+                              <div className="grid grid-cols-5 gap-2">
+                                {otKeys.map((f) =>
+                                  multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
+                                )}
+                              </div>
+                              <div className="grid grid-cols-5 gap-2">
+                                {eventKeys.map((f) =>
+                                  multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
+                                )}
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      </TooltipProvider>
                     );
                   })()}
                 </div>
@@ -1879,6 +1959,9 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       onCommitCell={commitRateSheetCell}
                       onBulkImport={handleRateSheetBulkImport}
                       onEditRate={canMutatePositionRates ? setEditingRateId : undefined}
+                      onRecalculateFromPolicy={
+                        canMutatePositionRates ? handleRecalculateRatesFromPolicy : undefined
+                      }
                     />
                   </TabsContent>
 

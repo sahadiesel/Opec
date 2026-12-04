@@ -14,8 +14,14 @@ import { legacySellRateMirror, effectiveSellOnshore, effectiveSellOffshore } fro
 import {
   parseOffshoreHourlyDivisor,
   offshoreWorkingDayHourlyDivisor,
+  PACKAGE_OT_TIER_MULT,
   type OffshoreHourlyDivisor,
 } from '@/lib/commercial/package-hourly-rate';
+import {
+  applyRatePolicyToAmount,
+  applyRatePolicyToHourly,
+  resolveContractFieldApplyMode,
+} from '@/lib/commercial/rate-policy-apply';
 
 /** Default mob/demob columns (Thai Nippon rate sheet). */
 export const DEFAULT_MOB_DEMOB_LOCATIONS: ContractMobDemobLocation[] = [
@@ -555,4 +561,88 @@ export function autoCalculateMatrixFields(
       ot3PerHour,
     };
   }
+}
+
+function roundMoney2(n: number): number {
+  return Math.round(Math.max(0, n) * 100) / 100;
+}
+
+type PolicyBundle = NonNullable<MainContract['rateMultiplierPolicy']>;
+
+/**
+ * คำนวณ SB / OT / M1-D1 จาก Working วัน + กฎตัวคูณสัญญา (× / + / F)
+ * — ไม่แตะ Working และ Mob/Demob ตามสถานที่ — เรียกเฉพาะเมื่อผู้ใช้กด「คำนวณราคาใหม่」
+ */
+export function recalculatePositionRateMatrixFromContractPolicy(
+  matrix: PositionRateMatrix | undefined,
+  policy: PolicyBundle | undefined | null,
+  opts: { normalOnshoreHours: number; normalOffshoreHours: number },
+): PositionRateMatrix {
+  const base = sanitizePositionRateMatrix(matrix) ?? createEmptyPositionRateMatrix();
+  const normalOn = opts.normalOnshoreHours === 12 ? 12 : 8;
+  const normalOff = opts.normalOffshoreHours === 12 ? 12 : 8;
+
+  const rebuildBundle = (
+    bundleKey: 'sell' | 'cost',
+    bundle: PositionRateWorkModeBundle | undefined,
+  ): PositionRateWorkModeBundle | undefined => {
+    if (!bundle) return undefined;
+    const next: PositionRateWorkModeBundle = { ...bundle };
+
+    if (bundle.offshore?.workingDay != null && bundle.offshore.workingDay > 0) {
+      const wd = bundle.offshore.workingDay;
+      const hourlyDivisor = parseOffshoreHourlyDivisor(bundle.offshore.hourlyDivisor);
+      const divisor = offshoreWorkingDayHourlyDivisor(normalOff, hourlyDivisor);
+      const baseH = wd / divisor;
+      const standbyMode = resolveContractFieldApplyMode(policy, bundleKey, 'standby');
+      const otMode = resolveContractFieldApplyMode(policy, bundleKey, 'otAfterShift');
+      const mobMode = resolveContractFieldApplyMode(policy, bundleKey, 'mobilization');
+      const demobMode = resolveContractFieldApplyMode(policy, bundleKey, 'demobilization');
+      const factors = policy?.[bundleKey];
+      const standbyFactor = Number(factors?.standby ?? 0.5);
+      const otFactor = Number(factors?.otAfterShift ?? PACKAGE_OT_TIER_MULT.OT_1_5);
+      const mobFactor = Number(factors?.mobilization ?? 0.5);
+      const demobFactor = Number(factors?.demobilization ?? factors?.mobilization ?? 0.5);
+      const m1 = applyRatePolicyToAmount(wd, mobFactor, mobMode);
+      const d1 = applyRatePolicyToAmount(wd, demobFactor, demobMode);
+      next.offshore = {
+        ...bundle.offshore,
+        workingDay: wd,
+        hourlyDivisor,
+        standbyDay: applyRatePolicyToAmount(wd, standbyFactor, standbyMode),
+        otPerHour: roundMoney2(applyRatePolicyToHourly(baseH, otFactor, otMode)),
+        ot2PerHour: roundMoney2(baseH * PACKAGE_OT_TIER_MULT.OT_2_0),
+        ot3PerHour: roundMoney2(baseH * PACKAGE_OT_TIER_MULT.OT_3_0),
+        m1PerTrip: m1,
+        d1PerTrip: d1,
+        // เก็บ Mob/Demob ตามสถานที่เดิม
+        mobDemobRoundTrip: bundle.offshore.mobDemobRoundTrip,
+      };
+    }
+
+    if (bundle.onshore?.workingDay != null && bundle.onshore.workingDay > 0) {
+      const wd = bundle.onshore.workingDay;
+      const divisor = normalOn === 12 ? 14 : 8;
+      const baseH = wd / divisor;
+      const standbyMode = resolveContractFieldApplyMode(policy, bundleKey, 'standby');
+      const otMode = resolveContractFieldApplyMode(policy, bundleKey, 'otAfterShift');
+      const factors = policy?.[bundleKey];
+      const standbyFactor = Number(factors?.standby ?? 0.5);
+      const otFactor = Number(factors?.otAfterShift ?? PACKAGE_OT_TIER_MULT.OT_1_5);
+      next.onshore = {
+        ...bundle.onshore,
+        workingDay: wd,
+        standbyDay: applyRatePolicyToAmount(wd, standbyFactor, standbyMode),
+        otNormalPerHour: roundMoney2(applyRatePolicyToHourly(baseH, otFactor, otMode)),
+        ot2PerHour: roundMoney2(baseH * PACKAGE_OT_TIER_MULT.OT_2_0),
+        ot3PerHour: roundMoney2(baseH * PACKAGE_OT_TIER_MULT.OT_3_0),
+      };
+    }
+
+    return next;
+  };
+
+  const sell = rebuildBundle('sell', base.sell);
+  const cost = rebuildBundle('cost', base.cost);
+  return sanitizePositionRateMatrix({ sell, cost }) ?? createEmptyPositionRateMatrix();
 }

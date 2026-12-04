@@ -6,7 +6,17 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
-import { Download, Upload, Pencil } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Calculator, Download, Upload, Pencil, Loader2 } from 'lucide-react';
 import type { ContractMobDemobLocation, MainContract, Position, PositionRate } from '@/lib/types';
 import {
   buildRateSheetColumns,
@@ -42,6 +52,8 @@ export interface ContractRateSheetSpreadsheetProps {
     updates: { rateId: string; payload: Record<string, unknown>; positionLabel: string }[],
   ) => Promise<{ applied: number; skipped: number; warnings: string[] }>;
   onEditRate?: (rateId: string) => void;
+  /** คำนวณ SB/OT/M1-D1 จากกฎตัวคูณสัญญา — ไม่รันอัตโนมัติ */
+  onRecalculateFromPolicy?: () => Promise<{ updated: number } | void> | { updated: number } | void;
 }
 
 export function ContractRateSheetSpreadsheet({
@@ -56,8 +68,11 @@ export function ContractRateSheetSpreadsheet({
   onCommitCell,
   onBulkImport,
   onEditRate,
+  onRecalculateFromPolicy,
 }: ContractRateSheetSpreadsheetProps) {
   const { toast } = useToast();
+  const [recalcOpen, setRecalcOpen] = useState(false);
+  const [recalculating, setRecalculating] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const [side, setSide] = useState<RateSheetSide>('sell');
   const [showOffshore, setShowOffshore] = useState(true);
@@ -94,6 +109,28 @@ export function ContractRateSheetSpreadsheet({
     );
     downloadRateSheetExcel(contract, side, rows, mobDemobLocations);
     toast({ title: 'Export สำเร็จ', description: `ดาวน์โหลด rate-sheet (${side}) แล้ว` });
+  };
+
+  const runRecalculate = async () => {
+    if (!onRecalculateFromPolicy || recalculating) return;
+    setRecalculating(true);
+    try {
+      const result = await onRecalculateFromPolicy();
+      const updated = result && typeof result === 'object' ? result.updated : rates.length;
+      toast({
+        title: 'คำนวณราคาใหม่แล้ว',
+        description: `อัปเดต ${updated ?? rates.length} ตำแหน่งจากกฎตัวคูณสัญญา (× / + / F) — Working และ Mob/Demob ตามสถานที่ไม่ถูกแก้`,
+      });
+      setRecalcOpen(false);
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'คำนวณไม่สำเร็จ',
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRecalculating(false);
+    }
   };
 
   const handleImportFile = async (file: File) => {
@@ -213,6 +250,27 @@ export function ContractRateSheetSpreadsheet({
             </label>
           </div>
         </div>
+
+        {canMutate && onRecalculateFromPolicy ? (
+          <div className="space-y-1">
+            <Label className="text-xs text-muted-foreground">จากกฎตัวคูณสัญญา</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="gap-1 border-amber-300 bg-amber-50 text-amber-950 hover:bg-amber-100"
+              disabled={recalculating || rates.length === 0}
+              onClick={() => setRecalcOpen(true)}
+            >
+              {recalculating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Calculator className="h-4 w-4" />
+              )}
+              คำนวณราคาใหม่
+            </Button>
+          </div>
+        ) : null}
 
         <div className="flex flex-wrap gap-2 ml-auto">
           <Button type="button" size="sm" variant="outline" className="gap-1" onClick={handleExport}>
@@ -348,6 +406,33 @@ export function ContractRateSheetSpreadsheet({
           </TableBody>
         </table>
       </div>
+
+      <AlertDialog open={recalcOpen} onOpenChange={(open) => !recalculating && setRecalcOpen(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>คำนวณราคาใหม่จากกฎสัญญา?</AlertDialogTitle>
+            <AlertDialogDescription className="space-y-2 text-left">
+              <span className="block">
+                ระบบจะคำนวณ Standby / OT / M1·D1 ของทุกตำแหน่งจากค่า Working วัน ที่มีอยู่
+                ตามโหมด × / + / F ในแท็บ「ข้อมูลสัญญาหลัก」
+              </span>
+              <span className="block">
+                ไม่แก้ตัวเลข Working และไม่แก้ Mob/Demob ตามสถานที่ — กดเฉพาะเมื่อต้องการอัปเดตจาก setting
+              </span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={recalculating}>ยกเลิก</AlertDialogCancel>
+            <AlertDialogAction disabled={recalculating} onClick={(e) => {
+              e.preventDefault();
+              void runRecalculate();
+            }}>
+              {recalculating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              คำนวณราคาใหม่
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

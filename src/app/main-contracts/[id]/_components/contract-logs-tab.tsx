@@ -55,6 +55,7 @@ const fieldLabels: Record<string, string> = {
   rateMultiplierPolicySellFieldModes: 'โหมดรายช่อง Billing (×/+/F)',
   rateMultiplierPolicyCostFieldModes: 'โหมดรายช่อง Payroll (×/+/F)',
   rateMultiplierPolicy: 'กฎตัวคูณ',
+  rateMatrix: 'ตารางราคา (matrix)',
   contractHolidaySchedule: 'ปฏิทินวันหยุด',
   mobDemobLocations: 'จุด Mob/Demob',
   holidays: 'วันหยุด',
