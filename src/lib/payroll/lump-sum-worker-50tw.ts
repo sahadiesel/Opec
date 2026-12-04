@@ -25,6 +25,32 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * ฐานหัก ณ ที่จ่ายแบบเหมา = ยอดที่ใช้ตอน generate (effectiveGross ใน d8Snapshot)
+ * — รวมเบี้ยเลี้ยง HR แล้ว ไม่ใช่แค่ line.grossAmount (ยอดใบงานอย่างเดียว)
+ * ถ้าใช้ grossAmount อย่างเดียว อัตราที่แสดงจะเพี้ยน เช่น 3.08% แทน 3%
+ */
+export function resolveLumpSumWhtTaxBase(line: PayrollBatchLine): number {
+  const snapGross = Number(line.d8Snapshot?.gross);
+  if (Number.isFinite(snapGross) && snapGross > 0.005) return round2(snapGross);
+
+  const hr = line.hrLineAdjustments;
+  const allowSum = round2(
+    (hr?.allowanceItems ?? []).reduce((s, x) => s + Math.max(0, Number(x.amount) || 0), 0),
+  );
+  const priorSum = round2(
+    (hr?.priorPeriodAllowanceItems ?? []).reduce(
+      (s, x) => s + Math.max(0, Number(x.amount) || 0),
+      0,
+    ),
+  );
+  const timesheetGross = round2(Number(line.grossAmount) || 0);
+  /** ไม่มี snapshot: รวมเบี้ยเลี้ยง/ตกเบิกเข้ากับยอดใบงานให้ใกล้ effectiveGross */
+  const withExtras = round2(Math.max(0, timesheetGross + allowSum + priorSum));
+  if (withExtras > 0.005) return withExtras;
+  return timesheetGross;
+}
+
 function workerDisplayName(w: Worker): string {
   const th = `${w.firstNameTh || ''} ${w.lastNameTh || ''}`.trim();
   if (th) return th;
@@ -51,10 +77,14 @@ export function buildLumpSumWorker50TwCertificate(input: {
   paymentDateYmd?: string;
 }): WithholdingCertificateDocument {
   const { batch, line, worker, company, periodLabel, issueDateYmd } = input;
-  const gross = round2(Number(line.grossAmount) || 0);
+  const gross = resolveLumpSumWhtTaxBase(line);
   const wht = workerPayrollLineLumpSumWhtAmount(line);
+  const derivedRate = gross > 0.005 ? round2((wht / gross) * 100) : DEFAULT_LUMP_SUM_WHT_RATE_PERCENT;
+  /** แสดงอัตรานโยบาย (เช่น 3%) เมื่อยอดหักสอดคล้องฐาน — กันเลขลอยเป็น 3.08 จากฐานผิด */
   const rate =
-    gross > 0.005 ? round2((wht / gross) * 100) : DEFAULT_LUMP_SUM_WHT_RATE_PERCENT;
+    Math.abs(derivedRate - DEFAULT_LUMP_SUM_WHT_RATE_PERCENT) < 0.05
+      ? DEFAULT_LUMP_SUM_WHT_RATE_PERCENT
+      : derivedRate;
   const net = round2(Number(line.netAmount) || Math.max(0, gross - wht));
   const paymentDateYmd =
     input.paymentDateYmd || resolvePayrollWorkerWhtPaymentDateYmd(batch, line) || issueDateYmd;
