@@ -86,9 +86,11 @@ import {
   assignmentAssignedYmd,
   assignmentHasMobLocationForPhase1,
   canRunFinalClearanceStep,
+  canSaveFinalClearanceBrief,
   canSaveFinalClearanceMob,
   canSaveFinalClearancePreMob,
   canSaveFinalClearanceWorkStart,
+  isFinalClearanceBriefDone,
   isFinalClearanceMobDone,
   isFinalClearancePreMobDone,
   isFinalClearanceStep1Done,
@@ -172,6 +174,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
 
   const [assignment, setAssignment] = useState<Assignment | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [briefDateDraft, setBriefDateDraft] = useState('');
   const [standbyDateDraft, setStandbyDateDraft] = useState('');
   const [preMobDateDraft, setPreMobDateDraft] = useState('');
   const [workingStartDateDraft, setWorkingStartDateDraft] = useState('');
@@ -179,7 +182,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   const [autoDailySyncing, setAutoDailySyncing] = useState(false);
   const [clearanceSavingStep, setClearanceSavingStep] = useState<0 | 2 | 3>(0);
   /** แก้ไขวันที่หลังบันทึกแล้ว — ใช้ร่วมกับโหมดแก้ทั้งฟอร์ม (legacy cascade) */
-  const [clearanceEditMode, setClearanceEditMode] = useState<0 | 1 | 2 | 3>(0);
+  const [clearanceEditMode, setClearanceEditMode] = useState<0 | 1 | 2 | 3 | 4>(0);
   /** แก้ไขเฉพาะขั้น 2 (สถานที่) — ไม่ปลดล็อกวัน Pre-Mob / Mob / วันเริ่มงาน */
   const [clearanceFormEditing, setClearanceFormEditing] = useState(false);
   const [clearanceFormSaving, setClearanceFormSaving] = useState(false);
@@ -341,6 +344,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     if (!assignment) return;
     // Do not clobber in-progress Final Clearance form edits (e.g. Pre-Mob-only date change).
     if (clearanceFormEditing) return;
+    const brief = (assignment.mobBriefDate || '').trim();
+    setBriefDateDraft(brief || (assignment.mobBriefSkipped ? '' : thailandTodayYmd()));
     const preMob = (assignment.mobPreMobDate || '').trim();
     setPreMobDateDraft(preMob || thailandTodayYmd());
     const standby = (assignment.mobStandbyDate || '').trim();
@@ -350,6 +355,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     setWorkingStartDateDraft(work || addDaysToYmd(baseStandby, 1));
   }, [
     assignment?.id,
+    assignment?.mobBriefDate,
+    assignment?.mobBriefSkipped,
     assignment?.mobPreMobDate,
     assignment?.mobStandbyDate,
     assignment?.mobWorkingStartDate,
@@ -416,6 +423,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
             monthYm: ym,
           });
         }
+        setBriefDateDraft(thailandTodayYmd());
         setPreMobDateDraft(thailandTodayYmd());
         setStandbyDateDraft(thailandTodayYmd());
         setWorkingStartDateDraft(addDaysToYmd(thailandTodayYmd(), 1));
@@ -487,45 +495,57 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     [assignment, mobDrugOk],
   );
 
-  const preMobSaveGate = useMemo(() => {
+  const briefSaveGate = useMemo(() => {
     if (!assignment) return { ok: false as const, message: '' };
-    return canSaveFinalClearancePreMob(assignment, {
+    return canSaveFinalClearanceBrief(assignment, {
       editingExisting: clearanceFormEditing || clearanceEditMode === 1,
       drugOk: mobDrugOk,
       drugMessage: drugGateMessage,
       travelReady,
     });
-  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, travelReady]);
+  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, travelReady, drugGateMessage]);
+
+  const preMobSaveGate = useMemo(() => {
+    if (!assignment) return { ok: false as const, message: '' };
+    return canSaveFinalClearancePreMob(assignment, {
+      editingExisting: clearanceFormEditing || clearanceEditMode === 2,
+      drugOk: mobDrugOk,
+      drugMessage: drugGateMessage,
+      travelReady,
+    });
+  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, travelReady, drugGateMessage]);
 
   const mobSaveGate = useMemo(() => {
     if (!assignment) return { ok: false as const, message: '' };
     const drugOpts = { drugOk: mobDrugOk, drugMessage: drugGateMessage, travelReady };
-    if (clearanceFormEditing || clearanceEditMode === 2) {
+    if (clearanceFormEditing || clearanceEditMode === 3) {
       return canSaveFinalClearanceMob(assignment, { editingExisting: true, ...drugOpts });
     }
     return canSaveFinalClearanceMob(assignment, drugOpts);
-  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, travelReady]);
+  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, travelReady, drugGateMessage]);
 
   const step3SaveGate = useMemo(() => {
     if (!assignment) return { ok: false as const, message: '' };
     const drugOpts = { drugOk: mobDrugOk, drugMessage: drugGateMessage };
-    if (clearanceFormEditing || clearanceEditMode === 3) {
+    if (clearanceFormEditing || clearanceEditMode === 4) {
       return canSaveFinalClearanceWorkStart(assignment, { editingExisting: true, ...drugOpts });
     }
     return canRunFinalClearanceStep(assignment, 3, {
       readinessOk: true,
       ...drugOpts,
     });
-  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk]);
+  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, drugGateMessage]);
 
   const syncClearanceDraftsFromAssignment = (a: Assignment) => {
     setLocationCustomDraft((a.workLocation || '').trim());
     setTripMobDemobLocationDraft((a.tripMobDemobLocationKey || '').trim());
     // Prefer saved ymd; fall back to today only when the step has no saved date yet
     // (matches the non-edit draft init effect — avoids empty pickers after «แก้ไข»).
+    const brief = (a.mobBriefDate || '').trim();
     const pre = (a.mobPreMobDate || '').trim();
     const standby = (a.mobStandbyDate || '').trim();
     const work = (a.mobWorkingStartDate || '').trim();
+    setBriefDateDraft(brief || (a.mobBriefSkipped ? '' : thailandTodayYmd()));
     setPreMobDateDraft(pre || (a.mobPreMobSkipped ? '' : thailandTodayYmd()));
     setStandbyDateDraft(standby || (a.mobMobSkipped ? '' : thailandTodayYmd()));
     const baseStandby = standby || thailandTodayYmd();
@@ -545,10 +565,10 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     setClearanceEditMode(0);
   };
 
-  const beginStepDateEdit = (step: 1 | 2 | 3) => {
+  const beginStepDateEdit = (step: 1 | 2 | 3 | 4) => {
     if (!assignment || !canEditMobilization || isMobUnassigned(assignment)) return;
-    // แก้วัน Mob หลังเริ่มงานแล้ว → ต้องย้อนขั้น 5 ก่อน (cascade)
-    if (step === 2 && isFinalClearanceStep3Done(assignment)) {
+    // แก้วัน Mob หลังเริ่มงานแล้ว → ต้องย้อนขั้น 6 ก่อน (cascade)
+    if (step === 3 && isFinalClearanceStep3Done(assignment)) {
       setStep2CascadeOpen(true);
       return;
     }
@@ -567,55 +587,79 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     [assignment],
   );
 
-  /** ขอบเขตวันที่ขั้น 3–5 ตามลำดับ Assign ≤ Pre-Mob < Mob < Work */
+  /**
+   * ขอบเขตวันที่ขั้น 3–6 — ล็อกปฏิทินเฉพาะขั้นที่**บันทึกยืนยันแล้ว**
+   * (draft / cascade อัตโนมัติห้ามมาบีบ min–max ของขั้นที่ยังไม่กด Brief/Pre-Mob/Mob/Start)
+   * ลำดับจริงยังตรวจตอนบันทึกด้วย validateFinalClearanceDateOrder
+   */
   const clearanceDateBounds = useMemo(() => {
     const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
     const assigned = assignedYmdForOrder;
+    const briefSkipped = assignment?.mobBriefSkipped === true;
     const preSkipped = assignment?.mobPreMobSkipped === true;
     const mobSkipped = assignment?.mobMobSkipped === true;
-    const pre =
-      (preMobDateDraft || '').trim() ||
-      (!preSkipped ? (assignment?.mobPreMobDate || '').trim() : '');
-    const mob =
-      (standbyDateDraft || '').trim() ||
-      (!mobSkipped ? (assignment?.mobStandbyDate || '').trim() : '');
-    const work =
-      (workingStartDateDraft || '').trim() || (assignment?.mobWorkingStartDate || '').trim();
+
+    const briefDone = assignment ? isFinalClearanceBriefDone(assignment) : false;
+    const preDone = assignment ? isFinalClearancePreMobDone(assignment) : false;
+    const mobDone = assignment ? isFinalClearanceMobDone(assignment) : false;
+    const workDone = assignment ? isFinalClearanceStep3Done(assignment) : false;
+
+    const savedBrief = !briefSkipped ? (assignment?.mobBriefDate || '').trim() : '';
+    const savedPre = !preSkipped ? (assignment?.mobPreMobDate || '').trim() : '';
+    const savedMob = !mobSkipped ? (assignment?.mobStandbyDate || '').trim() : '';
+    const savedWork = (assignment?.mobWorkingStartDate || '').trim();
 
     const dayBefore = (ymd: string) => (isYmd(ymd) ? addDaysToYmd(ymd, -1) : '');
     const dayAfter = (ymd: string) => (isYmd(ymd) ? addDaysToYmd(ymd, 1) : '');
 
-    const preMin = assigned || undefined;
+    const briefMin = assigned || undefined;
+    const briefMax =
+      preDone && !preSkipped && isYmd(savedPre)
+        ? dayBefore(savedPre)
+        : mobDone && !mobSkipped && isYmd(savedMob)
+          ? dayBefore(savedMob)
+          : workDone && isYmd(savedWork)
+            ? dayBefore(savedWork)
+            : undefined;
+
+    const preMin =
+      briefDone && !briefSkipped && isYmd(savedBrief)
+        ? dayAfter(savedBrief)
+        : assigned || undefined;
     const preMax =
-      isYmd(mob) && !mobSkipped
-        ? dayBefore(mob)
-        : isYmd(work)
-          ? dayBefore(work)
+      mobDone && !mobSkipped && isYmd(savedMob)
+        ? dayBefore(savedMob)
+        : workDone && isYmd(savedWork)
+          ? dayBefore(savedWork)
           : undefined;
 
-    const mobMin = isYmd(pre) && !preSkipped ? dayAfter(pre) : assigned || undefined;
-    const mobMax = isYmd(work) ? dayBefore(work) : undefined;
+    const mobMin =
+      preDone && !preSkipped && isYmd(savedPre)
+        ? dayAfter(savedPre)
+        : briefDone && !briefSkipped && isYmd(savedBrief)
+          ? dayAfter(savedBrief)
+          : assigned || undefined;
+    const mobMax = workDone && isYmd(savedWork) ? dayBefore(savedWork) : undefined;
 
-    const workMin = isYmd(mob) && !mobSkipped
-      ? dayAfter(mob)
-      : isYmd(pre) && !preSkipped
-        ? dayAfter(pre)
-        : assigned || undefined;
+    const workMin =
+      mobDone && !mobSkipped && isYmd(savedMob)
+        ? dayAfter(savedMob)
+        : preDone && !preSkipped && isYmd(savedPre)
+          ? dayAfter(savedPre)
+          : briefDone && !briefSkipped && isYmd(savedBrief)
+            ? dayAfter(savedBrief)
+            : assigned || undefined;
 
     return {
+      briefMin: briefMin && isYmd(briefMin) ? briefMin : undefined,
+      briefMax: briefMax && isYmd(briefMax) ? briefMax : undefined,
       preMin: preMin && isYmd(preMin) ? preMin : undefined,
       preMax: preMax && isYmd(preMax) ? preMax : undefined,
       mobMin: mobMin && isYmd(mobMin) ? mobMin : undefined,
       mobMax: mobMax && isYmd(mobMax) ? mobMax : undefined,
       workMin: workMin && isYmd(workMin) ? workMin : undefined,
     };
-  }, [
-    assignment,
-    assignedYmdForOrder,
-    preMobDateDraft,
-    standbyDateDraft,
-    workingStartDateDraft,
-  ]);
+  }, [assignment, assignedYmdForOrder]);
 
   const confirmStep2CascadeAndEdit = async () => {
     if (!firestore || !assignment) return;
@@ -648,16 +692,190 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       if (snap.exists()) {
         setAssignment({ id: snap.id, ...(snap.data() as object) } as Assignment);
       }
-      setClearanceEditMode(2);
+      setClearanceEditMode(3);
       setStandbyDateDraft((assignment.mobStandbyDate || '').trim() || thailandTodayYmd());
       setStep2CascadeOpen(false);
       toast({
         title: 'ย้อนขั้นเริ่มงานแล้ว',
-        description: 'แก้วัน Mob ได้ — บันทึกขั้นที่ 5 ใหม่หลังแก้เสร็จ',
+        description: 'แก้วัน Mob ได้ — บันทึกขั้นที่ 6 ใหม่หลังแก้เสร็จ',
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       toast({ variant: 'destructive', title: 'ย้อนขั้นไม่สำเร็จ', description: msg });
+    }
+  };
+
+  const runSaveBrief = async (opts?: { quiet?: boolean }) => {
+    if (!firestore || !assignment || !currentUser?.id || !po) return false;
+    const ymd = (briefDateDraft || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      toast({ variant: 'destructive', title: 'วันที่ไม่ถูกต้อง', description: 'เลือกวัน Brief (รูปแบบ yyyy-mm-dd)' });
+      return false;
+    }
+    const orderGate = validateFinalClearanceDateOrder({
+      assignedYmd: assignmentAssignedYmd(assignment),
+      briefYmd: ymd,
+      briefSkipped: false,
+      preMobYmd: (preMobDateDraft || '').trim() || (assignment.mobPreMobDate || '').trim(),
+      preMobSkipped: assignment.mobPreMobSkipped === true,
+      mobYmd: (standbyDateDraft || '').trim() || (assignment.mobStandbyDate || '').trim(),
+      mobSkipped: assignment.mobMobSkipped === true,
+      workStartYmd: (workingStartDateDraft || '').trim() || (assignment.mobWorkingStartDate || '').trim(),
+    });
+    if (!orderGate.ok) {
+      toast({ variant: 'destructive', title: 'ลำดับวันที่ไม่ถูกต้อง', description: orderGate.message });
+      return false;
+    }
+    const editing = clearanceFormEditing || clearanceEditMode === 1;
+    const gate = canSaveFinalClearanceBrief(assignment, {
+      editingExisting: editing,
+      drugOk: mobDrugOk,
+      drugMessage: drugGateMessage,
+      travelReady,
+    });
+    if (!gate.ok) {
+      toast({ variant: 'destructive', title: 'ยังทำขั้นนี้ไม่ได้', description: gate.message });
+      return false;
+    }
+    let line = primaryPoLine;
+    if (!line && assignment.poId && assignment.poLineId) {
+      const snap = await getDoc(doc(firestore, 'purchase_orders', assignment.poId, 'po_lines', assignment.poLineId));
+      if (snap.exists()) line = { id: snap.id, ...(snap.data() as object) } as POLine;
+    }
+    if (!line?.id) {
+      toast({
+        variant: 'destructive',
+        title: 'ไม่พบบรรทัด PO',
+        description: 'ต้องมี poLineId และข้อมูลบรรทัด PO เพื่อบันทึก timesheet',
+      });
+      return false;
+    }
+    if (!canEditTimesheets) {
+      toast({ variant: 'destructive', title: 'ไม่มีสิทธิ์', description: 'ต้องมีสิทธิ์แก้ไข Timesheets เพื่อบันทึกลงตารางรายวัน' });
+      return false;
+    }
+    setClearanceSavingStep(2);
+    try {
+      const asg = await adoptRegistryPosition(assignment);
+      const prevBrief = (asg.mobBriefDate || '').trim();
+      if (editing && prevBrief && /^\d{4}-\d{2}-\d{2}$/.test(prevBrief) && prevBrief !== ymd) {
+        await deleteDraftMobFinalClearanceTimesheetsInRange(
+          firestore,
+          assignment.workerId,
+          assignment.id,
+          prevBrief,
+          prevBrief,
+        );
+      }
+      if (editing && /^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+        await deleteDraftMobFinalClearanceTimesheetsInRange(firestore, assignment.workerId, assignment.id, ymd, ymd);
+      }
+      await upsertMobClearanceDailyTimesheet(firestore, currentUser as AppUser, {
+        assignment: asg,
+        po,
+        line,
+        workerDisplayName: workerTimesheetName || asg.workerId,
+        kind: 'brief_day',
+        dateYmd: ymd,
+        bypassPoMonthLock: true,
+        overwriteConflictingEventType: true,
+      });
+      const now = Date.now();
+      patchMobilization({
+        mobBriefDate: ymd,
+        mobBriefRecordedAt: now,
+        mobBriefRecordedByUserId: currentUser.id,
+        mobBriefSkipped: false,
+      });
+      setClearanceEditMode(0);
+      if (!opts?.quiet) {
+        toast({
+          title: editing ? 'แก้ไขวัน Brief แล้ว' : 'บันทึก Brief แล้ว',
+          description: `วันที่ ${ymd} · ลงเวลาได้ตั้งแต่วันนี้เป็นต้นไป`,
+        });
+      }
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast({ variant: 'destructive', title: 'บันทึก Brief ไม่สำเร็จ', description: msg });
+      return false;
+    } finally {
+      setClearanceSavingStep(0);
+    }
+  };
+
+  const runSkipBrief = async () => {
+    if (!firestore || !assignment || !currentUser?.id || !canEditMobilization) return;
+    const editing = clearanceEditMode === 1;
+    if (isFinalClearanceBriefDone(assignment) && !editing) {
+      toast({
+        variant: 'destructive',
+        title: 'ข้าม Brief ไม่ได้',
+        description: 'วัน Brief บันทึกแล้ว — แก้วันที่ที่ตารางลงเวลา',
+      });
+      return;
+    }
+    const gate = canSaveFinalClearanceBrief(assignment, {
+      editingExisting: editing,
+      drugOk: mobDrugOk,
+      drugMessage: drugGateMessage,
+      travelReady,
+    });
+    if (!gate.ok) {
+      toast({ variant: 'destructive', title: 'ยังทำขั้นนี้ไม่ได้', description: gate.message });
+      return;
+    }
+    const prevBrief = (assignment.mobBriefDate || '').trim();
+    const alreadySkipped = assignment.mobBriefSkipped === true && !/^\d{4}-\d{2}-\d{2}$/.test(prevBrief);
+    if (alreadySkipped) {
+      toast({ title: 'ข้าม Brief อยู่แล้ว' });
+      return;
+    }
+    setClearanceSavingStep(2);
+    try {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(prevBrief)) {
+        if (!canEditTimesheets) {
+          toast({
+            variant: 'destructive',
+            title: 'ไม่มีสิทธิ์',
+            description: 'ต้องมีสิทธิ์แก้ไข Timesheets เพื่อลบวัน Brief ที่บันทึกไว้',
+          });
+          return;
+        }
+        await deleteDraftMobFinalClearanceTimesheetsInRange(
+          firestore,
+          assignment.workerId,
+          assignment.id,
+          prevBrief,
+          prevBrief,
+        );
+      }
+      const now = Date.now();
+      const mobRef = doc(firestore, 'mobilizations', id);
+      await updateDoc(mobRef, {
+        mobBriefSkipped: true,
+        mobBriefRecordedAt: now,
+        mobBriefRecordedByUserId: currentUser.id,
+        mobBriefDate: deleteField(),
+        updatedAt: now,
+      });
+      const snap = await getDoc(mobRef);
+      if (snap.exists()) {
+        setAssignment({ id: snap.id, ...(snap.data() as object) } as Assignment);
+      }
+      setBriefDateDraft('');
+      setClearanceEditMode(0);
+      toast({
+        title: 'ข้าม Brief แล้ว',
+        description: /^\d{4}-\d{2}-\d{2}$/.test(prevBrief)
+          ? `ลบวัน Brief ${prevBrief} แล้ว — ไปขั้น Pre-Mob ได้`
+          : 'ไม่มีวัน Brief — ไปขั้น Pre-Mob ได้',
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast({ variant: 'destructive', title: 'ข้าม Brief ไม่สำเร็จ', description: msg });
+    } finally {
+      setClearanceSavingStep(0);
     }
   };
 
@@ -670,6 +888,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     }
     const orderGate = validateFinalClearanceDateOrder({
       assignedYmd: assignmentAssignedYmd(assignment),
+      briefYmd: (briefDateDraft || '').trim() || (assignment.mobBriefDate || '').trim(),
+      briefSkipped: assignment.mobBriefSkipped === true,
       preMobYmd: ymd,
       preMobSkipped: false,
       mobYmd: (standbyDateDraft || '').trim() || (assignment.mobStandbyDate || '').trim(),
@@ -680,7 +900,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       toast({ variant: 'destructive', title: 'ลำดับวันที่ไม่ถูกต้อง', description: orderGate.message });
       return false;
     }
-    const editing = clearanceFormEditing || clearanceEditMode === 1;
+    const editing = clearanceFormEditing || clearanceEditMode === 2;
     const gate = canSaveFinalClearancePreMob(assignment, {
       editingExisting: editing,
       drugOk: mobDrugOk,
@@ -786,7 +1006,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
 
   const runSkipPreMob = async () => {
     if (!firestore || !assignment || !currentUser?.id || !canEditMobilization) return;
-    const editing = clearanceEditMode === 1;
+    const editing = clearanceEditMode === 2;
     if (isFinalClearancePreMobDone(assignment) && !editing) {
       toast({
         variant: 'destructive',
@@ -891,7 +1111,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   /** ไม่มี Mob — ไม่บันทึกวัน M1 · ตารางเวลาจะเริ่มที่วันทำงานเลย */
   const runSkipMob = async () => {
     if (!firestore || !assignment || !currentUser?.id || !canEditMobilization) return;
-    const editing = clearanceEditMode === 2;
+    const editing = clearanceEditMode === 3;
     if (isFinalClearanceMobDone(assignment) && !editing) {
       toast({
         variant: 'destructive',
@@ -1032,6 +1252,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     }
     const orderGate = validateFinalClearanceDateOrder({
       assignedYmd: assignmentAssignedYmd(assignment),
+      briefYmd: (briefDateDraft || '').trim() || (assignment.mobBriefDate || '').trim(),
+      briefSkipped: assignment.mobBriefSkipped === true,
       preMobYmd: (preMobDateDraft || '').trim() || (assignment.mobPreMobDate || '').trim(),
       preMobSkipped: assignment.mobPreMobSkipped === true,
       mobYmd: ymd,
@@ -1042,7 +1264,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       toast({ variant: 'destructive', title: 'ลำดับวันที่ไม่ถูกต้อง', description: orderGate.message });
       return false;
     }
-    const editing = clearanceFormEditing || clearanceEditMode === 2;
+    const editing = clearanceFormEditing || clearanceEditMode === 3;
     const gate = canSaveFinalClearanceMob(assignment, {
       editingExisting: editing,
       drugOk: mobDrugOk,
@@ -1188,7 +1410,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       return false;
     }
     if (!hasStandby && !mobSkipped) {
-      toast({ variant: 'destructive', title: 'ยังไม่มีวัน Mob', description: 'บันทึกขั้นที่ 4 หรือกด «ไม่มี Mob» ก่อน' });
+      toast({ variant: 'destructive', title: 'ยังไม่มีวัน Mob', description: 'บันทึกขั้นที่ 5 หรือกด «ไม่มี Mob» ก่อน' });
       return false;
     }
     if (hasStandby && workYmd <= standbyYmd) {
@@ -1201,6 +1423,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     }
     const orderGate = validateFinalClearanceDateOrder({
       assignedYmd: assignmentAssignedYmd(assignment),
+      briefYmd: (briefDateDraft || '').trim() || (assignment.mobBriefDate || '').trim(),
+      briefSkipped: assignment.mobBriefSkipped === true,
       preMobYmd: (preMobDateDraft || '').trim() || (assignment.mobPreMobDate || '').trim(),
       preMobSkipped: assignment.mobPreMobSkipped === true,
       mobYmd: hasStandby ? standbyYmd : '',
@@ -1211,7 +1435,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       toast({ variant: 'destructive', title: 'ลำดับวันที่ไม่ถูกต้อง', description: orderGate.message });
       return false;
     }
-    const editing = clearanceFormEditing || clearanceEditMode === 3;
+    const editing = clearanceFormEditing || clearanceEditMode === 4;
     const gate = canSaveFinalClearanceWorkStart(assignment, {
       editingExisting: editing,
       drugOk: mobDrugOk,
@@ -1423,7 +1647,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     }
   };
 
-  /** ปุ่มบันทึกท้ายขั้น 2 — เขียนเฉพาะสถานที่ปฏิบัติงานและจุดวางบิล ไม่ตรวจหรือแก้วันขั้น 3–5 */
+  /** ปุ่มบันทึกท้ายขั้น 2 — เขียนเฉพาะสถานที่ปฏิบัติงานและจุดวางบิล ไม่ตรวจหรือแก้วันขั้น 3–6 */
   const saveStep2Location = async () => {
     if (!firestore || !assignment || !currentUser?.id || !canEditMobilization) return;
     if (isMobUnassigned(assignment)) {
@@ -1930,26 +2154,28 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                       <Separator />
 
                       <div className="space-y-2">
-                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 3 · เลือกวัน PRE-MOB</p>
+                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 3 · เลือกวัน Brief</p>
                         {assignment.poLineId && !primaryPoLine ? (
                           <p className="text-xs text-amber-800 dark:text-amber-200">กำลังโหลดบรรทัด PO…</p>
                         ) : null}
                         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                           <DatePickerThaiBE
                             className="h-11 flex-1 min-w-0"
-                            value={htmlDateValueToTimestampMs(preMobDateDraft)}
-                            minYmd={clearanceDateBounds.preMin}
-                            maxYmd={clearanceDateBounds.preMax}
+                            value={htmlDateValueToTimestampMs(briefDateDraft)}
+                            minYmd={clearanceDateBounds.briefMin}
+                            maxYmd={clearanceDateBounds.briefMax}
                             onChange={(ms) => {
                               const v = timestampToHtmlDateValue(ms);
-                              setPreMobDateDraft(v);
+                              setBriefDateDraft(v);
                               if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
-                                // Mob = Pre-Mob + 1 · Start work day = Mob + 1 (ปรับเองภายหลังได้)
+                                if (!isFinalClearancePreMobDone(assignment)) {
+                                  setPreMobDateDraft(addDaysToYmd(v, 1));
+                                }
                                 if (!isFinalClearanceMobDone(assignment)) {
-                                  setStandbyDateDraft(addDaysToYmd(v, 1));
+                                  setStandbyDateDraft(addDaysToYmd(v, 2));
                                 }
                                 if (!isFinalClearanceStep3Done(assignment)) {
-                                  setWorkingStartDateDraft(addDaysToYmd(v, 2));
+                                  setWorkingStartDateDraft(addDaysToYmd(v, 3));
                                 }
                               }
                             }}
@@ -1958,7 +2184,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                               isMobUnassigned(assignment) ||
                               clearanceSavingStep !== 0 ||
                               clearanceFormSaving ||
-                              (isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 1)
+                              (isFinalClearanceBriefDone(assignment) && clearanceEditMode !== 1)
                             }
                           />
                           <Tooltip>
@@ -1966,35 +2192,35 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                               <span className="inline-flex shrink-0">
                                 <Button
                                   variant="outline"
-                                  className="border-amber-600 text-amber-800 h-11 w-36"
+                                  className="border-violet-600 text-violet-800 h-11 w-36"
                                   disabled={
                                     !canEditMobilization ||
                                     isMobUnassigned(assignment) ||
                                     clearanceSavingStep !== 0 ||
                                     clearanceFormSaving ||
                                     !primaryPoLine ||
-                                    (isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 1) ||
-                                    !preMobSaveGate.ok
+                                    (isFinalClearanceBriefDone(assignment) && clearanceEditMode !== 1) ||
+                                    !briefSaveGate.ok
                                   }
-                                  onClick={() => openPreMobChargeConfig('PRE_MOB')}
+                                  onClick={() => void runSaveBrief()}
                                 >
                                   {clearanceSavingStep === 2 ? (
                                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                                   ) : (
-                                    <Truck className="h-4 w-4 mr-2" />
+                                    <Briefcase className="h-4 w-4 mr-2" />
                                   )}
-                                  Pre-Mob
+                                  Brief
                                 </Button>
                               </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
-                              {isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 1
-                                ? 'บันทึก / ข้าม Pre-Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยนวันที่'
-                                : !preMobSaveGate.ok
-                                  ? preMobSaveGate.message
+                              {isFinalClearanceBriefDone(assignment) && clearanceEditMode !== 1
+                                ? 'บันทึก / ข้าม Brief แล้ว — กด «แก้ไข» เพื่อเปลี่ยนวันที่'
+                                : !briefSaveGate.ok
+                                  ? briefSaveGate.message
                                   : clearanceEditMode === 1
-                                    ? 'บันทึกวัน Pre-Mob ที่แก้แล้ว'
-                                    : 'บันทึก SB 8 ชม. ในตารางรายวันทันที'}
+                                    ? 'บันทึกวัน Brief ที่แก้แล้ว'
+                                    : 'บันทึกวัน Brief ลงตารางรายวันทันที'}
                             </TooltipContent>
                           </Tooltip>
                           <Tooltip>
@@ -2010,26 +2236,26 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                     clearanceSavingStep !== 0 ||
                                     clearanceFormSaving ||
                                     (clearanceEditMode !== 1 &&
-                                      isFinalClearancePreMobDone(assignment)) ||
-                                    !preMobSaveGate.ok
+                                      isFinalClearanceBriefDone(assignment)) ||
+                                    !briefSaveGate.ok
                                   }
-                                  onClick={() => void runSkipPreMob()}
+                                  onClick={() => void runSkipBrief()}
                                 >
-                                  ไม่มี Pre-Mob
+                                  ไม่มี Brief
                                 </Button>
                               </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
-                              {assignment.mobPreMobSkipped && !(assignment.mobPreMobDate || '').trim()
-                                ? 'ข้าม Pre-Mob อยู่แล้ว'
-                                : isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 1
-                                ? 'บันทึก Pre-Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยน'
-                                : !preMobSaveGate.ok
-                                  ? preMobSaveGate.message
-                                  : 'ข้ามวัน Pre-Mob — ไปขั้น Mob ได้เลย'}
+                              {assignment.mobBriefSkipped && !(assignment.mobBriefDate || '').trim()
+                                ? 'ข้าม Brief อยู่แล้ว'
+                                : isFinalClearanceBriefDone(assignment) && clearanceEditMode !== 1
+                                ? 'บันทึก Brief แล้ว — กด «แก้ไข» เพื่อเปลี่ยน'
+                                : !briefSaveGate.ok
+                                  ? briefSaveGate.message
+                                  : 'ข้ามวัน Brief — ไปขั้น Pre-Mob ได้เลย'}
                             </TooltipContent>
                           </Tooltip>
-                          {isFinalClearancePreMobDone(assignment) ? (
+                          {isFinalClearanceBriefDone(assignment) ? (
                             clearanceEditMode === 1 ? (
                               <Button
                                 type="button"
@@ -2060,22 +2286,22 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                             )
                           ) : null}
                         </div>
-                        {isFinalClearancePreMobDone(assignment) ? (
+                        {isFinalClearanceBriefDone(assignment) ? (
                           <p className="text-sm">
-                            {assignment.mobPreMobSkipped ? (
-                              <>ข้าม Pre-Mob แล้ว · {formatDateTimeThaiBE(assignment.mobPreMobRecordedAt)}</>
+                            {assignment.mobBriefSkipped ? (
+                              <>ข้าม Brief แล้ว · {formatDateTimeThaiBE(assignment.mobBriefRecordedAt)}</>
                             ) : (
                               <>
-                                บันทึกแล้ว — วันที่ {formatYmdLocalThaiBE(assignment.mobPreMobDate)} · SB 8 ชม. ·{' '}
-                                {formatDateTimeThaiBE(assignment.mobPreMobRecordedAt)}
+                                บันทึกแล้ว — วันที่ {formatYmdLocalThaiBE(assignment.mobBriefDate)} ·{' '}
+                                {formatDateTimeThaiBE(assignment.mobBriefRecordedAt)}
                               </>
                             )}
                           </p>
                         ) : (
                           <p className="text-xs text-muted-foreground">
-                            Pre-Mob = SB 8 ชม. · หรือกด «ไม่มี Pre-Mob» หากไม่ต้องการวัน Standby ·
-                            เลือกวันแล้วระบบตั้งวัน Mob = +1 และวันเริ่มงาน = +2 ให้อัตโนมัติ ·
-                            ต้องไม่ก่อนวันมอบหมาย และต้องก่อนวัน Mob
+                            Brief = วันรับ Briefing · หรือกด «ไม่มี Brief» หากไม่ต้องการ ·
+                            เลือกวันแล้วระบบตั้งวัน Pre-Mob = +1 · Mob = +2 · วันเริ่มงาน = +3 ให้อัตโนมัติ ·
+                            ต้องไม่ก่อนวันมอบหมาย และต้องก่อนวัน Pre-Mob
                           </p>
                         )}
                       </div>
@@ -2083,31 +2309,27 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                       <Separator />
 
                       <div className="space-y-2">
-                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 4 · Mob</p>
+                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 4 · เลือกวัน PRE-MOB</p>
                         {assignment.poLineId && !primaryPoLine ? (
                           <p className="text-xs text-amber-800 dark:text-amber-200">กำลังโหลดบรรทัด PO…</p>
                         ) : null}
                         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                           <DatePickerThaiBE
                             className="h-11 flex-1 min-w-0"
-                            value={htmlDateValueToTimestampMs(standbyDateDraft)}
-                            minYmd={clearanceDateBounds.mobMin}
-                            maxYmd={clearanceDateBounds.mobMax}
+                            value={htmlDateValueToTimestampMs(preMobDateDraft)}
+                            minYmd={clearanceDateBounds.preMin}
+                            maxYmd={clearanceDateBounds.preMax}
                             onChange={(ms) => {
                               const v = timestampToHtmlDateValue(ms);
-                              setStandbyDateDraft(v);
-                              if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
-                              if (!isFinalClearanceStep3Done(assignment)) {
-                                // Start work day = Mob + 1 (ปรับเองภายหลังได้)
-                                setWorkingStartDateDraft(addDaysToYmd(v, 1));
-                                return;
-                              }
-                              if (clearanceFormEditing || clearanceEditMode === 2) {
-                                setWorkingStartDateDraft((cur) => {
-                                  const c = (cur || '').trim();
-                                  if (!/^\d{4}-\d{2}-\d{2}$/.test(c) || c <= v) return addDaysToYmd(v, 1);
-                                  return cur;
-                                });
+                              setPreMobDateDraft(v);
+                              if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+                                // Mob = Pre-Mob + 1 · Start work day = Mob + 1 (ปรับเองภายหลังได้)
+                                if (!isFinalClearanceMobDone(assignment)) {
+                                  setStandbyDateDraft(addDaysToYmd(v, 1));
+                                }
+                                if (!isFinalClearanceStep3Done(assignment)) {
+                                  setWorkingStartDateDraft(addDaysToYmd(v, 2));
+                                }
                               }
                             }}
                             disabled={
@@ -2115,7 +2337,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                               isMobUnassigned(assignment) ||
                               clearanceSavingStep !== 0 ||
                               clearanceFormSaving ||
-                              (isFinalClearanceMobDone(assignment) && clearanceEditMode !== 2)
+                              (isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 2)
                             }
                           />
                           <Tooltip>
@@ -2123,35 +2345,35 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                               <span className="inline-flex shrink-0">
                                 <Button
                                   variant="outline"
-                                  className="border-blue-600 text-blue-700 h-11 w-36"
+                                  className="border-amber-600 text-amber-800 h-11 w-36"
                                   disabled={
                                     !canEditMobilization ||
                                     isMobUnassigned(assignment) ||
                                     clearanceSavingStep !== 0 ||
                                     clearanceFormSaving ||
                                     !primaryPoLine ||
-                                    (isFinalClearanceMobDone(assignment) && clearanceEditMode !== 2) ||
-                                    !mobSaveGate.ok
+                                    (isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 2) ||
+                                    !preMobSaveGate.ok
                                   }
-                                  onClick={() => openPreMobChargeConfig('MOB')}
+                                  onClick={() => openPreMobChargeConfig('PRE_MOB')}
                                 >
                                   {clearanceSavingStep === 2 ? (
                                     <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                                   ) : (
                                     <Truck className="h-4 w-4 mr-2" />
                                   )}
-                                  Mob
+                                  Pre-Mob
                                 </Button>
                               </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
-                              {isFinalClearanceMobDone(assignment) && clearanceEditMode !== 2
-                                ? 'บันทึก Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยนวันที่'
-                                : !mobSaveGate.ok
-                                  ? mobSaveGate.message
+                              {isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 2
+                                ? 'บันทึก / ข้าม Pre-Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยนวันที่'
+                                : !preMobSaveGate.ok
+                                  ? preMobSaveGate.message
                                   : clearanceEditMode === 2
-                                    ? 'บันทึกวัน Mob ที่แก้แล้ว'
-                                    : 'เปิดหน้าต่างกำหนดค่า M1 แล้วบันทึก · ต้องทำ Pre-Mob หรือข้ามก่อน'}
+                                    ? 'บันทึกวัน Pre-Mob ที่แก้แล้ว'
+                                    : 'บันทึก SB 8 ชม. ในตารางรายวันทันที'}
                             </TooltipContent>
                           </Tooltip>
                           <Tooltip>
@@ -2167,26 +2389,26 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                     clearanceSavingStep !== 0 ||
                                     clearanceFormSaving ||
                                     (clearanceEditMode !== 2 &&
-                                      isFinalClearanceMobDone(assignment)) ||
-                                    !mobSaveGate.ok
+                                      isFinalClearancePreMobDone(assignment)) ||
+                                    !preMobSaveGate.ok
                                   }
-                                  onClick={() => void runSkipMob()}
+                                  onClick={() => void runSkipPreMob()}
                                 >
-                                  ไม่มี Mob
+                                  ไม่มี Pre-Mob
                                 </Button>
                               </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
-                              {assignment.mobMobSkipped && !(assignment.mobStandbyDate || '').trim()
-                                ? 'ข้าม Mob อยู่แล้ว'
-                                : isFinalClearanceMobDone(assignment) && clearanceEditMode !== 2
-                                ? 'บันทึก / ข้าม Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยน'
-                                : !mobSaveGate.ok
-                                  ? mobSaveGate.message
-                                  : 'ข้ามวัน Mob — ไม่บันทึกวัน M1 · ตารางเวลาเริ่มที่วันทำงานเลย'}
+                              {assignment.mobPreMobSkipped && !(assignment.mobPreMobDate || '').trim()
+                                ? 'ข้าม Pre-Mob อยู่แล้ว'
+                                : isFinalClearancePreMobDone(assignment) && clearanceEditMode !== 2
+                                ? 'บันทึก Pre-Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยน'
+                                : !preMobSaveGate.ok
+                                  ? preMobSaveGate.message
+                                  : 'ข้ามวัน Pre-Mob — ไปขั้น Mob ได้เลย'}
                             </TooltipContent>
                           </Tooltip>
-                          {isFinalClearanceMobDone(assignment) ? (
+                          {isFinalClearancePreMobDone(assignment) ? (
                             clearanceEditMode === 2 ? (
                               <Button
                                 type="button"
@@ -2210,6 +2432,163 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                   clearanceEditMode !== 0
                                 }
                                 onClick={() => beginStepDateEdit(2)}
+                              >
+                                <Pencil className="h-4 w-4 mr-1" />
+                                แก้ไข
+                              </Button>
+                            )
+                          ) : null}
+                        </div>
+                        {isFinalClearancePreMobDone(assignment) ? (
+                          <p className="text-sm">
+                            {assignment.mobPreMobSkipped ? (
+                              <>ข้าม Pre-Mob แล้ว · {formatDateTimeThaiBE(assignment.mobPreMobRecordedAt)}</>
+                            ) : (
+                              <>
+                                บันทึกแล้ว — วันที่ {formatYmdLocalThaiBE(assignment.mobPreMobDate)} · SB 8 ชม. ·{' '}
+                                {formatDateTimeThaiBE(assignment.mobPreMobRecordedAt)}
+                              </>
+                            )}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            Pre-Mob = SB 8 ชม. · หรือกด «ไม่มี Pre-Mob» หากไม่ต้องการวัน Standby ·
+                            เลือกวันแล้วระบบตั้งวัน Mob = +1 และวันเริ่มงาน = +2 ให้อัตโนมัติ ·
+                            ต้องไม่ก่อนวันมอบหมาย · หลังวัน Brief (ถ้ามี) และก่อนวัน Mob
+                          </p>
+                        )}
+                      </div>
+
+                      <Separator />
+
+                      <div className="space-y-2">
+                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 5 · Mob</p>
+                        {assignment.poLineId && !primaryPoLine ? (
+                          <p className="text-xs text-amber-800 dark:text-amber-200">กำลังโหลดบรรทัด PO…</p>
+                        ) : null}
+                        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                          <DatePickerThaiBE
+                            className="h-11 flex-1 min-w-0"
+                            value={htmlDateValueToTimestampMs(standbyDateDraft)}
+                            minYmd={clearanceDateBounds.mobMin}
+                            maxYmd={clearanceDateBounds.mobMax}
+                            onChange={(ms) => {
+                              const v = timestampToHtmlDateValue(ms);
+                              setStandbyDateDraft(v);
+                              if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+                              if (!isFinalClearanceStep3Done(assignment)) {
+                                // Start work day = Mob + 1 (ปรับเองภายหลังได้)
+                                setWorkingStartDateDraft(addDaysToYmd(v, 1));
+                                return;
+                              }
+                              if (clearanceFormEditing || clearanceEditMode === 3) {
+                                setWorkingStartDateDraft((cur) => {
+                                  const c = (cur || '').trim();
+                                  if (!/^\d{4}-\d{2}-\d{2}$/.test(c) || c <= v) return addDaysToYmd(v, 1);
+                                  return cur;
+                                });
+                              }
+                            }}
+                            disabled={
+                              !canEditMobilization ||
+                              isMobUnassigned(assignment) ||
+                              clearanceSavingStep !== 0 ||
+                              clearanceFormSaving ||
+                              (isFinalClearanceMobDone(assignment) && clearanceEditMode !== 3)
+                            }
+                          />
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex shrink-0">
+                                <Button
+                                  variant="outline"
+                                  className="border-blue-600 text-blue-700 h-11 w-36"
+                                  disabled={
+                                    !canEditMobilization ||
+                                    isMobUnassigned(assignment) ||
+                                    clearanceSavingStep !== 0 ||
+                                    clearanceFormSaving ||
+                                    !primaryPoLine ||
+                                    (isFinalClearanceMobDone(assignment) && clearanceEditMode !== 3) ||
+                                    !mobSaveGate.ok
+                                  }
+                                  onClick={() => openPreMobChargeConfig('MOB')}
+                                >
+                                  {clearanceSavingStep === 2 ? (
+                                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                                  ) : (
+                                    <Truck className="h-4 w-4 mr-2" />
+                                  )}
+                                  Mob
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
+                              {isFinalClearanceMobDone(assignment) && clearanceEditMode !== 3
+                                ? 'บันทึก Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยนวันที่'
+                                : !mobSaveGate.ok
+                                  ? mobSaveGate.message
+                                  : clearanceEditMode === 3
+                                    ? 'บันทึกวัน Mob ที่แก้แล้ว'
+                                    : 'เปิดหน้าต่างกำหนดค่า M1 แล้วบันทึก · ต้องทำ Pre-Mob หรือข้ามก่อน'}
+                            </TooltipContent>
+                          </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span className="inline-flex shrink-0">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  className="h-11 w-36"
+                                  disabled={
+                                    !canEditMobilization ||
+                                    isMobUnassigned(assignment) ||
+                                    clearanceSavingStep !== 0 ||
+                                    clearanceFormSaving ||
+                                    (clearanceEditMode !== 3 &&
+                                      isFinalClearanceMobDone(assignment)) ||
+                                    !mobSaveGate.ok
+                                  }
+                                  onClick={() => void runSkipMob()}
+                                >
+                                  ไม่มี Mob
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
+                              {assignment.mobMobSkipped && !(assignment.mobStandbyDate || '').trim()
+                                ? 'ข้าม Mob อยู่แล้ว'
+                                : isFinalClearanceMobDone(assignment) && clearanceEditMode !== 3
+                                ? 'บันทึก / ข้าม Mob แล้ว — กด «แก้ไข» เพื่อเปลี่ยน'
+                                : !mobSaveGate.ok
+                                  ? mobSaveGate.message
+                                  : 'ข้ามวัน Mob — ไม่บันทึกวัน M1 · ตารางเวลาเริ่มที่วันทำงานเลย'}
+                            </TooltipContent>
+                          </Tooltip>
+                          {isFinalClearanceMobDone(assignment) ? (
+                            clearanceEditMode === 3 ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                className="h-11 w-36 shrink-0"
+                                disabled={clearanceSavingStep !== 0}
+                                onClick={cancelStepDateEdit}
+                              >
+                                ยกเลิก
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="h-11 w-36 shrink-0"
+                                disabled={
+                                  !canEditMobilization ||
+                                  isMobUnassigned(assignment) ||
+                                  clearanceSavingStep !== 0 ||
+                                  clearanceFormSaving ||
+                                  clearanceEditMode !== 0
+                                }
+                                onClick={() => beginStepDateEdit(3)}
                               >
                                 <Pencil className="h-4 w-4 mr-1" />
                                 แก้ไข
@@ -2253,7 +2632,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                       <Separator />
 
                       <div className="space-y-2">
-                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 5 · Start working day</p>
+                        <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 6 · START WORKING DAY</p>
                         {assignment.poLineId && !primaryPoLine ? (
                           <p className="text-xs text-amber-800 dark:text-amber-200">กำลังโหลดบรรทัด PO…</p>
                         ) : null}
@@ -2269,7 +2648,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                               clearanceSavingStep !== 0 ||
                               clearanceFormSaving ||
                               !isFinalClearanceStep2Done(assignment) ||
-                              (isFinalClearanceStep3Done(assignment) && clearanceEditMode !== 3)
+                              (isFinalClearanceStep3Done(assignment) && clearanceEditMode !== 4)
                             }
                           />
                           <Tooltip>
@@ -2284,7 +2663,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                     clearanceFormSaving ||
                                     !primaryPoLine ||
                                     !isFinalClearanceStep2Done(assignment) ||
-                                    (isFinalClearanceStep3Done(assignment) && clearanceEditMode !== 3) ||
+                                    (isFinalClearanceStep3Done(assignment) && clearanceEditMode !== 4) ||
                                     !step3SaveGate.ok
                                   }
                                   onClick={() => void runFinalClearanceStep3()}
@@ -2299,17 +2678,17 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                               </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" className="max-w-sm text-xs leading-relaxed">
-                              {isFinalClearanceStep3Done(assignment) && clearanceEditMode !== 3
+                              {isFinalClearanceStep3Done(assignment) && clearanceEditMode !== 4
                                 ? 'เริ่มวันทำงานแล้ว — กด «แก้ไข» เพื่อเปลี่ยนวันที่'
                                 : !step3SaveGate.ok
                                   ? step3SaveGate.message
-                                  : clearanceEditMode === 3
+                                  : clearanceEditMode === 4
                                     ? 'บันทึกวันเริ่มงานที่แก้แล้ว'
                                     : 'วันเริ่มงานต้องหลังวัน Mob — ระบบจะเติมวัน Standby ในช่วงว่างอัตโนมัติ · ถ้าต่อจากเดือนก่อนจะเติมวันทำงานต้นเดือนจนถึงก่อนวัน Mob'}
                             </TooltipContent>
                           </Tooltip>
                           {isFinalClearanceStep3Done(assignment) ? (
-                            clearanceEditMode === 3 ? (
+                            clearanceEditMode === 4 ? (
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -2331,7 +2710,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                   clearanceFormSaving ||
                                   clearanceEditMode !== 0
                                 }
-                                onClick={() => beginStepDateEdit(3)}
+                                onClick={() => beginStepDateEdit(4)}
                               >
                                 <Pencil className="h-4 w-4 mr-1" />
                                 แก้ไข
@@ -2547,7 +2926,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
               <CardHeader className="pb-2">
                 <CardTitle className="text-base flex items-center gap-2">
                   <Info className="h-4 w-4 shrink-0" />
-                  Final clearance — 5 ขั้น (เฟส 3 · PO workflow)
+                  Final clearance — 6 ขั้น (เฟส 3 · PO workflow)
                 </CardTitle>
               </CardHeader>
               <CardContent className="text-sm space-y-2 pt-0">
@@ -2558,6 +2937,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                   <li>
                     <strong>สถานที่</strong> — ระบุไซต์ปฏิบัติงาน · ถ้าพร้อมเดินทางจะ stamp{' '}
                     <span className="font-mono">READY_TO_MOB</span> อัตโนมัติ
+                  </li>
+                  <li>
+                    <strong>Brief</strong> — วันรับ Briefing หรือกด «ไม่มี Brief»
                   </li>
                   <li>
                     <strong>Pre-Mob</strong> — SB 8 ชม. หรือกด «ไม่มี Pre-Mob»
@@ -2572,9 +2954,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                   </li>
                 </ol>
                 <p className="text-xs text-blue-900/90">
-                  ห้ามข้ามขั้น — ถ้ากดเมื่อยังไม่ครบขั้นก่อนหน้า ระบบจะแจ้งเตือนและไม่บันทึก · ขั้น 3–5 จะเขียนลง{' '}
+                  ห้ามข้ามขั้น — ถ้ากดเมื่อยังไม่ครบขั้นก่อนหน้า ระบบจะแจ้งเตือนและไม่บันทึก · ขั้น 3–6 จะเขียนลง{' '}
                   <span className="font-mono">daily_timesheets</span> ทันที (ไม่เขียนลงงวด PO+เดือนที่ล็อกแล้ว)
-                  · หลังบันทึกแล้ว กด «แก้ไข» ที่ขั้น 3–5 เพื่อเปลี่ยนวันที่ (ลำดับ Assign ≤ Pre-Mob ก่อน Mob ก่อนวันเริ่มงาน) — ปุ่มแก้ไข/บันทึกของขั้น 2 ใช้กับสถานที่เท่านั้น
+                  · หลังบันทึกแล้ว กด «แก้ไข» ที่ขั้น 3–6 เพื่อเปลี่ยนวันที่ (ลำดับ Assign ≤ Brief ก่อน Pre-Mob ก่อน Mob ก่อนวันเริ่มงาน) — ปุ่มแก้ไข/บันทึกของขั้น 2 ใช้กับสถานที่เท่านั้น
                 </p>
               </CardContent>
             </Card>
@@ -2595,7 +2977,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                     {assignment.deploymentStatus &&
                       assignment.deploymentStatus !== 'ACTIVE' && (
                         <span className="block mt-1 text-amber-900/90 text-xs">
-                          แนะนำให้ทำขั้น 5 «Start working day» ให้ครบก่อนลงเวลา
+                          แนะนำให้ทำขั้น 6 «Start working day» ให้ครบก่อนลงเวลา
                         </span>
                       )}
                   </CardDescription>
@@ -2826,8 +3208,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
           <AlertDialogHeader>
             <AlertDialogTitle>แก้ไขวัน Mob หลังเริ่มงานแล้ว?</AlertDialogTitle>
             <AlertDialogDescription>
-              ระบบจะย้อนขั้นที่ 5 (วันเริ่มทำงาน) และลบรายวันที่สร้างจาก Mob ในช่วงหลังวัน Mob จนถึงวันเริ่มงานเดิม (เฉพาะแถว Draft ที่มาจาก Final
-              clearance) — จากนั้นให้บันทึก Mob และขั้นที่ 5 ใหม่
+              ระบบจะย้อนขั้นที่ 6 (วันเริ่มทำงาน) และลบรายวันที่สร้างจาก Mob ในช่วงหลังวัน Mob จนถึงวันเริ่มงานเดิม (เฉพาะแถว Draft ที่มาจาก Final
+              clearance) — จากนั้นให้บันทึก Mob และขั้นที่ 6 ใหม่
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -2838,7 +3220,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                 void confirmStep2CascadeAndEdit();
               }}
             >
-              ยืนยัน ย้อนขั้นที่ 5 และแก้ Mob
+              ยืนยัน ย้อนขั้นที่ 6 และแก้ Mob
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

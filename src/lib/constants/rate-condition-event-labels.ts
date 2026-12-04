@@ -14,6 +14,7 @@ export const RATE_CONDITION_EVENT_LABELS: Record<RateConditionEventType, string>
   standby_day: 'วันแสตนบาย (Standby)',
   mobilization_day: 'วันเดินทาง (Mob)',
   demobilization_day: 'วันเดินทางกลับ (Demob)',
+  brief_day: 'วัน Brief',
   training_day: 'วันอบรม (Training)',
   sick_leave_paid: 'ลาป่วย (Paid Sick Leave)',
   vacation_paid: 'ลาพักร้อน (Paid Vacation)',

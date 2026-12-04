@@ -844,6 +844,8 @@ function sellFieldKeyForFlatEvent(eventType: string): RatePolicyFieldKey | null 
       return 'mobilization';
     case 'demobilization_day':
       return 'demobilization';
+    case 'brief_day':
+      return 'brief';
     case 'public_holiday_worked':
       return 'publicHoliday';
     case 'off_day_worked':
@@ -874,6 +876,8 @@ function poFallbackSellDayMultiplier(
       return n(sell?.mobilization) ?? 1;
     case 'demobilization_day':
       return n(sell?.demobilization) ?? 1;
+    case 'brief_day':
+      return n(sell?.brief) ?? 1;
     case 'public_holiday_worked':
       return n(sell?.publicHoliday) ?? 1;
     case 'off_day_worked': {
@@ -892,6 +896,7 @@ const PO_FALLBACK_FLAT_DAILY_EVENTS: RateConditionEventType[] = [
   'travel_day',
   'mobilization_day',
   'demobilization_day',
+  'brief_day',
   'public_holiday_worked',
 ];
 

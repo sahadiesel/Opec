@@ -1,13 +1,17 @@
 /**
- * ตัวคูณ + ปฏิทินวันหยุดฝั่งต้นทุนลูกจ้างบริษัท Offshore — HR Settings (`payroll_policies/policy_worker_global_labor`)
+ * Fallback ตัวคูณ/ปฏิทินจ่ายลูกจ้างบริษัท Offshore
+ * — ค่าจริงอยู่ที่สัญญาหลัก (`rateMultiplierPolicy.cost` + ปฏิทินฝั่งต้นทุน)
+ * — `payroll_policies/policy_worker_global_labor` เป็นค่าสำรอง legacy เท่านั้น (ไม่แก้จาก HR แล้ว)
  */
 import { doc, getDoc, type Firestore } from 'firebase/firestore';
 import type { MainContract, PayrollPolicyRecord } from '@/lib/types';
 import type { CalendarHolidayEntry, WeeklyRestPattern } from '@/lib/contract-position-rate-extras';
+import { resolveContractHolidaySchedule } from '@/lib/contract-position-rate-extras';
 import { coerceToGregorianYmd, gregorianYmdsEqual } from '@/lib/date-thai';
 import { HR_WORKER_GLOBAL_LABOR_POLICY_ID } from '@/lib/payroll/d8/hr-statutory-policy-ids';
 import type { PayrollRestDaySchedule } from '@/lib/payroll/package-labor-cost';
 import {
+  defaultRatePolicyFieldModes,
   resolveRatePolicyApplyMode,
   type RatePolicyApplyMode,
   type RatePolicyFieldModes,
@@ -55,7 +59,34 @@ export const DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT: WorkerGlobalLaborContext = {
   weeklyRestPattern: 'none',
   calendarHolidays: [],
   costApplyMode: 'multiply',
+  costFieldModes: defaultRatePolicyFieldModes('multiply'),
 };
+
+/** รวมโหมดรายช่อง — fallback legacy ฝั่ง → multiply */
+export function normalizeLaborCostFieldModes(
+  modes: RatePolicyFieldModes | undefined | null,
+  legacy?: RatePolicyApplyMode | null,
+): RatePolicyFieldModes {
+  return {
+    ...defaultRatePolicyFieldModes(resolveRatePolicyApplyMode(legacy)),
+    ...(modes && typeof modes === 'object' ? modes : {}),
+  };
+}
+
+export function readLaborCostFieldModesFromConfig(
+  cfg: Record<string, unknown>,
+): { costApplyMode: RatePolicyApplyMode; costFieldModes: RatePolicyFieldModes } {
+  const legacy = resolveRatePolicyApplyMode(
+    cfg.costApplyMode as RatePolicyApplyMode | undefined | null,
+  );
+  const raw = cfg.costFieldModes;
+  const modes =
+    raw && typeof raw === 'object' ? (raw as RatePolicyFieldModes) : undefined;
+  return {
+    costApplyMode: legacy,
+    costFieldModes: normalizeLaborCostFieldModes(modes, legacy),
+  };
+}
 
 function num(v: unknown, fallback: number): number {
   const n = Number(v);
@@ -151,10 +182,13 @@ export function workerGlobalLaborContextFromPolicy(rec: PayrollPolicyRecord | nu
     return DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT;
   }
   const cfg = rec.config && typeof rec.config === 'object' ? (rec.config as Record<string, unknown>) : {};
+  const modes = readLaborCostFieldModesFromConfig(cfg);
   return {
     cost: readCostMult(cfg),
     weeklyRestPattern: readWeeklyPattern(cfg),
     calendarHolidays: readCalendarHolidays(cfg),
+    costApplyMode: modes.costApplyMode,
+    costFieldModes: modes.costFieldModes,
   };
 }
 
@@ -175,22 +209,115 @@ export function workerGlobalLaborToPayrollRestSchedule(
   };
 }
 
+/** ฝั่งตัวคูณจ่ายบนสัญญา: เงินเดือน (บริษัท) vs แบบเหมาค่าแรง */
+export type ContractPayrollLaborSide = 'company' | 'lump_sum';
+
+/**
+ * สัญญาเสริม — ดึงตัวคูณ/ปฏิทินจากสัญญาหลักถ้าใบงานชี้ supplemental ที่ยังไม่ตั้งครบ
+ */
+export function resolveContractForPayrollLaborOverlay(
+  contract: MainContract | undefined | null,
+  contractMap?: Map<string, MainContract>,
+): MainContract | undefined {
+  if (!contract) return undefined;
+  if ((contract.contractType || 'master') !== 'supplemental' || !contractMap) {
+    return contract;
+  }
+  const parentId = (contract.inheritTermsFromContractId || contract.parentContractId || '').trim();
+  if (!parentId) return contract;
+  const parent = contractMap.get(parentId);
+  if (!parent) return contract;
+
+  const childPol = contract.rateMultiplierPolicy;
+  const parentPol = parent.rateMultiplierPolicy;
+  const childHasOwnLabor =
+    (childPol?.cost != null &&
+      typeof childPol.cost === 'object' &&
+      Object.keys(childPol.cost).length > 0) ||
+    (childPol?.costLumpSum != null &&
+      typeof childPol.costLumpSum === 'object' &&
+      Object.keys(childPol.costLumpSum).length > 0);
+
+  const mergedPolicy = childHasOwnLabor
+    ? {
+        ...parentPol,
+        ...childPol,
+        cost: { ...(parentPol?.cost || {}), ...(childPol?.cost || {}) },
+        costLumpSum: {
+          ...(parentPol?.costLumpSum || parentPol?.cost || {}),
+          ...(childPol?.costLumpSum || {}),
+        },
+        costFieldModes: {
+          ...(parentPol?.costFieldModes || {}),
+          ...(childPol?.costFieldModes || {}),
+        },
+        costLumpSumFieldModes: {
+          ...(parentPol?.costLumpSumFieldModes || parentPol?.costFieldModes || {}),
+          ...(childPol?.costLumpSumFieldModes || {}),
+        },
+      }
+    : (parentPol ?? childPol);
+
+  return {
+    ...contract,
+    rateMultiplierPolicy: mergedPolicy,
+    contractCostWeeklyRestPattern:
+      contract.contractCostWeeklyRestPattern ?? parent.contractCostWeeklyRestPattern,
+    contractCostCalendarHolidays:
+      Array.isArray(contract.contractCostCalendarHolidays) &&
+      contract.contractCostCalendarHolidays.length > 0
+        ? contract.contractCostCalendarHolidays
+        : parent.contractCostCalendarHolidays,
+    contractCostSpecialDays: contract.contractCostSpecialDays?.length
+      ? contract.contractCostSpecialDays
+      : parent.contractCostSpecialDays,
+  };
+}
+
 /**
  * ตัวคูณ/ปฏิทินฝั่งจ่ายตามสัญญาที่ timesheet อ้างถึง
- * — ราคา + ตัวคูณตามสัญญา; ถ้าสัญญายังไม่มีปฏิทิน/รูปแบบวันหยุด ใช้ค่าจาก HR เป็น fallback
+ * — ลูกจ้างบริษัท → rateMultiplierPolicy.cost + costFieldModes (×/+/F)
+ * — ลูกจ้างแบบเหมา → costLumpSum ทับบนฐานตารางเงินเดือน (ช่องที่เหมาไม่ได้ตั้งยังใช้ของเงินเดือน)
+ * — โหมด ×/+/F ตามที่ผู้ใช้ตั้งในตารางนั้นเท่านั้น ไม่แก้แทน
+ * — ปฏิทินวันหยุดใช้ฝั่งต้นทุนของสัญญา; ไม่มีค่อย fallback HR
  */
 export function applyContractPayrollLaborOverlay(
   contract: MainContract | undefined | null,
   hrFallback: WorkerGlobalLaborContext,
+  opts?: { payrollSide?: ContractPayrollLaborSide },
 ): WorkerGlobalLaborContext {
-  const costFromContract = contract?.rateMultiplierPolicy?.cost;
+  const side = opts?.payrollSide ?? 'company';
+  const policy = contract?.rateMultiplierPolicy;
+
+  const companyCost =
+    policy?.cost && typeof policy.cost === 'object' ? policy.cost : undefined;
+  const lumpCost =
+    policy?.costLumpSum && typeof policy.costLumpSum === 'object' ? policy.costLumpSum : undefined;
+
+  /**
+   * ตารางเหมาอาจมีแค่ Brief/Mob — ช่อง Sunday/Publ ยังอยู่ที่ตารางเงินเดือน
+   * เดิมใช้ `lumpCost ?? companyCost` (object ว่าง/บางส่วน = truthy) ทำให้ Sunday บนตารางเงินเดือนหาย
+   * → รวมบริษัทเป็นฐาน แล้วให้เหมาทับเฉพาะช่องที่มี
+   */
+  const costFromContract =
+    side === 'lump_sum'
+      ? { ...(companyCost || {}), ...(lumpCost || {}) }
+      : companyCost;
+
   const cost: WorkerGlobalLaborCostMultipliers = {
     ...DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT.cost,
     ...hrFallback.cost,
     ...(costFromContract && typeof costFromContract === 'object' ? costFromContract : {}),
   };
 
-  const weeklyFromContract = contract?.contractCostWeeklyRestPattern;
+  /**
+   * ใช้ resolveContractHolidaySchedule เหมือนหน้าสัญญา
+   * (รองรับทั้ง field ตรง + legacy contractCostSpecialDays)
+   * — เดิมอ่านแค่ contractCostWeeklyRestPattern ทำให้ UI ขึ้น「หยุดทุกวันอาทิตย์」
+   *   แต่ payroll ยังเป็น none → ช่อง Sunday ×/+ /F ไม่มีผล
+   */
+  const holidaySched = contract ? resolveContractHolidaySchedule(contract) : null;
+  const weeklyFromContract = holidaySched?.costWeekly;
   const weeklyRestPattern: WeeklyRestPattern =
     weeklyFromContract === 'none' ||
     weeklyFromContract === 'sat_sun' ||
@@ -198,18 +325,50 @@ export function applyContractPayrollLaborOverlay(
       ? weeklyFromContract
       : hrFallback.weeklyRestPattern;
 
-  const calFromContract = contract?.contractCostCalendarHolidays;
+  /** ปฏิทินจ่ายฝั่ง Payroll ของสัญญาเท่านั้น — ไม่ดึงข้าม Billing; ว่างแล้วค่อย HR */
+  const calFromContract = holidaySched?.costHolidays;
   const calendarHolidays =
     Array.isArray(calFromContract) && calFromContract.length > 0
       ? calFromContract
       : hrFallback.calendarHolidays;
 
+  const companyModesRaw =
+    policy?.costFieldModes && typeof policy.costFieldModes === 'object'
+      ? policy.costFieldModes
+      : undefined;
+  const lumpModesRaw =
+    policy?.costLumpSumFieldModes && typeof policy.costLumpSumFieldModes === 'object'
+      ? policy.costLumpSumFieldModes
+      : undefined;
+
+  const contractModesRaw =
+    side === 'lump_sum'
+      ? { ...(companyModesRaw || {}), ...(lumpModesRaw || {}) }
+      : companyModesRaw;
+
+  const contractLegacy =
+    side === 'lump_sum'
+      ? policy?.costLumpSumApplyMode ?? policy?.costApplyMode
+      : policy?.costApplyMode;
+
+  /** มีโหมดบนสัญญาแล้ว — ไม่ให้ HR ทับ; ไม่มีค่อยใช้ HR เป็นค่าเริ่ม */
+  const hasContractModes =
+    contractModesRaw && typeof contractModesRaw === 'object' && Object.keys(contractModesRaw).length > 0;
+
   return {
     cost,
     weeklyRestPattern,
     calendarHolidays,
-    costApplyMode: resolveRatePolicyApplyMode(contract?.rateMultiplierPolicy?.costApplyMode),
-    costFieldModes: contract?.rateMultiplierPolicy?.costFieldModes,
+    costApplyMode: resolveRatePolicyApplyMode(contractLegacy ?? hrFallback.costApplyMode),
+    costFieldModes: normalizeLaborCostFieldModes(
+      hasContractModes
+        ? contractModesRaw
+        : {
+            ...hrFallback.costFieldModes,
+            ...(contractModesRaw && typeof contractModesRaw === 'object' ? contractModesRaw : {}),
+          },
+      contractLegacy ?? hrFallback.costApplyMode,
+    ),
   };
 }
 

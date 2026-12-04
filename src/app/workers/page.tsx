@@ -872,6 +872,12 @@ export default function WorkersPage() {
                         )}
                       </button>
                     </TableHead>
+                    <TableHead className="py-2.5 text-center font-bold whitespace-nowrap">
+                      <span className="leading-tight flex flex-col items-center">
+                        <span>ประเภทลูกจ้าง</span>
+                        <span className="text-[10px] font-semibold text-muted-foreground">Engagement</span>
+                      </span>
+                    </TableHead>
                     <TableHead className="py-2.5 text-center">
                       <button
                         type="button"
@@ -971,6 +977,23 @@ export default function WorkersPage() {
                               </span>
                               <span className="text-[10px] text-muted-foreground font-mono leading-none">{worker.thaiNationalId}</span>
                             </div>
+                          </TableCell>
+                          <TableCell className="py-2.5 text-center">
+                            {worker.payrollEngagementKind === 'LUMP_SUM' ? (
+                              <Badge
+                                variant="outline"
+                                className="bg-amber-50 text-amber-900 border-amber-200 font-semibold whitespace-nowrap"
+                              >
+                                ลูกจ้างเหมา
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="bg-primary/5 text-primary border-primary/20 font-semibold whitespace-nowrap"
+                              >
+                                ลูกจ้างบริษัท
+                              </Badge>
+                            )}
                           </TableCell>
                           <TableCell className="py-2.5 text-center">
                             <div className="font-black text-primary">{workedHours.toLocaleString()} ชม.</div>

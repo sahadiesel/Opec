@@ -71,6 +71,9 @@ import {
   onshoreWorkerLaborContextFromOfficeOnshore,
 } from '@/lib/payroll/office-onshore-labor-policy';
 import { PayslipDialog } from '@/components/payroll/payslip-dialog';
+import { WorkerPayrollWhtSingleDialog } from '@/components/payroll/worker-payroll-wht-single-dialog';
+import { canPreviewWorkerPayrollWht } from '@/lib/payroll/payroll-worker-wht-permissions';
+import type { CompanyDocumentProfileForPayrollWht } from '@/lib/payroll/payroll-worker-wht-types';
 import { WorkerLineSummaryCards } from '@/components/payroll/worker-line/worker-line-summary-cards';
 import { WorkerLinePriorPaidReference } from '@/components/payroll/worker-line/worker-line-prior-paid-reference';
 import { WorkerLineSlipSummaryBox } from '@/components/payroll/worker-line/worker-line-slip-summary-box';
@@ -1365,11 +1368,26 @@ export default function PayrollBatchWorkerLinePage({
             <div>
               <PayrollScopeTag scope="worker" showHint={false} />
               <h1 className="text-2xl font-bold tracking-tight mt-1">รายละเอียดค่าจ้างรายคน</h1>
-              <p className="text-sm text-muted-foreground mt-1">
+              <div className="text-sm text-muted-foreground mt-1 flex flex-wrap items-center gap-2">
                 <span className="font-mono text-primary">{batchId}</span>
-                <span className="mx-2">·</span>
-                {line.workerNameSnapshot}
-              </p>
+                <span className="mx-1">·</span>
+                <span>{line.workerNameSnapshot}</span>
+                {isLumpSumPayrollLine(line) ? (
+                  <Badge
+                    variant="outline"
+                    className="bg-amber-50 text-amber-900 border-amber-200 font-semibold"
+                  >
+                    ลูกจ้างเหมา
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="bg-primary/5 text-primary border-primary/20 font-semibold"
+                  >
+                    ลูกจ้างบริษัท
+                  </Badge>
+                )}
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -1385,7 +1403,28 @@ export default function PayrollBatchWorkerLinePage({
                 คำนวณใหม่จากใบงาน (คนนี้เท่านั้น)
               </Button>
             ) : null}
-            {displaySlip ? <PayslipDialog model={displaySlip} /> : null}
+            {batch && line && currentUser ? (
+              <WorkerPayrollWhtSingleDialog
+                firestore={firestore}
+                batch={batch}
+                line={line}
+                periodLabel={period?.label || batch.payrollPeriodId}
+                companyProfile={(companyProfile as CompanyDocumentProfileForPayrollWht | null) ?? null}
+                currentUser={currentUser as User}
+                disabled={!canPreviewWorkerPayrollWht(currentUser as User, batch.status)}
+                disabledTitle={
+                  !canPreviewWorkerPayrollWht(currentUser as User, batch.status)
+                    ? 'งวดนี้ยังไม่พร้อมใบหัก ณ ที่จ่าย'
+                    : undefined
+                }
+              />
+            ) : null}
+            {displaySlip ? (
+              <PayslipDialog
+                model={displaySlip}
+                title={isLumpSumPayrollLine(line) ? 'สลิปการทำงาน' : undefined}
+              />
+            ) : null}
           </div>
         </div>
 
@@ -1861,9 +1900,9 @@ export default function PayrollBatchWorkerLinePage({
               <div className="space-y-4 min-w-0">
             {isLumpSumPayrollLine(line) ? (
             <div className="rounded-md border border-amber-200 bg-amber-50/70 dark:bg-amber-950/30 p-4 space-y-2">
-              <Label className="text-base font-bold">ลูกจ้างแบบเหมา — หัก ณ ที่จ่าย 3% (50ทวิ)</Label>
+              <Label className="text-base font-bold">ลูกจ้างแบบเหมา — หัก ณ ที่จ่าย (50ทวิ)</Label>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                ไม่หักประกันสังคม และไม่หัก ภงด.1 — ยอดหักคำนวณอัตโนมัติจากค่าแรง × อัตราใน HR Settings (ค่าเริ่มต้น 3%) มีสลิปการทำงาน (ไม่ใช่สลิปเงินเดือน) และใบหัก ณ ที่จ่าย 50ทวิ ชุดเดียวกับจัดซื้อ
+                ไม่หักประกันสังคม และไม่หัก ภงด.1 — ยอดหักจากค่าแรง × อัตราในตาราง「แบบเหมาค่าแรง」ของสัญญาที่ทำงาน มีสลิปการทำงาน (ไม่ใช่สลิปเงินเดือน) และใบหัก ณ ที่จ่าย 50ทวิ
               </p>
               <p className="text-sm font-mono tabular-nums">
                 ยอดหักในงวดนี้ ฿{Number(line.deductionsBreakdown?.[LUMP_SUM_WHT_DEDUCTION_KEY] || 0).toLocaleString()}
@@ -2076,11 +2115,12 @@ export default function PayrollBatchWorkerLinePage({
               <div className="text-sm text-muted-foreground space-y-2">
                 <p>
                   ระบบจะดึงใบงานรายวันที่จ่ายได้ตาม timesheet ปัจจุบัน (ตัดรอบ mob เก่าที่ค้างหลัง remob)
-                  แล้วคำนวณ Gross / ประกันสังคม / ภงด. ชุดใหม่ตามสูตรและ HR settings{' '}
-                  <strong className="text-foreground">ปัจจุบัน</strong> — อัปเดตชุดใบอ้างอิงในงวดให้ตรงด้วย
+                  แล้วคำนวณ Gross + หักตาม{' '}
+                  <strong className="text-foreground">ประเภทลูกจ้างในทะเบียนปัจจุบัน</strong>
+                  {' '}(บริษัท = ปสง./ภงด.1 · เหมา = 50ทวิ ตามตารางในสัญญา) และตัวคูณจากสัญญาที่ทำงาน
                 </p>
                 <p>
-                  <strong className="text-foreground">จะคงไว้:</strong> รายการเบี้ยเลี้ยงและรายได้เพิ่ม รายการหักพิเศษ การตั้งค่า ภงด.
+                  <strong className="text-foreground">จะคงไว้:</strong> รายการเบี้ยเลี้ยงและรายได้เพิ่ม รายการหักพิเศษ
                   และยอดหักคืนเบิกล่วงหน้าที่บันทึกในงวดนี้แล้ว —{' '}
                   <strong className="text-foreground">ไม่กระทบ</strong> บรรทัดลูกจ้างคนอื่นในงวดเดียวกัน
                 </p>

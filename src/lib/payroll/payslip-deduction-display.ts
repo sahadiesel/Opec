@@ -40,8 +40,15 @@ export function deductionDisplayRows(
     rows.push({ label: 'ประกันสังคม', amount: ss });
   }
   if (isLumpSumLine) {
+    const gross = Math.max(0, Number(line.grossAmount) || 0);
+    const rateLabel =
+      gross > 0.005 && lumpWht >= 0
+        ? `${Math.round((lumpWht / gross) * 1000) / 10}%`
+        : null;
     rows.push({
-      label: 'หัก ณ ที่จ่ายแบบเหมา 3% (50ทวิ)',
+      label: rateLabel
+        ? `หัก ณ ที่จ่ายแบบเหมา ${rateLabel} (50ทวิ)`
+        : 'หัก ณ ที่จ่ายแบบเหมา (50ทวิ)',
       amount: lumpWht,
     });
   }
@@ -91,7 +98,7 @@ export function deductionDisplayRows(
 export function snapshotDeductionLabel(key: string, line: LineWithHrAllowanceItems): string {
   if (key === 'social_security') return 'ประกันสังคม';
   if (key === 'pit_withholding') return 'ภาษี ณ ที่จ่าย (ภงด.)';
-  if (key === 'lump_sum_wht') return 'หัก ณ ที่จ่ายแบบเหมา 3% (50ทวิ)';
+  if (key === 'lump_sum_wht') return 'หัก ณ ที่จ่ายแบบเหมา (50ทวิ)';
   if (key === 'pre_employment_deduction') return 'หักก่อนวันเริ่มงาน (เงินเดือนไม่เต็มเดือน)';
   if (key === 'post_employment_deduction') return 'หักหลังวันสิ้นสุดการจ้าง';
   if (key === 'late_deduction') return 'หักมาสาย';

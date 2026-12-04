@@ -152,6 +152,20 @@ function parseMainContractTab(raw: string | null): MainContractTab | null {
   return null;
 }
 
+const DEFAULT_COST_LUMP_SUM = {
+  otAfterShift: 1.5,
+  holiday: 1,
+  publicHoliday: 1,
+  sunday: 1,
+  sundayOt: 1.5,
+  standby: 0.5,
+  brief: 1,
+  preMob: 1,
+  mobilization: 1,
+  demobilization: 1,
+  travel: 1,
+};
+
 const DEFAULT_RATE_POLICY: NonNullable<MainContract['rateMultiplierPolicy']> = {
   sell: {
     otAfterShift: 1.5,
@@ -179,10 +193,14 @@ const DEFAULT_RATE_POLICY: NonNullable<MainContract['rateMultiplierPolicy']> = {
     demobilization: 1,
     travel: 1,
   },
+  costLumpSum: { ...DEFAULT_COST_LUMP_SUM },
   sellFieldModes: defaultRatePolicyFieldModes('multiply'),
   costFieldModes: defaultRatePolicyFieldModes('multiply'),
+  costLumpSumFieldModes: defaultRatePolicyFieldModes('multiply'),
+  lumpSumWithholdingRatePercent: 3,
   sellApplyMode: 'multiply',
   costApplyMode: 'multiply',
+  costLumpSumApplyMode: 'multiply',
 };
 
 function normalizePolicyFieldModes(
@@ -198,13 +216,41 @@ function normalizePolicyFieldModes(
 function mergeRatePolicy(
   source: MainContract['rateMultiplierPolicy'] | undefined | null,
 ): NonNullable<MainContract['rateMultiplierPolicy']> {
+  const whtRaw = source?.lumpSumWithholdingRatePercent;
+  const lumpSumWithholdingRatePercent =
+    typeof whtRaw === 'number' && Number.isFinite(whtRaw) && whtRaw >= 0
+      ? Math.min(100, whtRaw)
+      : DEFAULT_RATE_POLICY.lumpSumWithholdingRatePercent!;
+  const costMerged = { ...DEFAULT_RATE_POLICY.cost, ...(source?.cost || {}) };
+  const costModesMerged = normalizePolicyFieldModes(source?.costFieldModes, source?.costApplyMode);
+  /**
+   * ตารางเหมา = ตารางเงินเดือนเป็นฐาน แล้วทับเฉพาะช่องที่ตั้งในเหมา
+   * (ให้ตรงกับ applyContractPayrollLaborOverlay — กัน Sunday/Publ โชว์บน UI แต่หายตอนคิดเงิน)
+   */
+  const costLumpMerged = {
+    ...DEFAULT_COST_LUMP_SUM,
+    ...costMerged,
+    ...(source?.costLumpSum || {}),
+  };
   return {
     sell: { ...DEFAULT_RATE_POLICY.sell, ...(source?.sell || {}) },
-    cost: { ...DEFAULT_RATE_POLICY.cost, ...(source?.cost || {}) },
+    cost: costMerged,
+    costLumpSum: costLumpMerged,
     sellFieldModes: normalizePolicyFieldModes(source?.sellFieldModes, source?.sellApplyMode),
-    costFieldModes: normalizePolicyFieldModes(source?.costFieldModes, source?.costApplyMode),
+    costFieldModes: costModesMerged,
+    costLumpSumFieldModes: normalizePolicyFieldModes(
+      {
+        ...(source?.costFieldModes || {}),
+        ...(source?.costLumpSumFieldModes || {}),
+      },
+      source?.costLumpSumApplyMode ?? source?.costApplyMode,
+    ),
+    lumpSumWithholdingRatePercent,
     sellApplyMode: resolveRatePolicyApplyMode(source?.sellApplyMode),
     costApplyMode: resolveRatePolicyApplyMode(source?.costApplyMode),
+    costLumpSumApplyMode: resolveRatePolicyApplyMode(
+      source?.costLumpSumApplyMode ?? source?.costApplyMode,
+    ),
   };
 }
 
@@ -515,6 +561,14 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       ...DEFAULT_RATE_POLICY.cost,
       ...(editedMC.rateMultiplierPolicy?.cost ?? costPolicyBefore),
     };
+    const costLumpBefore =
+      contract.rateMultiplierPolicy?.costLumpSum ?? DEFAULT_COST_LUMP_SUM;
+    /** บันทึกเหมา = ฐานเงินเดือน + ค่าที่แก้ในตารางเหมา (Sunday/Publ ไม่หาย) */
+    const costLumpAfter = {
+      ...DEFAULT_COST_LUMP_SUM,
+      ...costPolicyAfter,
+      ...(editedMC.rateMultiplierPolicy?.costLumpSum ?? costLumpBefore),
+    };
     const mergedBefore = mergeRatePolicy(contract.rateMultiplierPolicy);
     const sellFieldModesAfter = normalizePolicyFieldModes(
       editedMC.rateMultiplierPolicy?.sellFieldModes ?? mergedBefore.sellFieldModes,
@@ -524,17 +578,39 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       editedMC.rateMultiplierPolicy?.costFieldModes ?? mergedBefore.costFieldModes,
       editedMC.rateMultiplierPolicy?.costApplyMode ?? mergedBefore.costApplyMode,
     );
+    const costLumpFieldModesAfter = normalizePolicyFieldModes(
+      {
+        ...(editedMC.rateMultiplierPolicy?.costFieldModes ?? mergedBefore.costFieldModes),
+        ...(editedMC.rateMultiplierPolicy?.costLumpSumFieldModes ??
+          mergedBefore.costLumpSumFieldModes),
+      },
+      editedMC.rateMultiplierPolicy?.costLumpSumApplyMode ?? mergedBefore.costLumpSumApplyMode,
+    );
+    const lumpWhtAfter = (() => {
+      const v = editedMC.rateMultiplierPolicy?.lumpSumWithholdingRatePercent;
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return Math.min(100, v);
+      return mergedBefore.lumpSumWithholdingRatePercent ?? 3;
+    })();
     if (JSON.stringify(sellPolicyAfter) !== JSON.stringify({ ...DEFAULT_RATE_POLICY.sell, ...sellPolicyBefore })) {
       changedFields.push('rateMultiplierPolicySell');
     }
     if (JSON.stringify(costPolicyAfter) !== JSON.stringify({ ...DEFAULT_RATE_POLICY.cost, ...costPolicyBefore })) {
       changedFields.push('rateMultiplierPolicyCost');
     }
+    if (JSON.stringify(costLumpAfter) !== JSON.stringify({ ...DEFAULT_COST_LUMP_SUM, ...costLumpBefore })) {
+      changedFields.push('rateMultiplierPolicyCostLumpSum');
+    }
     if (JSON.stringify(sellFieldModesAfter) !== JSON.stringify(mergedBefore.sellFieldModes)) {
       changedFields.push('rateMultiplierPolicySellFieldModes');
     }
     if (JSON.stringify(costFieldModesAfter) !== JSON.stringify(mergedBefore.costFieldModes)) {
       changedFields.push('rateMultiplierPolicyCostFieldModes');
+    }
+    if (JSON.stringify(costLumpFieldModesAfter) !== JSON.stringify(mergedBefore.costLumpSumFieldModes)) {
+      changedFields.push('rateMultiplierPolicyCostLumpSumFieldModes');
+    }
+    if (lumpWhtAfter !== (mergedBefore.lumpSumWithholdingRatePercent ?? 3)) {
+      changedFields.push('rateMultiplierPolicyLumpSumWht');
     }
     const mergedH = { ...contract, ...editedMC } as MainContract;
     const hSched = resolveContractHolidaySchedule(mergedH);
@@ -573,10 +649,14 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     const mergedRatePolicy = {
       sell: sellPolicyAfter,
       cost: costPolicyAfter,
+      costLumpSum: costLumpAfter,
       sellFieldModes: sellFieldModesAfter,
       costFieldModes: costFieldModesAfter,
+      costLumpSumFieldModes: costLumpFieldModesAfter,
+      lumpSumWithholdingRatePercent: lumpWhtAfter,
       sellApplyMode: 'multiply' as const,
       costApplyMode: 'multiply' as const,
+      costLumpSumApplyMode: 'multiply' as const,
     };
     updateDocumentNonBlocking(mcRef, {
       ...editedMC,
@@ -1190,6 +1270,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     (isActiveContract ? !canEditActiveContractMultipliers : false);
   const policySellLive = effectiveRatePolicy.sell;
   const policyCostLive = effectiveRatePolicy.cost;
+  const policyCostLumpLive = effectiveRatePolicy.costLumpSum ?? DEFAULT_COST_LUMP_SUM;
 
   const mobLocationsLive: ContractMobDemobLocation[] = (() => {
     if (isSupplementalContract) return getEffectiveMobDemobLocations(inheritedPolicyContract || contract);
@@ -1569,9 +1650,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                           สัญญา Active: กด「แก้ไขข้อมูล」ด้านบน แล้วแก้ตัวคูณ/ปฏิทิน/เงื่อนไขในชุดเดียวกัน — ระบบบันทึกประวัติและผู้แก้ไข
                         </p>
                       )}
-                      <p className="text-xs text-muted-foreground mt-2">
-                        Billing = วางบิลลูกค้า · Payroll = จ่ายลูกจ้างตามสัญญานี้ · แต่ละช่องเลือกโหมดได้อิสระ
-                      </p>
                     </div>
                     <div className="rounded-md border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground space-y-1 md:justify-self-stretch">
                       <p className="font-medium text-foreground">ความหมายปุ่มโหมดแต่ละช่อง</p>
@@ -1587,26 +1665,36 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                     </div>
                   </div>
                   {(() => {
+                    type MultSide = 'sell' | 'cost' | 'costLumpSum';
                     const patchSide = (
-                      side: 'sell' | 'cost',
+                      side: MultSide,
                       key: ContractSellMultiplierKey | ContractCostMultiplierKey,
                       raw: string,
                     ) => {
                       const v = Number(raw) || 0;
+                      const prevSide =
+                        side === 'costLumpSum'
+                          ? effectiveRatePolicy.costLumpSum ?? DEFAULT_COST_LUMP_SUM
+                          : effectiveRatePolicy[side];
                       setEditedMC({
                         ...editedMC,
                         rateMultiplierPolicy: {
                           ...effectiveRatePolicy,
-                          [side]: { ...effectiveRatePolicy[side], [key]: v },
+                          [side]: { ...prevSide, [key]: v },
                         },
                       });
                     };
                     const patchFieldMode = (
-                      side: 'sell' | 'cost',
+                      side: MultSide,
                       key: RatePolicyFieldKey,
                       mode: RatePolicyApplyMode,
                     ) => {
-                      const modesKey = side === 'sell' ? 'sellFieldModes' : 'costFieldModes';
+                      const modesKey =
+                        side === 'sell'
+                          ? 'sellFieldModes'
+                          : side === 'costLumpSum'
+                            ? 'costLumpSumFieldModes'
+                            : 'costFieldModes';
                       const prev = effectiveRatePolicy[modesKey] || {};
                       setEditedMC({
                         ...editedMC,
@@ -1617,7 +1705,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       });
                     };
                     const fieldModeToggle = (
-                      side: 'sell' | 'cost',
+                      side: MultSide,
                       key: RatePolicyFieldKey,
                       disabled: boolean,
                       live: RatePolicyApplyMode,
@@ -1651,11 +1739,14 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       );
                     };
                     const multField = (
-                      side: 'sell' | 'cost',
+                      side: MultSide,
                       key: ContractSellMultiplierKey,
                       label: string,
                       disabled: boolean,
-                      live: ContractRateMultiplierPolicy['sell'] | ContractRateMultiplierPolicy['cost'],
+                      live:
+                        | ContractRateMultiplierPolicy['sell']
+                        | ContractRateMultiplierPolicy['cost']
+                        | NonNullable<ContractRateMultiplierPolicy['costLumpSum']>,
                     ) => {
                       const fieldKey = key as RatePolicyFieldKey;
                       const mode = resolveContractFieldApplyMode(effectiveRatePolicy, side, fieldKey);
@@ -1706,32 +1797,74 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                     return (
                       <TooltipProvider delayDuration={200}>
                         <div
-                          className={`grid gap-4 ${canViewCostFields ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
+                          className={`grid gap-4 ${canViewCostFields ? 'grid-cols-1 lg:grid-cols-2 xl:grid-cols-3' : 'grid-cols-1'}`}
                         >
                           <div className="space-y-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
                             <h4 className="text-sm font-bold text-primary">ฝั่งลูกค้า (Billing)</h4>
-                            <div className="grid grid-cols-5 gap-2">
-                              {otKeys.map((f) =>
-                                multField('sell', f.key, f.label, multSellDisabled, policySellLive),
-                              )}
-                            </div>
-                            <div className="grid grid-cols-5 gap-2">
-                              {eventKeys.map((f) =>
+                            <div className="grid grid-cols-4 gap-2">
+                              {[...otKeys, ...eventKeys].map((f) =>
                                 multField('sell', f.key, f.label, multSellDisabled, policySellLive),
                               )}
                             </div>
                           </div>
                           {canViewCostFields ? (
                             <div className="space-y-3 rounded-lg border border-amber-200/80 bg-amber-50/40 p-3">
-                              <h4 className="text-sm font-bold text-amber-900">ฝั่งลูกจ้าง (Payroll)</h4>
-                              <div className="grid grid-cols-5 gap-2">
-                                {otKeys.map((f) =>
+                              <h4 className="text-sm font-bold text-amber-900">
+                                ฝั่งลูกจ้าง (Payroll) เงินเดือน
+                              </h4>
+                              <div className="grid grid-cols-4 gap-2">
+                                {[...otKeys, ...eventKeys].map((f) =>
                                   multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
                                 )}
                               </div>
-                              <div className="grid grid-cols-5 gap-2">
-                                {eventKeys.map((f) =>
-                                  multField('cost', f.key, f.label, multCostDisabled, policyCostLive),
+                            </div>
+                          ) : null}
+                          {canViewCostFields ? (
+                            <div className="space-y-3 rounded-lg border border-orange-300/80 bg-orange-50/50 p-3">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <h4 className="text-sm font-bold text-orange-950">
+                                  ฝั่งลูกจ้าง (payroll) แบบเหมาค่าแรง
+                                </h4>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <Label
+                                    htmlFor="contract-lump-wht"
+                                    className="text-[10px] text-muted-foreground whitespace-nowrap"
+                                  >
+                                    หัก ณ ที่จ่าย (%)
+                                  </Label>
+                                  <Input
+                                    id="contract-lump-wht"
+                                    type="number"
+                                    step="0.1"
+                                    min={0}
+                                    max={100}
+                                    disabled={multCostDisabled}
+                                    className="h-7 w-16 text-xs"
+                                    value={effectiveRatePolicy.lumpSumWithholdingRatePercent ?? 3}
+                                    onChange={(e) => {
+                                      const n = Number(e.target.value);
+                                      setEditedMC({
+                                        ...editedMC,
+                                        rateMultiplierPolicy: {
+                                          ...effectiveRatePolicy,
+                                          lumpSumWithholdingRatePercent: Number.isFinite(n)
+                                            ? Math.max(0, Math.min(100, n))
+                                            : 3,
+                                        },
+                                      });
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                              <div className="grid grid-cols-4 gap-2">
+                                {[...otKeys, ...eventKeys].map((f) =>
+                                  multField(
+                                    'costLumpSum',
+                                    f.key,
+                                    f.label,
+                                    multCostDisabled,
+                                    policyCostLumpLive,
+                                  ),
                                 )}
                               </div>
                             </div>

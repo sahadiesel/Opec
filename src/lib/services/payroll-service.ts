@@ -43,7 +43,13 @@ import {
   ExecutiveNonPayrollIncomeType,
   Assignment,
 } from '@/lib/types';
-import { canApproveWorkerPayrollBatchAsManager, isPayrollOfficer, isSystemAdmin } from '@/lib/permission-core';
+import {
+  canApproveWorkerPayrollBatchAsManager,
+  isPayrollOfficer,
+  isSystemAdmin,
+} from '@/lib/permission-core';
+import { canRemoveWorkerLineFromPayrollBatch } from '@/lib/permissions';
+import { workerSelfPayrollLineIndexRef } from '@/lib/payroll/self-payroll-line-index';
 import { PayrollBatchSchema, PayrollBatchLineSchema } from '@/lib/validations/payroll-schemas';
 import {
   assertPayrollPermission,
@@ -111,6 +117,7 @@ import {
   isLumpSumWorker,
   laborContextForWorker,
   payrollRestScheduleForTimesheet,
+  resolveLumpSumWithholdingRateForTimesheets,
 } from '@/lib/payroll/lump-sum-worker';
 import {
   calendarYearMonthFromPeriodStart,
@@ -1101,7 +1108,16 @@ export class PayrollService {
           laborTermIds: [...laborTermIds],
         },
         earningsBreakdown,
-        ...(isLumpSumWorker(workerRec) ? { lumpSumWhtRatePercent: lumpSumWhtRate } : {}),
+        ...(isLumpSumWorker(workerRec)
+          ? {
+              lumpSumWhtRatePercent: resolveLumpSumWithholdingRateForTimesheets(
+                workerTs,
+                contractMap,
+                poContractById,
+                lumpSumWhtRate,
+              ),
+            }
+          : {}),
       });
 
       const recovery = advancesByWorker.get(workerId) ?? { total: 0, advances: [] };
@@ -1536,6 +1552,139 @@ export class PayrollService {
       return this.generateSupplementalPayrollBatch(periodId, user);
     }
     return this.generatePayrollBatch(periodId, user, { workModeScope: scope });
+  }
+
+  /**
+   * ลบลูกจ้างออกจากงวด — ปลดล็อกใบงาน + เปิดงวดรายคนกลับ ให้ดึงคำนวณเข้า batch ใหม่ได้
+   * ใช้ได้ตอน GENERATED / HR_REVIEWED เท่านั้น (ยังไม่ส่งบัญชี/จ่าย)
+   */
+  async removeWorkerLineFromPayrollBatch(
+    batchId: string,
+    lineId: string,
+    user: User,
+  ): Promise<void> {
+    if (!canRemoveWorkerLineFromPayrollBatch(user)) {
+      throw new Error('ไม่มีสิทธิ์ลบคนออกจากงวดจ่าย — เฉพาะ HR / ผู้จัดการที่เข้าเมนูนี้ได้ / แอดมิน');
+    }
+    const batchRef = doc(this.getBatchCollection(), batchId);
+    const batchSnap = await getDoc(batchRef);
+    if (!batchSnap.exists()) throw new Error('ไม่พบ payroll batch');
+    const batch = { id: batchSnap.id, ...(batchSnap.data() as object) } as PayrollBatch;
+    if (isAdminPayrollBatchDeleteBlocked(batch.status)) {
+      throw new Error('ลบคนออกจากงวดไม่ได้: งวดนี้ส่งบัญชีหรือจ่ายแล้ว');
+    }
+    if (batch.status !== 'GENERATED' && batch.status !== 'HR_REVIEWED') {
+      throw new Error(`ลบคนออกจากงวดไม่ได้เมื่อสถานะ ${batch.status}`);
+    }
+
+    const lineRef = doc(this.db, 'payroll_batches', batchId, 'lines', lineId);
+    const lineSnap = await getDoc(lineRef);
+    if (!lineSnap.exists()) throw new Error('ไม่พบรายการลูกจ้างในงวดนี้');
+    const line = { id: lineSnap.id, ...(lineSnap.data() as object) } as PayrollBatchLine;
+    if (line.financePayoutCashbookEntryId) {
+      throw new Error('รายการนี้ตัดบัญชีจ่ายแล้ว — ลบออกจากงวดไม่ได้');
+    }
+
+    const workerId = String(line.workerId || '').trim();
+    const tsIds = [...new Set((line.sourceTimesheetIds ?? []).map((x) => String(x || '').trim()).filter(Boolean))];
+
+    const periodSnap = await getDoc(doc(this.db, 'payroll_periods', batch.payrollPeriodId));
+    const period = periodSnap.exists() ? (periodSnap.data() as PayrollPeriod) : null;
+    const payrollYearMonth = period ? calendarYearMonthFromPeriodStart(period.startDate) : null;
+
+    const poWorkerMap = new Map<string, Set<string>>();
+    for (let i = 0; i < tsIds.length; i += 100) {
+      const slice = tsIds.slice(i, i + 100);
+      const snaps = await Promise.all(slice.map((tid) => getDoc(doc(this.db, 'daily_timesheets', tid))));
+      for (const snap of snaps) {
+        if (!snap.exists()) continue;
+        const ts = { id: snap.id, ...(snap.data() as object) } as DailyTimesheet;
+        const poId = String(ts.purchaseOrderId || '').trim();
+        if (!poId) continue;
+        const ym = payrollYearMonth || String(ts.date || '').slice(0, 7);
+        if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+        const key = `${poId}|${ym}`;
+        if (!poWorkerMap.has(key)) poWorkerMap.set(key, new Set());
+        poWorkerMap.get(key)!.add(ts.workerId || workerId);
+      }
+    }
+
+    await this.unlockTimesheetsForPayrollBatchAdmin(tsIds);
+
+    for (const [key, ids] of poWorkerMap) {
+      const sep = key.indexOf('|');
+      const poId = key.slice(0, sep);
+      const yearMonth = key.slice(sep + 1);
+      await reopenWorkerMonthClosuresAfterPayrollCancel(this.db, {
+        poId,
+        yearMonth,
+        workerIds: [...ids],
+        actor: user,
+        periodBounds: period
+          ? { periodStartDate: period.startDate, periodEndDate: period.endDate }
+          : undefined,
+        preserveReadyPayroll: true,
+      });
+    }
+
+    if (workerId) {
+      const caSnap = await getDocs(
+        query(
+          collection(this.db, 'cash_advance_requests'),
+          where('payrollRecoveryBatchId', '==', batchId),
+          where('workerId', '==', workerId),
+        ),
+      );
+      if (!caSnap.empty) {
+        const wb = writeBatch(this.db);
+        for (const d of caSnap.docs) {
+          wb.update(d.ref, { payrollRecoveryBatchId: deleteField(), updatedAt: Date.now() });
+        }
+        await wb.commit();
+      }
+    }
+
+    if (batch.batchType === 'SUPPLEMENTAL' && workerId) {
+      const retroSnap = await getDocs(
+        query(
+          collection(this.db, 'timesheet_retro_adjustments'),
+          where('appliedPayrollBatchId', '==', batchId),
+          where('workerId', '==', workerId),
+        ),
+      );
+      if (!retroSnap.empty) {
+        const now = Date.now();
+        const wb = writeBatch(this.db);
+        for (const d of retroSnap.docs) {
+          wb.update(d.ref, {
+            status: 'approved',
+            appliedAt: deleteField(),
+            appliedPayrollBatchId: deleteField(),
+            payrollWorkerLineId: deleteField(),
+            updatedAt: now,
+          });
+        }
+        await wb.commit();
+      }
+    }
+
+    const cleanupWb = writeBatch(this.db);
+    cleanupWb.delete(lineRef);
+    if (workerId) {
+      cleanupWb.delete(workerSelfPayrollLineIndexRef(this.db, workerId, lineId));
+    }
+    await cleanupWb.commit();
+
+    await this.recalculateBatchTotalsFromLines(batchId, user);
+
+    await writeAuditLog(this.db, user, {
+      actionType: 'DELETE',
+      entityType: 'PayrollBatchLine',
+      entityId: lineId,
+      payrollBatchId: batchId,
+      sourceModule: 'hr',
+      afterSummary: `Removed worker ${line.workerNameSnapshot || workerId} from batch; unlocked ${tsIds.length} timesheet(s)`,
+    });
   }
 
   /**
@@ -2673,6 +2822,13 @@ export class PayrollService {
     );
 
     const workerRec = workerById.get(workerId);
+    /**
+     * คำนวณใหม่ก่อนจ่าย → ตามประเภทในทะเบียนปัจจุบัน (ไม่ยึด COMPANY/LUMP_SUM บนบรรทัดเก่า)
+     * backfill งวดจ่ายแล้ว → ยึด snapshot บนบรรทัด
+     */
+    const liveIsLumpSum = snapshotBackfill
+      ? isLumpSumPayrollLine(line, workerRec)
+      : isLumpSumWorker(workerRec);
     const laborForWorker = laborContextForWorker(
       workerRec,
       workerGlobalLabor,
@@ -2778,7 +2934,16 @@ export class PayrollService {
         laborTermIds: [...laborTermIds],
       },
       earningsBreakdown,
-      ...(isLumpSumPayrollLine(line, workerRec) ? { lumpSumWhtRatePercent: lumpSumWhtRate } : {}),
+      ...(liveIsLumpSum
+        ? {
+            lumpSumWhtRatePercent: resolveLumpSumWithholdingRateForTimesheets(
+              workerTsForCalc,
+              contractMap,
+              poContractById,
+              lumpSumWhtRate,
+            ),
+          }
+        : {}),
     });
 
     const hrStored: HrPayrollLineAdjustments | null | undefined = line.hrLineAdjustments;
@@ -2833,7 +2998,16 @@ export class PayrollService {
       },
       batchType: isSupplemental ? 'SUPPLEMENTAL' : 'NORMAL',
       priorPaidTaxableGross,
-      ...(isLumpSumPayrollLine(line, workerRec) ? { lumpSumWhtRatePercent: lumpSumWhtRate } : {}),
+      ...(liveIsLumpSum
+        ? {
+            lumpSumWhtRatePercent: resolveLumpSumWithholdingRateForTimesheets(
+              workerTsForCalc,
+              contractMap,
+              poContractById,
+              lumpSumWhtRate,
+            ),
+          }
+        : {}),
     });
 
     const pitOv = hrStored?.pitWithholdingOverride;
@@ -2846,9 +3020,18 @@ export class PayrollService {
           ? 'manual_baht'
           : 'auto_timesheet');
 
+    const lumpSumWhtRateResolved = liveIsLumpSum
+      ? resolveLumpSumWithholdingRateForTimesheets(
+          workerTsForCalc,
+          contractMap,
+          poContractById,
+          lumpSumWhtRate,
+        )
+      : lumpSumWhtRate;
+
     let deductions: Record<string, number> = { ...d8WithAllowances.deductionsBreakdown };
-    if (isLumpSumPayrollLine(line, workerRec)) {
-      deductions = applyLumpSumStatutoryDeductions(deductions, effectiveGross, lumpSumWhtRate);
+    if (liveIsLumpSum) {
+      deductions = applyLumpSumStatutoryDeductions(deductions, effectiveGross, lumpSumWhtRateResolved);
     } else {
       deductions.pit_withholding = resolveWorkerPitWithholdingBaht({
         mode,
@@ -3012,7 +3195,7 @@ export class PayrollService {
 
     const patch: Record<string, unknown> = {
       workerPaymentProfileSnapshot: ppSnapshot,
-      payrollEngagementKind: isLumpSumPayrollLine(line, workerRec) ? 'LUMP_SUM' : 'COMPANY',
+      payrollEngagementKind: liveIsLumpSum ? 'LUMP_SUM' : 'COMPANY',
       assignmentIds: Array.from(new Set(workerTsForCalc.map((ts) => ts.assignmentId))),
       sourceTimesheetIds: workerTsForCalc.map((ts) => ts.id),
       periodStartDate: period.startDate,
@@ -3124,7 +3307,53 @@ export class PayrollService {
 
     const batch = batchSnap.data() as PayrollBatch;
     const line = lineSnap.data() as PayrollBatchLine;
-    const lumpSumAdjRate = await fetchLumpSumWithholdingRatePercentFromFirestore(this.db);
+    const lumpSumAdjFallback = await fetchLumpSumWithholdingRatePercentFromFirestore(this.db);
+    let lumpSumAdjRate = lumpSumAdjFallback;
+    if (isLumpSumPayrollLine(line)) {
+      const sourceIds = (line.sourceTimesheetIds || []).filter(Boolean);
+      if (sourceIds.length > 0) {
+        const tsSnaps = await Promise.all(
+          sourceIds.map((id) => getDoc(doc(this.db, 'daily_timesheets', id))),
+        );
+        const tsList = tsSnaps
+          .filter((s) => s.exists())
+          .map((s) => ({ id: s.id, ...(s.data() as object) })) as import('@/lib/types').DailyTimesheet[];
+        const contractIds = new Set<string>();
+        const poIds = new Set<string>();
+        for (const ts of tsList) {
+          const cid = (ts.contractId || '').trim();
+          if (cid) contractIds.add(cid);
+          const pid = (ts.purchaseOrderId || '').trim();
+          if (pid) poIds.add(pid);
+        }
+        const poContractById = new Map<string, string>();
+        await Promise.all(
+          [...poIds].map(async (pid) => {
+            const poSnap = await getDoc(doc(this.db, 'customer_pos', pid));
+            if (!poSnap.exists()) return;
+            const cid = String((poSnap.data() as { contractId?: string }).contractId || '').trim();
+            if (cid) {
+              poContractById.set(pid, cid);
+              contractIds.add(cid);
+            }
+          }),
+        );
+        const contractMap = new Map<string, import('@/lib/types').MainContract>();
+        await Promise.all(
+          [...contractIds].map(async (cid) => {
+            const cSnap = await getDoc(doc(this.db, 'main_contracts', cid));
+            if (!cSnap.exists()) return;
+            contractMap.set(cid, { id: cSnap.id, ...(cSnap.data() as object) } as import('@/lib/types').MainContract);
+          }),
+        );
+        lumpSumAdjRate = resolveLumpSumWithholdingRateForTimesheets(
+          tsList,
+          contractMap,
+          poContractById,
+          lumpSumAdjFallback,
+        );
+      }
+    }
 
     const blocked = ['PAID', 'LOCKED', 'FINANCE_PREPARED', 'PAYMENT_EXPORTED'] as const;
     if ((blocked as readonly string[]).includes(batch.status)) {
@@ -3503,6 +3732,7 @@ export class PayrollService {
       grossAmount: Math.round(batchGross * 100) / 100,
       totalDeductions: Math.round(batchDed * 100) / 100,
       netAmount: Math.round(batchNet * 100) / 100,
+      totalWorkers: linesSnap.size,
       updatedAt: Date.now(),
       updatedBy: user.displayName || user.email || user.id,
     });

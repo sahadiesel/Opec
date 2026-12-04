@@ -102,6 +102,16 @@ export function shouldEnforceTravelChecklistForClearanceEdit(
   return true;
 }
 
+/** ขั้น Brief เสร็จ — มีวันที่ Brief หรือข้าม */
+export function isFinalClearanceBriefDone(
+  a: Pick<Assignment, 'mobBriefDate' | 'mobBriefSkipped' | 'mobBriefRecordedAt'>,
+): boolean {
+  if (a.mobBriefSkipped === true) return true;
+  if ((a.mobBriefDate || '').trim().length >= 10) return true;
+  if (typeof a.mobBriefRecordedAt === 'number' && a.mobBriefRecordedAt > 0) return true;
+  return false;
+}
+
 /** ขั้น Pre-Mob เสร็จ — มีวันที่ SB หรือข้าม หรือ legacy step2 */
 export function isFinalClearancePreMobDone(
   a: Pick<
@@ -244,7 +254,7 @@ export function canRunFinalClearanceStep(
     return { ok: true };
   }
   if (!isFinalClearanceStep2Done(a)) {
-    return { ok: false, message: 'ต้องบันทึกวัน Mob (ขั้นที่ 4) ก่อนเริ่มวันทำงาน' };
+    return { ok: false, message: 'ต้องบันทึกวัน Mob (ขั้นที่ 5) ก่อนเริ่มวันทำงาน' };
   }
   if (isFinalClearanceStep3Done(a)) return { ok: false, message: 'เริ่มวันทำงานแล้ว' };
   if (shouldEnforceTravelChecklistForClearanceEdit(a) && options?.drugOk === false) {
@@ -289,6 +299,33 @@ export function shouldAutoFillPrefixWorkDaysBeforeStandby(
   return false;
 }
 
+/** บันทึก Brief หรือข้าม */
+export function canSaveFinalClearanceBrief(
+  a: Assignment,
+  opts?: { editingExisting?: boolean; drugOk?: boolean; drugMessage?: string; travelReady?: boolean },
+): FinalClearanceGate {
+  if (isMobUnassigned(a)) {
+    return { ok: false, message: 'รายการนี้ Unassign แล้ว — ไม่สามารถดำเนินการ Final clearance ต่อได้' };
+  }
+  if (!assignmentHasMobLocationForPhase1(a)) {
+    return { ok: false, message: 'ต้องบันทึกสถานที่ (ขั้นที่ 2) ก่อน' };
+  }
+  const enforceChecklist = shouldEnforceTravelChecklistForClearanceEdit(a, opts?.editingExisting);
+  if (enforceChecklist && opts?.travelReady === false) {
+    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจ checklist 1–4 ให้ผ่านก่อน' };
+  }
+  if (isFinalClearanceBriefDone(a) && !opts?.editingExisting) {
+    return { ok: false, message: 'บันทึก / ข้าม Brief แล้ว — ใช้ปุ่มแก้ไขหากต้องการเปลี่ยนวันที่' };
+  }
+  if (enforceChecklist && opts?.drugOk === false) {
+    return {
+      ok: false,
+      message: opts.drugMessage || 'ผลตรวจสารเสพติดหมดอายุหรือยังไม่ครบ — ตรวจใหม่ก่อน',
+    };
+  }
+  return { ok: true };
+}
+
 /** บันทึก Pre-Mob (SB) หรือข้าม */
 export function canSaveFinalClearancePreMob(
   a: Assignment,
@@ -299,6 +336,10 @@ export function canSaveFinalClearancePreMob(
   }
   if (!assignmentHasMobLocationForPhase1(a)) {
     return { ok: false, message: 'ต้องบันทึกสถานที่ (ขั้นที่ 2) ก่อน' };
+  }
+  /** บังคับ Brief ก่อน Pre-Mob ครั้งแรก — ข้ามถ้ารอบเก่ามี Pre-Mob แล้ว (ก่อนมีขั้น Brief) */
+  if (!isFinalClearanceBriefDone(a) && !isFinalClearancePreMobDone(a)) {
+    return { ok: false, message: 'ต้องบันทึก Brief หรือกด «ไม่มี Brief» ก่อน' };
   }
   const enforceChecklist = shouldEnforceTravelChecklistForClearanceEdit(a, opts?.editingExisting);
   if (enforceChecklist && opts?.travelReady === false) {
@@ -363,7 +404,7 @@ export function canSaveFinalClearanceWorkStart(
     return { ok: false, message: 'รายการนี้ Unassign แล้ว — ไม่สามารถดำเนินการ Final clearance ต่อได้' };
   }
   if (!isFinalClearanceStep2Done(a)) {
-    return { ok: false, message: 'ต้องบันทึกวัน Mob (ขั้นที่ 4) ก่อนเริ่มวันทำงาน' };
+    return { ok: false, message: 'ต้องบันทึกวัน Mob (ขั้นที่ 5) ก่อนเริ่มวันทำงาน' };
   }
   if (isFinalClearanceStep3Done(a) && !opts?.editingExisting) {
     return { ok: false, message: 'เริ่มวันทำงานแล้ว — ใช้ปุ่มแก้ไขหากต้องการเปลี่ยนวันที่' };
@@ -380,13 +421,14 @@ export function canSaveFinalClearanceWorkStart(
 
 /**
  * ลำดับวันที่ Final Clearance:
- * - วันมอบหมาย (assigned) ≤ วัน Pre-Mob / Mob / เริ่มงาน ที่ใช้งานจริง
- * - ขั้น 3 (Pre-Mob) ต้องอยู่ก่อนขั้น 4 (Mob) — ห้ามวันเดียวกันหรือหลัง
- * - ขั้น 4 (Mob) ต้องอยู่ก่อนขั้น 5 (Start working) — ห้ามวันเดียวกันหรือหลัง
+ * - วันมอบหมาย (assigned) ≤ Brief / Pre-Mob / Mob / เริ่มงาน ที่ใช้งานจริง
+ * - ขั้น 3 (Brief) ก่อนขั้น 4 (Pre-Mob) ก่อนขั้น 5 (Mob) ก่อนขั้น 6 (Start working)
  * ข้ามขั้นที่ไม่มีวันที่ (skipped / ว่าง) จะไม่ตรวจคู่ที่ขาด
  */
 export function validateFinalClearanceDateOrder(opts: {
   assignedYmd?: string | null;
+  briefYmd?: string | null;
+  briefSkipped?: boolean;
   preMobYmd?: string | null;
   preMobSkipped?: boolean;
   mobYmd?: string | null;
@@ -395,15 +437,23 @@ export function validateFinalClearanceDateOrder(opts: {
 }): FinalClearanceGate {
   const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
   const assigned = (opts.assignedYmd || '').trim().slice(0, 10);
+  const brief = (opts.briefYmd || '').trim();
   const pre = (opts.preMobYmd || '').trim();
   const mob = (opts.mobYmd || '').trim();
   const work = (opts.workStartYmd || '').trim();
+  const briefActive = !opts.briefSkipped && isYmd(brief);
   const preActive = !opts.preMobSkipped && isYmd(pre);
   const mobActive = !opts.mobSkipped && isYmd(mob);
   const workActive = isYmd(work);
   const assignedActive = isYmd(assigned);
 
   if (assignedActive) {
+    if (briefActive && brief < assigned) {
+      return {
+        ok: false,
+        message: 'วัน Brief ต้องไม่ก่อนวันมอบหมาย (Assign)',
+      };
+    }
     if (preActive && pre < assigned) {
       return {
         ok: false,
@@ -424,16 +474,34 @@ export function validateFinalClearanceDateOrder(opts: {
     }
   }
 
+  if (briefActive && preActive && brief >= pre) {
+    return {
+      ok: false,
+      message: 'วัน Brief (ขั้น 3) ต้องอยู่ก่อนวัน Pre-Mob (ขั้น 4) — ห้ามวันเดียวกันหรือหลังกว่า',
+    };
+  }
+  if (briefActive && !preActive && mobActive && brief >= mob) {
+    return {
+      ok: false,
+      message: 'วัน Brief ต้องอยู่ก่อนวัน Mob — ห้ามวันเดียวกันหรือหลังกว่า',
+    };
+  }
+  if (briefActive && !preActive && !mobActive && workActive && brief >= work) {
+    return {
+      ok: false,
+      message: 'วัน Brief ต้องอยู่ก่อนวันเริ่มงาน — ห้ามวันเดียวกันหรือหลังกว่า',
+    };
+  }
   if (preActive && mobActive && pre >= mob) {
     return {
       ok: false,
-      message: 'วัน Pre-Mob (ขั้น 3) ต้องอยู่ก่อนวัน Mob (ขั้น 4) — ห้ามวันเดียวกันหรือหลังกว่า',
+      message: 'วัน Pre-Mob (ขั้น 4) ต้องอยู่ก่อนวัน Mob (ขั้น 5) — ห้ามวันเดียวกันหรือหลังกว่า',
     };
   }
   if (mobActive && workActive && mob >= work) {
     return {
       ok: false,
-      message: 'วัน Mob (ขั้น 4) ต้องอยู่ก่อนวันเริ่มงาน (ขั้น 5) — ห้ามวันเดียวกันหรือหลังกว่า',
+      message: 'วัน Mob (ขั้น 5) ต้องอยู่ก่อนวันเริ่มงาน (ขั้น 6) — ห้ามวันเดียวกันหรือหลังกว่า',
     };
   }
   if (preActive && !mobActive && workActive && pre >= work) {
@@ -459,10 +527,10 @@ export function canRevertFinalClearanceStep1(a: Assignment): FinalClearanceGate 
   if (!isFinalClearanceStep1Done(a)) {
     return { ok: false, message: 'ยังไม่ได้ยืนยันขั้นที่ 1' };
   }
-  if (isFinalClearanceStep2Done(a) || isFinalClearancePreMobDone(a)) {
+  if (isFinalClearanceStep2Done(a) || isFinalClearancePreMobDone(a) || isFinalClearanceBriefDone(a)) {
     return {
       ok: false,
-      message: 'แก้ขั้นพร้อมเดินทางไม่ได้เมื่อบันทึก Pre-Mob/Mob แล้ว',
+      message: 'แก้ขั้นพร้อมเดินทางไม่ได้เมื่อบันทึก Brief/Pre-Mob/Mob แล้ว',
     };
   }
   return { ok: true };

@@ -18,9 +18,12 @@ import { coerceToGregorianYmd } from '@/lib/date-thai';
 import {
   applyContractPayrollLaborOverlay,
   DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT,
+  readLaborCostFieldModesFromConfig,
+  resolveContractForPayrollLaborOverlay,
   type WorkerGlobalLaborContext,
   workerGlobalLaborToPayrollRestSchedule,
 } from '@/lib/payroll/worker-global-labor-policy';
+import { defaultRatePolicyFieldModes } from '@/lib/commercial/rate-policy-apply';
 import {
   resolveEffectivePayrollContractId,
   timesheetToLaborWorkMode,
@@ -46,6 +49,8 @@ export const DEFAULT_LUMP_SUM_WORKER_LABOR_CONTEXT: WorkerGlobalLaborContext = {
   },
   weeklyRestPattern: 'none',
   calendarHolidays: [],
+  costApplyMode: 'multiply',
+  costFieldModes: defaultRatePolicyFieldModes('multiply'),
 };
 
 export function isLumpSumWorker(
@@ -54,11 +59,27 @@ export function isLumpSumWorker(
   return worker?.payrollEngagementKind === 'LUMP_SUM';
 }
 
+/** @deprecated ไม่ล็อกการเปลี่ยนประเภทแล้ว — คงข้อความเดิมไว้เผื่ออ้างอิงประวัติ */
 export const LUMP_SUM_ENGAGEMENT_LOCKED_MESSAGE =
   'ไม่สามารถเปลี่ยนประเภทลูกจ้างได้ในขณะนี้ เพราะลูกจ้างยังอยู่ในรอบการทำงาน (มอบหมายงาน / ลงไซต์) และยังคำนวณค่าแรงแบบเดิมอยู่ — ให้คำนวณและจ่ายค่าแรงในระบบปัจจุบันให้สิ้นสุด และ Unassign / จบงานก่อน จึงจะเปลี่ยนระหว่างลูกจ้างบริษัทกับลูกจ้างแบบเหมาได้';
 
-/** เปลี่ยนประเภทได้เฉพาะเมื่อยังไม่ mob / ยังไม่ถูกมอบหมายลงงาน */
+/**
+ * คำเตือนเมื่อเปลี่ยนประเภทขณะยังมอบหมาย/ลงไซต์
+ * — เปลี่ยนได้ตอนแก้ไข; ผลมีตอน Generate/คำนวณงวด (ตารางคูณ+ใบหัก/สลิปตามประเภทที่เลือกและสัญญาที่ทำงาน)
+ */
+export const LUMP_SUM_ENGAGEMENT_MID_CYCLE_HINT =
+  'ลูกจ้างยังถูกมอบหมายหรือลงไซต์อยู่ — เปลี่ยนประเภทได้ และมีผลตอนคำนวณ/Generate งวดถัดไป (ตัวคูณและหัก ณ ที่จ่ายตามสัญญาที่ทำงาน) · งวดที่จ่าย/ล็อกแล้วไม่เปลี่ยนย้อนหลัง';
+
+/** เคยล็อกตอน ASSIGNED/ON_SITE — ตอนนี้ไม่บล็อกแล้ว (คืน false เสมอ) */
 export function workerPayrollEngagementChangeBlocked(
+  _worker?: Pick<Worker, 'id' | 'workerStatus'> | null,
+  _mobilizations?: Assignment[] | null,
+): boolean {
+  return false;
+}
+
+/** true เมื่อยังมอบหมาย/ลงไซต์ — ใช้โชว์คำเตือนเท่านั้น ไม่บล็อกแก้ */
+export function workerPayrollEngagementMidCycle(
   worker: Pick<Worker, 'id' | 'workerStatus'> | null | undefined,
   mobilizations: Assignment[] | null | undefined,
 ): boolean {
@@ -67,6 +88,14 @@ export function workerPayrollEngagementChangeBlocked(
   return job === 'ASSIGNED' || job === 'ON_SITE';
 }
 
+/**
+ * แสดง/พิมพ์จาก snapshot บนบรรทัดงวด (PAID/LOCKED)
+ * — ถ้ามีค่าบนบรรทัดแล้ว ใช้ค่านั้น
+ * — ถ้ายังไม่มี (legacy) ค่อยดูทะเบียนลูกจ้าง
+ *
+ * **อย่าใช้ตอน recalculate ก่อนจ่าย** — ใช้ `isLumpSumWorker(worker)` โดยตรง
+ * เพื่อให้ประเภทที่แก้ในทะเบียนมีผลทันที
+ */
 export function isLumpSumPayrollLine(
   line?: Pick<PayrollBatchLine, 'payrollEngagementKind'> | null,
   worker?: Pick<Worker, 'payrollEngagementKind'> | null,
@@ -122,11 +151,16 @@ export function payrollRestScheduleForTimesheet(
     timesheetToLaborWorkMode(timesheet, poWorkModeByPoId),
   );
   const contractId = resolveEffectivePayrollContractId(timesheet, contractLookup?.poContractById);
-  const contract =
+  const rawContract =
     contractId && contractLookup?.contractMap
       ? contractLookup.contractMap.get(contractId)
       : undefined;
-  return workerGlobalLaborToPayrollRestSchedule(applyContractPayrollLaborOverlay(contract, labor));
+  const contract = resolveContractForPayrollLaborOverlay(rawContract, contractLookup?.contractMap);
+  return workerGlobalLaborToPayrollRestSchedule(
+    applyContractPayrollLaborOverlay(contract, labor, {
+      payrollSide: isLumpSumWorker(worker) ? 'lump_sum' : 'company',
+    }),
+  );
 }
 
 function round2(n: number): number {
@@ -186,6 +220,7 @@ function laborFromPolicyConfig(
       calendarHolidays.push({ date, label });
     }
   }
+  const modes = readLaborCostFieldModesFromConfig(cfg);
   return {
     cost: {
       otAfterShift: num(o.otAfterShift, d.otAfterShift),
@@ -202,6 +237,8 @@ function laborFromPolicyConfig(
     },
     weeklyRestPattern,
     calendarHolidays,
+    costApplyMode: modes.costApplyMode,
+    costFieldModes: modes.costFieldModes,
   };
 }
 
@@ -222,6 +259,41 @@ export function lumpSumWithholdingRatePercentFromPolicy(
   return num(cfg.withholdingRatePercent, DEFAULT_LUMP_SUM_WHT_RATE_PERCENT);
 }
 
+/** อ่าน % หัก ณ ที่จ่ายเหมาจากตารางสัญญา — ไม่มีค่า → fallback */
+export function lumpSumWithholdingRatePercentFromContract(
+  contract: MainContract | undefined | null,
+  fallback: number = DEFAULT_LUMP_SUM_WHT_RATE_PERCENT,
+): number {
+  const v = contract?.rateMultiplierPolicy?.lumpSumWithholdingRatePercent;
+  if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return Math.min(100, v);
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : DEFAULT_LUMP_SUM_WHT_RATE_PERCENT;
+}
+
+/**
+ * เลือก % หักเหมาจากสัญญาที่ timesheet อ้างถึงมากที่สุดในงวด
+ * — ถ้าสัญญานั้นยังไม่ตั้งค่า ลองสัญญาอื่น แล้วค่อย fallback (HR เก่า / ค่าเริ่มต้น)
+ */
+export function resolveLumpSumWithholdingRateForTimesheets(
+  timesheets: Pick<DailyTimesheet, 'contractId' | 'purchaseOrderId' | 'poActiveBundleId'>[],
+  contractMap: Map<string, MainContract>,
+  poContractById?: Map<string, string>,
+  fallback: number = DEFAULT_LUMP_SUM_WHT_RATE_PERCENT,
+): number {
+  const counts = new Map<string, number>();
+  for (const ts of timesheets) {
+    const cid = resolveEffectivePayrollContractId(ts, poContractById);
+    if (!cid) continue;
+    counts.set(cid, (counts.get(cid) || 0) + 1);
+  }
+  const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  for (const [cid] of ordered) {
+    const c = contractMap.get(cid);
+    const v = c?.rateMultiplierPolicy?.lumpSumWithholdingRatePercent;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return Math.min(100, v);
+  }
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : DEFAULT_LUMP_SUM_WHT_RATE_PERCENT;
+}
+
 export async function fetchLumpSumWorkerLaborContextFromFirestore(
   db: Firestore,
 ): Promise<WorkerGlobalLaborContext> {
@@ -231,6 +303,7 @@ export async function fetchLumpSumWorkerLaborContextFromFirestore(
   return lumpSumLaborContextFromPolicy(rec);
 }
 
+/** Fallback เท่านั้น — ค่าจริงอยู่ที่ตารางเหมาบนสัญญาหลัก */
 export async function fetchLumpSumWithholdingRatePercentFromFirestore(db: Firestore): Promise<number> {
   const snap = await getDoc(doc(db, 'payroll_policies', HR_LUMP_SUM_WORKER_LABOR_POLICY_ID));
   if (!snap.exists()) return DEFAULT_LUMP_SUM_WHT_RATE_PERCENT;

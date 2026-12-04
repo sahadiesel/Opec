@@ -70,6 +70,8 @@ export function resolvePoActiveAutoDailySyncKind(a: Assignment, dateYmd: string)
   }
 
   /** SB ตามฟิลด์ mobilization ก่อนวันเริ่มงาน — ให้ตรงกับช่องที่ตารางรายเดือนเปิดอยู่แล้ว */
+  const brief = (a.mobBriefDate || '').trim().slice(0, 10);
+  const hasBrief = a.mobBriefSkipped !== true && /^\d{4}-\d{2}-\d{2}$/.test(brief);
   const preMob = (a.mobPreMobDate || '').trim().slice(0, 10);
   const hasPreMob = a.mobPreMobSkipped !== true && /^\d{4}-\d{2}-\d{2}$/.test(preMob);
   const mobStandby = (a.mobStandbyDate || '').trim().slice(0, 10);
@@ -78,9 +80,12 @@ export function resolvePoActiveAutoDailySyncKind(a: Assignment, dateYmd: string)
   const hasMobStart = /^\d{4}-\d{2}-\d{2}$/.test(mobStart);
 
   /**
-   * วัน Pre-Mob / Mob (M1) — บันทึกจาก Final clearance เท่านั้น
+   * วัน Brief / Pre-Mob / Mob (M1) — บันทึกจาก Final clearance เท่านั้น
    * ห้าม auto สร้าง W/SB ทับวันเดียวกับแถว clearance
    */
+  if (hasBrief && dateYmd === brief) {
+    return null;
+  }
   if (hasPreMob && dateYmd === preMob) {
     return null;
   }
@@ -88,9 +93,28 @@ export function resolvePoActiveAutoDailySyncKind(a: Assignment, dateYmd: string)
     return null;
   }
 
+  /** ช่องว่างหลัง Brief ก่อน Pre-Mob — เติม SB อัตโนมัติ */
+  if (hasBrief && hasPreMob && brief < preMob && dateYmd > brief && dateYmd < preMob) {
+    return 'standby_day';
+  }
+  /** ช่องว่างหลัง Brief ก่อน Mob (ข้าม Pre-Mob) */
+  if (
+    hasBrief &&
+    !hasPreMob &&
+    hasNaturalSb &&
+    brief < mobStandby &&
+    dateYmd > brief &&
+    dateYmd < mobStandby
+  ) {
+    return 'standby_day';
+  }
   /** ช่องว่างหลัง Pre-Mob ก่อนวัน Mob — เติม SB อัตโนมัติ (ให้แก้ในตารางได้ตั้งแต่ Premob) */
   if (hasPreMob && hasNaturalSb && preMob < mobStandby && dateYmd > preMob && dateYmd < mobStandby) {
     return 'standby_day';
+  }
+  /** มีแค่ Brief ยังไม่มี Pre-Mob/Mob — ยังไม่ auto วันหลัง Brief */
+  if (hasBrief && !hasPreMob && !hasNaturalSb && !hasMobStart) {
+    return null;
   }
   /** มีแค่ Pre-Mob ยังไม่มี Mob — ยังไม่ auto วันหลัง Premob (รอขั้น Mob / ลงมือ) */
   if (hasPreMob && !hasNaturalSb && !hasMobStart) {
@@ -137,6 +161,8 @@ export function computePoActiveAutoDailyRange(
   const today = thailandTodayYmd();
   const throughYmd = today;
 
+  const brief = ((a.mobBriefDate || '') as string).trim().slice(0, 10);
+  const hasBrief = a.mobBriefSkipped !== true && /^\d{4}-\d{2}-\d{2}$/.test(brief);
   const preMob = ((a.mobPreMobDate || '') as string).trim().slice(0, 10);
   const hasPreMob = a.mobPreMobSkipped !== true && /^\d{4}-\d{2}-\d{2}$/.test(preMob);
   const mobStandby = ((a.mobStandbyDate || '') as string).trim().slice(0, 10);
@@ -150,9 +176,10 @@ export function computePoActiveAutoDailyRange(
 
   let startRaw = '';
 
-  if (hasPreMob) {
-    /** ช่วงลงเวลาเริ่มที่ Pre-Mob — ช่องว่างถึง Mob เติม SB ใน sync */
-    startRaw = preMob;
+  if (hasBrief || hasPreMob) {
+    /** ช่วงลงเวลาเริ่มที่ Brief หรือ Pre-Mob — ช่องว่างถึง Mob เติม SB ใน sync */
+    startRaw = hasBrief ? brief : preMob;
+    if (hasBrief && hasPreMob && preMob < startRaw) startRaw = preMob;
     if (hasStandby && mobStandby < startRaw) startRaw = mobStandby;
     if (hasMobStart && mobStart < startRaw) startRaw = mobStart;
   } else if (hasStandby && hasMobStart && mobStandby < mobStart) {

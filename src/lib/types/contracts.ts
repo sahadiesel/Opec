@@ -234,6 +234,23 @@ export interface MainContract {
       travel: number;
     };
     /**
+     * ตัวคูณจ่ายลูกจ้างแบบเหมาค่าแรง (ตามสัญญานี้)
+     * — คนที่ payrollEngagementKind=LUMP_SUM และทำงานภายใต้สัญญาใช้ชุดนี้
+     */
+    costLumpSum?: {
+      otAfterShift: number;
+      holiday: number;
+      publicHoliday: number;
+      sunday: number;
+      sundayOt: number;
+      standby: number;
+      brief: number;
+      preMob: number;
+      mobilization: number;
+      demobilization: number;
+      travel: number;
+    };
+    /**
      * โหมดรายช่องฝั่ง Billing: multiply (×) | add (+) | fixed (F)
      */
     sellFieldModes?: Partial<
@@ -253,7 +270,7 @@ export interface MainContract {
       >
     >;
     /**
-     * โหมดรายช่องฝั่ง Payroll
+     * โหมดรายช่องฝั่ง Payroll เงินเดือน (ลูกจ้างบริษัท)
      */
     costFieldModes?: Partial<
       Record<
@@ -272,6 +289,29 @@ export interface MainContract {
       >
     >;
     /**
+     * โหมดรายช่องฝั่ง Payroll แบบเหมาค่าแรง
+     */
+    costLumpSumFieldModes?: Partial<
+      Record<
+        | 'otAfterShift'
+        | 'holiday'
+        | 'publicHoliday'
+        | 'sunday'
+        | 'sundayOt'
+        | 'standby'
+        | 'brief'
+        | 'preMob'
+        | 'mobilization'
+        | 'demobilization'
+        | 'travel',
+        'multiply' | 'add' | 'fixed'
+      >
+    >;
+    /**
+     * หัก ณ ที่จ่ายแบบเหมา (%) บนสัญญานี้ — ใช้เมื่อจ่ายลูกจ้าง LUMP_SUM ที่ทำงานภายใต้สัญญา
+     */
+    lumpSumWithholdingRatePercent?: number;
+    /**
      * @deprecated ใช้ sellFieldModes — fallback เมื่อยังไม่มีโหมดรายช่อง
      */
     sellApplyMode?: 'multiply' | 'add' | 'fixed';
@@ -279,6 +319,10 @@ export interface MainContract {
      * @deprecated ใช้ costFieldModes — fallback เมื่อยังไม่มีโหมดรายช่อง
      */
     costApplyMode?: 'multiply' | 'add' | 'fixed';
+    /**
+     * @deprecated ใช้ costLumpSumFieldModes
+     */
+    costLumpSumApplyMode?: 'multiply' | 'add' | 'fixed';
   };
   /** วันหยุดร่วมทั้งสัญญา (ทุกตำแหน่งใช้ชุดเดียวกัน) — ฝั่งวางบิล */
   contractSellWeeklyRestPattern?: 'none' | 'sat_sun' | 'sunday_only';
@@ -520,6 +564,7 @@ export type RateConditionEventType =
   | 'standby_day' 
   | 'mobilization_day' 
   | 'demobilization_day' 
+  | 'brief_day'
   | 'training_day' 
   | 'sick_leave_paid' 
   | 'vacation_paid' 

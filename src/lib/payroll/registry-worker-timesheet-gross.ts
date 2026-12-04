@@ -5,23 +5,35 @@
  * คนเดียวหลายสัญญาในเดือนเดียว: แต่ละใบใช้ contractId / PO ของตัวเอง → อัตราตามสัญญานั้น
  */
 import type { DailyTimesheet, JobMode, MainContract, Position, Worker, PositionRate, PositionRateMatrix } from '@/lib/types';
-import { computeWorkDayCostFromPackage, computeStandbyDayCostFromPackage, isPayrollCostStandbyPackageEvent } from '@/lib/payroll/package-labor-cost';
+import {
+  computeWorkDayCostFromPackage,
+  computeStandbyDayCostFromPackage,
+  isPayrollCostStandbyPackageEvent,
+  resolvePayrollRestDay,
+  type PayrollRestDaySchedule,
+} from '@/lib/payroll/package-labor-cost';
 import {
   resolveBaseCostForPayrollTimesheet,
   resolveEffectivePayrollContractId,
   timesheetToLaborWorkMode,
 } from '@/lib/payroll/timesheet-labor-base-cost';
 import { resolveMatrixCostRate, resolveOffshoreHourlyDivisor } from '@/lib/commercial/position-rate-matrix';
-import { resolveRatePolicyFieldMode } from '@/lib/commercial/rate-policy-apply';
+import {
+  applyRatePolicyToAmount,
+  resolveRatePolicyFieldMode,
+} from '@/lib/commercial/rate-policy-apply';
 import {
   applyContractPayrollLaborOverlay,
+  resolveContractForPayrollLaborOverlay,
   type WorkerGlobalLaborContext,
   workerGlobalLaborToPayrollRestSchedule,
 } from '@/lib/payroll/worker-global-labor-policy';
+import { isLumpSumWorker } from '@/lib/payroll/lump-sum-worker';
 import {
   mobDayChargeKindToEventType,
   resolveTimesheetPayrollCharge,
 } from '@/lib/ops/mob-day-charge';
+import { coerceToGregorianYmd } from '@/lib/date-thai';
 
 type GlobalCostMultiplierPolicy = {
   otAfterShift?: number;
@@ -54,6 +66,23 @@ export const DEFAULT_REGISTRY_EVENT_MULTIPLIER_POLICY: GlobalCostMultiplierPolic
 
 function workerLaborCostPolicy(ctx: WorkerGlobalLaborContext): GlobalCostMultiplierPolicy {
   return ctx.cost;
+}
+
+/**
+ * Brief / Mob / SB / Demob — หลังคิดยอดตามช่องนั้นแล้ว
+ * ถ้าวันนั้นเป็นนักขัตฤกษ์หรือวันอาทิตย์ตามปฏิทินสัญญา ให้ใช้ช่อง Publ / Sunday (×/+/F) ทับ/บวก/คูณต่อ
+ * (work_day ทำใน computeWorkDayCostFromPackage อยู่แล้ว — ห้ามซ้อน)
+ */
+function applyRestDayPolicyToEventGross(
+  gross: number,
+  dateStr: string,
+  schedule: PayrollRestDaySchedule,
+): number {
+  const rest = resolvePayrollRestDay(dateStr, schedule);
+  if (!rest.active) return gross;
+  const factor =
+    rest.kind === 'public_holiday' ? rest.publicHolidayWrap : rest.weeklyNormalMult;
+  return applyRatePolicyToAmount(gross, Number(factor ?? 1), rest.applyMode);
 }
 
 /**
@@ -166,35 +195,48 @@ export function computeRegistryWorkerTimesheetGross(
 ): RegistryWorkerTimesheetGrossResult {
   const payrollCharge = resolveTimesheetPayrollCharge(ts);
 
-  const payTs: DailyTimesheet = {
-    ...ts,
-    eventType: mobDayChargeKindToEventType(payrollCharge.kind),
-    normalHours:
-      payrollCharge.kind === 'M1' || payrollCharge.kind === 'D1'
-        ? Number(ts.normalHours) || 0
-        : Math.max(0, Number(payrollCharge.hours ?? ts.normalHours ?? 8)),
-    ...(payrollCharge.kind === 'STANDBY'
-      ? { standbyUnits: Math.max(1, Number(ts.standbyUnits ?? 1)) }
-      : {}),
-    ...(payrollCharge.kind === 'M1' ? { mobUnits: Math.max(1, Number(ts.mobUnits ?? 1)) } : {}),
-    ...(payrollCharge.kind === 'D1' ? { demobUnits: Math.max(1, Number(ts.demobUnits ?? 1)) } : {}),
-  };
+  /** brief_day ใช้ตัวคูณ brief — ห้าม remap charge WORKING → work_day */
+  const payTs: DailyTimesheet =
+    ts.eventType === 'brief_day'
+      ? {
+          ...ts,
+          normalHours: Math.max(0, Number(ts.normalHours ?? 8)),
+        }
+      : {
+          ...ts,
+          eventType: mobDayChargeKindToEventType(payrollCharge.kind),
+          normalHours:
+            payrollCharge.kind === 'M1' || payrollCharge.kind === 'D1'
+              ? Number(ts.normalHours) || 0
+              : Math.max(0, Number(payrollCharge.hours ?? ts.normalHours ?? 8)),
+          ...(payrollCharge.kind === 'STANDBY'
+            ? { standbyUnits: Math.max(1, Number(ts.standbyUnits ?? 1)) }
+            : {}),
+          ...(payrollCharge.kind === 'M1' ? { mobUnits: Math.max(1, Number(ts.mobUnits ?? 1)) } : {}),
+          ...(payrollCharge.kind === 'D1' ? { demobUnits: Math.max(1, Number(ts.demobUnits ?? 1)) } : {}),
+        };
 
   const payrollContractId = resolveEffectivePayrollContractId(payTs, input.poContractById);
-  const mainContract = payrollContractId ? input.contractMap.get(payrollContractId) : undefined;
+  const rawContract = payrollContractId ? input.contractMap.get(payrollContractId) : undefined;
+  const mainContract = resolveContractForPayrollLaborOverlay(rawContract, input.contractMap);
+  /** วันที่ ค.ศ. — กันปี พ.ศ. / ISO ทำให้วันอาทิตย์ไม่ถูกจับ */
+  const payDateYmd = coerceToGregorianYmd(payTs.date) || String(payTs.date || '').slice(0, 10);
+  const payTsDated: DailyTimesheet = payDateYmd && payDateYmd !== payTs.date
+    ? { ...payTs, date: payDateYmd }
+    : payTs;
 
-  const positionId = (payTs.positionId || input.linePosition?.id || '').trim();
+  const positionId = (payTsDated.positionId || input.linePosition?.id || '').trim();
   const contractPositionRate = mainContract?.positionRates?.find(
     (r) => r.positionId === positionId && r.active !== false
   );
-  const mode = timesheetToLaborWorkMode(payTs, input.poWorkModeByPoId);
+  const mode = timesheetToLaborWorkMode(payTsDated, input.poWorkModeByPoId);
 
   const { baseCost, fromPositionModel } = resolveBaseCostForPayrollTimesheet({
     worker: input.worker,
     linePosition: input.linePosition,
     poLine: input.poLine,
-    timesheet: payTs,
-    mainContract,
+    timesheet: payTsDated,
+    mainContract: rawContract ?? mainContract,
     poContractById: input.poContractById,
     poWorkModeByPoId: input.poWorkModeByPoId,
   });
@@ -218,31 +260,48 @@ export function computeRegistryWorkerTimesheetGross(
     };
   }
 
-  const laborForContract = applyContractPayrollLaborOverlay(mainContract, input.workerGlobalLabor);
+  const laborForContract = applyContractPayrollLaborOverlay(mainContract, input.workerGlobalLabor, {
+    payrollSide: isLumpSumWorker(input.worker) ? 'lump_sum' : 'company',
+  });
   const policy = workerLaborCostPolicy(laborForContract);
   const payrollRestSchedule = workerGlobalLaborToPayrollRestSchedule(laborForContract);
   const costApplyMode = laborForContract.costApplyMode;
   const fieldModes = laborForContract.costFieldModes;
 
   const poLine = input.poLine;
-  const statedHours = poLine.normalWorkHoursSnapshot === 12 ? 12 : 8;
+  const statedHours = Number(poLine.normalWorkHoursSnapshot) === 12 ? 12 : 8;
   const costOt = poLine.costOtRulesSnapshot as { afterShift?: number } | undefined;
+  /** ตัวคูณ OT จากตารางสัญญา (เงินเดือน/เหมา) มาก่อน — PO snapshot เป็น fallback */
+  const policyOt = Number(policy.otAfterShift);
   const otMult =
+    (Number.isFinite(policyOt) && policyOt > 0 ? policyOt : 0) ||
     Number(costOt?.afterShift) ||
-    Number(policy.otAfterShift) ||
     1.5;
 
-  if (isPayrollCostStandbyPackageEvent(payTs.eventType) && baseCost > 0) {
+  /** Brief — ใช้โหมด × / + / F ตามสัญญา (เช่น F 500 = 500 บาท ไม่ใช่ฐาน×500) */
+  if (payTsDated.eventType === 'brief_day') {
+    const briefMode = resolveRatePolicyFieldMode(fieldModes, 'brief', costApplyMode);
+    const baseGross = applyRatePolicyToAmount(baseCost, Number(policy.brief ?? 1), briefMode);
+    const gross = applyRestDayPolicyToEventGross(baseGross, payTsDated.date, payrollRestSchedule);
+    return {
+      gross,
+      usedPackageLaborCost: false,
+      usedPolicyFallback: true,
+      fromPositionModel,
+    };
+  }
+
+  if (isPayrollCostStandbyPackageEvent(payTsDated.eventType) && baseCost > 0) {
     const standbyCostMultiplier = resolveStandbyLikeCostMultiplier({
-      eventType: payTs.eventType,
+      eventType: payTsDated.eventType,
       mode,
       contractPositionRate,
       policyStandby: Number(policy.standby ?? 0.5),
     });
     const packageFieldKey =
-      payTs.eventType === 'mobilization_day'
+      payTsDated.eventType === 'mobilization_day'
         ? 'mobilization'
-        : payTs.eventType === 'demobilization_day'
+        : payTsDated.eventType === 'demobilization_day'
           ? 'demobilization'
           : 'standby';
     const packageFieldMode = resolveRatePolicyFieldMode(
@@ -250,23 +309,41 @@ export function computeRegistryWorkerTimesheetGross(
       packageFieldKey,
       costApplyMode,
     );
+    /**
+     * โหมด × (multiply): ใช้สัดส่วน SB/matrix ตามสูตรล็อก (standbyCostMultiplier)
+     * โหมด + / F: ใช้ค่าในช่อง Standby / Mob / Demob ของตารางสัญญาโดยตรง
+     */
+    const fieldRaw = Number(
+      packageFieldKey === 'mobilization'
+        ? policy.mobilization
+        : packageFieldKey === 'demobilization'
+          ? policy.demobilization
+          : policy.standby,
+    );
+    const rateFactor =
+      packageFieldMode === 'multiply'
+        ? standbyCostMultiplier
+        : Number.isFinite(fieldRaw)
+          ? fieldRaw
+          : standbyCostMultiplier;
     const oneUnit = computeStandbyDayCostFromPackage({
-      timesheet: payTs,
+      timesheet: payTsDated,
       costPackagePerDay: baseCost,
       statedHours,
       otAfterShiftMultiplier: otMult,
-      standbyCostMultiplier,
-      eventType: payTs.eventType,
+      standbyCostMultiplier: rateFactor,
+      eventType: payTsDated.eventType,
       applyMode: packageFieldMode,
     });
     /** M1/D1: คูณจำนวนเที่ยว — SB ใช้ standbyUnits ในสูตรชม.อยู่แล้ว */
     let tripUnits = 1;
-    if (payTs.eventType === 'mobilization_day') {
-      tripUnits = Math.max(1, Number(payTs.mobUnits ?? 1));
-    } else if (payTs.eventType === 'demobilization_day') {
-      tripUnits = Math.max(1, Number(payTs.demobUnits ?? 1));
+    if (payTsDated.eventType === 'mobilization_day') {
+      tripUnits = Math.max(1, Number(payTsDated.mobUnits ?? 1));
+    } else if (payTsDated.eventType === 'demobilization_day') {
+      tripUnits = Math.max(1, Number(payTsDated.demobUnits ?? 1));
     }
-    const gross = Math.round(oneUnit * tripUnits * 100) / 100;
+    const baseGross = Math.round(oneUnit * tripUnits * 100) / 100;
+    const gross = applyRestDayPolicyToEventGross(baseGross, payTsDated.date, payrollRestSchedule);
     return {
       gross,
       usedPackageLaborCost: true,
@@ -275,10 +352,10 @@ export function computeRegistryWorkerTimesheetGross(
     };
   }
 
-  const useWorkDayPackage = payTs.eventType === 'work_day' && baseCost > 0;
+  const useWorkDayPackage = payTsDated.eventType === 'work_day' && baseCost > 0;
   if (useWorkDayPackage) {
     const pkg = computeWorkDayCostFromPackage({
-      timesheet: payTs,
+      timesheet: payTsDated,
       costPackagePerDay: baseCost,
       statedHours,
       otAfterShiftMultiplier: otMult,
@@ -298,7 +375,7 @@ export function computeRegistryWorkerTimesheetGross(
     };
   }
 
-  const fallbackCost = resolvePolicyFallbackCost(payTs, baseCost, policy);
+  const fallbackCost = resolvePolicyFallbackCost(payTsDated, baseCost, policy);
   if (fallbackCost > 0) {
     return {
       gross: fallbackCost,

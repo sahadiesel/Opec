@@ -17,10 +17,9 @@ import {
   CreditCard,
   Printer,
   FileSpreadsheet,
+  Trash2,
   XCircle,
 } from 'lucide-react';
-import { PayslipDialog } from '@/components/payroll/payslip-dialog';
-import { WorkerPayrollWhtSingleDialog } from '@/components/payroll/worker-payroll-wht-single-dialog';
 import { WorkerPayrollWhtBatchDialog } from '@/components/payroll/worker-payroll-wht-batch-dialog';
 import { useNormalBatchesAndLines } from '@/hooks/use-normal-batches-and-lines';
 import { usePoPartyLabels } from '@/hooks/use-po-party-labels';
@@ -53,7 +52,7 @@ import {
   canConfirmWorkerPayrollPaid,
   canCreate,
   canExecuteBankCashbookPayments,
-  canGeneratePayslips,
+  canRemoveWorkerLineFromPayrollBatch,
   canView,
   isMatrixControlledRole,
 } from '@/lib/permissions';
@@ -135,8 +134,11 @@ export function PayrollBatchDetailView({
   const [confirmLineIds, setConfirmLineIds] = useState<Set<string>>(() => new Set());
   const [payoutBankId, setPayoutBankId] = useState('');
   const [payoutActionBusy, setPayoutActionBusy] = useState(false);
+  const [removeLineTarget, setRemoveLineTarget] = useState<PayrollBatchLine | null>(null);
+  const [removeLineBusy, setRemoveLineBusy] = useState(false);
   const ensuredTimesheetLockBatchIdRef = useRef<string | null>(null);
   const canEditBatch = payrollPerm('payroll_worker', 'edit_batch');
+  const canRemoveBatchLine = canRemoveWorkerLineFromPayrollBatch(currentUser as User);
   /** อนุมัติยอดหลัง HR_REVIEWED — เฉพาะผู้จัดการ (ไม่ใช่ payroll_officer) */
   const canManagerApproveWorkerBatch = canApproveWorkerPayrollBatchAsManager(currentUser as User);
   const canOpenPayrollApprovalCenter = canViewHrApprovalSubsection(
@@ -569,6 +571,32 @@ export function PayrollBatchDetailView({
     }
   }, [firestore, batch, currentUser, toast]);
 
+  const batchAllowsRemoveLine =
+    !!batch && (batch.status === 'GENERATED' || batch.status === 'HR_REVIEWED');
+  const showRemoveLineAction = canRemoveBatchLine && batchAllowsRemoveLine && shell !== 'accounting';
+
+  const handleRemoveWorkerLine = useCallback(async () => {
+    if (!firestore || !batch || !currentUser || !removeLineTarget) return;
+    setRemoveLineBusy(true);
+    try {
+      const svc = new PayrollService(firestore);
+      await svc.removeWorkerLineFromPayrollBatch(batch.id, removeLineTarget.id, currentUser as User);
+      toast({
+        title: 'ลบออกจากงวดแล้ว',
+        description: `${removeLineTarget.workerNameSnapshot || removeLineTarget.workerId} — ปลดล็อกใบงานแล้ว สามารถดึงคำนวณเข้า batch ใหม่ได้`,
+      });
+      setRemoveLineTarget(null);
+    } catch (e) {
+      toast({
+        variant: 'destructive',
+        title: 'ลบออกจากงวดไม่สำเร็จ',
+        description: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setRemoveLineBusy(false);
+    }
+  }, [firestore, batch, currentUser, removeLineTarget, toast]);
+
   const handleConfirmPaid = useCallback(async () => {
     if (!firestore || !batch || !currentUser) return;
     const bankId = payoutBankId.trim();
@@ -676,7 +704,6 @@ export function PayrollBatchDetailView({
   }
 
   const isLocked = batch.status === 'LOCKED' || batch.status === 'PAID';
-  const canGenerateWorkerPayslips = canGeneratePayslips(currentUser, batch.status);
   const canBankCheckCsv = ['FINANCE_PREPARED', 'PAYMENT_EXPORTED', 'PAID', 'LOCKED'].includes(batch.status);
 
   const canWhtPreview =
@@ -1095,6 +1122,46 @@ export function PayrollBatchDetailView({
         </AlertDialog>
 
         <AlertDialog
+          open={!!removeLineTarget}
+          onOpenChange={(open) => {
+            if (!open && !removeLineBusy) setRemoveLineTarget(null);
+          }}
+        >
+          <AlertDialogContent className="max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>ลบออกจากงวดนี้?</AlertDialogTitle>
+              <AlertDialogDescription>
+                ลบ{' '}
+                <span className="font-semibold text-foreground">
+                  {removeLineTarget?.workerNameSnapshot || removeLineTarget?.workerId || '—'}
+                </span>{' '}
+                ออกจาก batch นี้ ระบบจะปลดล็อกใบงานที่เกี่ยวข้อง เพื่อให้ดึงคำนวณเข้างวดจ่ายได้อีกครั้ง
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={removeLineBusy}>ยกเลิก</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={removeLineBusy}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void handleRemoveWorkerLine();
+                }}
+              >
+                {removeLineBusy ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    กำลังลบ…
+                  </>
+                ) : (
+                  'ลบออกจากงวด'
+                )}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <AlertDialog
           open={rejectPaidOpen}
           onOpenChange={(open) => {
             if (rejectBusy) return;
@@ -1181,16 +1248,13 @@ export function PayrollBatchDetailView({
                       <TableHead className="w-[92px] text-right tabular-nums align-middle">Gross</TableHead>
                       <TableHead className="w-[96px] text-right tabular-nums align-middle">Deductions</TableHead>
                       <TableHead className="w-[100px] text-right font-bold tabular-nums align-middle">Net Amount</TableHead>
-                      <TableHead className="w-[88px] text-center align-middle px-1">ใบหักฯ</TableHead>
-                      <TableHead className="w-[76px] text-right align-middle pr-2">สลิป</TableHead>
-                      <TableHead className="w-11 pr-5 text-right align-middle">
-                        <span className="sr-only">รายละเอียด</span>
+                      <TableHead className={`${showRemoveLineAction ? 'w-[88px]' : 'w-11'} pr-5 text-right align-middle`}>
+                        <span className="sr-only">การกระทำ</span>
                       </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {companyPayrollLines.map((line) => {
-                      const periodLabel = period?.label || batch.payrollPeriodId;
                       const slipModel = slipByLineId.get(line.id) ?? null;
                       return (
                       <TableRow key={line.id} className="hover:bg-muted/10">
@@ -1272,52 +1336,45 @@ export function PayrollBatchDetailView({
                         <TableCell className="text-right font-black text-primary tabular-nums align-middle py-[0.6rem] text-sm">
                           ฿{safeNum(slipModel?.netPay ?? line.netAmount).toLocaleString()}
                         </TableCell>
-                        <TableCell className="text-center align-middle py-[0.6rem] px-1">
-                          <WorkerPayrollWhtSingleDialog
-                            firestore={firestore}
-                            batch={batch}
-                            line={line}
-                            periodLabel={periodLabel}
-                            companyProfile={companyProfileForWht ?? null}
-                            currentUser={currentUser as User}
-                            disabled={!canWhtPreview}
-                            disabledTitle={whtDisabledReason}
-                          />
-                        </TableCell>
-                        <TableCell className="text-right align-middle py-[0.6rem] pr-2">
-                          {canGenerateWorkerPayslips && slipModel ? (
-                            <PayslipDialog model={slipModel} />
-                          ) : canGenerateWorkerPayslips && !slipModel ? (
-                            <Badge variant="destructive" className="text-[9px] whitespace-nowrap" title="สร้างสลิปไม่สำเร็จ">
-                              สลิป error
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-[9px] whitespace-nowrap">
-                              รอเตรียม/อนุมัติ
-                            </Badge>
-                          )}
-                        </TableCell>
                         <TableCell className="text-right align-middle py-[0.6rem] pr-3">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild title="รายละเอียดรายคน · รายวัน · ปรับยอด">
-                            <Link href={`/payroll/batches/${id}/workers/${line.workerId}`}>
-                              <ChevronRight className="h-5 w-5" />
-                            </Link>
-                          </Button>
+                          <div className="inline-flex items-center justify-end gap-0.5">
+                            {showRemoveLineAction ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                                title="ลบออกจากงวดนี้ — คืนใบงานให้ดึงคำนวณใหม่"
+                                disabled={removeLineBusy}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setRemoveLineTarget(line);
+                                }}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            ) : null}
+                            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild title="รายละเอียดรายคน · รายวัน · ปรับยอด">
+                              <Link href={`/payroll/batches/${id}/workers/${line.workerId}`}>
+                                <ChevronRight className="h-5 w-5" />
+                              </Link>
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );})}
                     {lumpSumPayrollLines.length > 0 ? (
                       <TableRow className="bg-amber-50/80 hover:bg-amber-50/80 dark:bg-amber-950/20">
                         <TableCell
-                          colSpan={showAccountingConfirm ? 11 : 10}
+                          colSpan={showAccountingConfirm ? 9 : 8}
                           className="py-2 pl-6 text-xs font-semibold text-amber-900 dark:text-amber-100"
                         >
-                          ลูกจ้างแบบเหมา — สลิปการทำงาน (ไม่ใช่สลิปเงินเดือน) · หัก ณ ที่จ่าย 50ทวิ 3% ไม่หัก ปสง./ภงด.1
+                          ลูกจ้างแบบเหมา — สลิปการทำงาน (ไม่ใช่สลิปเงินเดือน) · หัก ณ ที่จ่าย 50ทวิ ตามสัญญา ไม่หัก ปสง./ภงด.1
                         </TableCell>
                       </TableRow>
                     ) : null}
                     {lumpSumPayrollLines.map((line) => {
-                      const periodLabel = period?.label || batch.payrollPeriodId;
                       const slipModel = slipByLineId.get(line.id) ?? null;
                       return (
                       <TableRow key={line.id} className="hover:bg-muted/10">
@@ -1397,44 +1454,38 @@ export function PayrollBatchDetailView({
                         <TableCell className="text-right font-black text-primary tabular-nums align-middle py-[0.6rem] text-sm">
                           ฿{safeNum(slipModel?.netPay ?? line.netAmount).toLocaleString()}
                         </TableCell>
-                        <TableCell className="text-center align-middle py-[0.6rem] px-1">
-                          <WorkerPayrollWhtSingleDialog
-                            firestore={firestore}
-                            batch={batch}
-                            line={line}
-                            periodLabel={periodLabel}
-                            companyProfile={companyProfileForWht ?? null}
-                            currentUser={currentUser as User}
-                            disabled={!canWhtPreview}
-                            disabledTitle={whtDisabledReason}
-                          />
-                        </TableCell>
-                        <TableCell className="text-right align-middle py-[0.6rem] pr-2">
-                          {canGenerateWorkerPayslips && slipModel ? (
-                            <PayslipDialog model={slipModel} title="สลิปการทำงาน" />
-                          ) : canGenerateWorkerPayslips && !slipModel ? (
-                            <Badge variant="destructive" className="text-[9px] whitespace-nowrap" title="สร้างสลิปไม่สำเร็จ">
-                              สลิป error
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-[9px] whitespace-nowrap">
-                              รอเตรียม/อนุมัติ
-                            </Badge>
-                          )}
-                        </TableCell>
                         <TableCell className="text-right align-middle py-[0.6rem] pr-3">
-                          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild title="รายละเอียดรายคน · รายวัน · ปรับยอด">
-                            <Link href={`/payroll/batches/${id}/workers/${line.workerId}`}>
-                              <ChevronRight className="h-5 w-5" />
-                            </Link>
-                          </Button>
+                          <div className="inline-flex items-center justify-end gap-0.5">
+                            {showRemoveLineAction ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
+                                title="ลบออกจากงวดนี้ — คืนใบงานให้ดึงคำนวณใหม่"
+                                disabled={removeLineBusy}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setRemoveLineTarget(line);
+                                }}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            ) : null}
+                            <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" asChild title="รายละเอียดรายคน · รายวัน · ปรับยอด">
+                              <Link href={`/payroll/batches/${id}/workers/${line.workerId}`}>
+                                <ChevronRight className="h-5 w-5" />
+                              </Link>
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );})}
                     {linesSorted.length === 0 && !isLinesLoading && (
                       <TableRow>
                         <TableCell
-                          colSpan={showAccountingConfirm ? 10 : 9}
+                          colSpan={showAccountingConfirm ? 9 : 8}
                           className="text-center py-20 text-muted-foreground italic"
                         >
                           No settlement lines found in this batch.
@@ -1471,13 +1522,38 @@ export function PayrollBatchDetailView({
               <Card>
                 <CardHeader><CardTitle>Attribution</CardTitle></CardHeader>
                 <CardContent className="space-y-4">
-                  <div className="flex justify-between text-sm border-b pb-2">
-                    <span className="text-muted-foreground">Generated By:</span>
-                    <span className="font-bold">{batch.createdBy}</span>
+                  <div className="flex justify-between gap-3 text-sm border-b pb-2">
+                    <span className="text-muted-foreground shrink-0">Generated By:</span>
+                    <span className="font-bold text-right">
+                      {batch.createdBy || '—'}
+                      {batch.createdAt ? (
+                        <span className="ml-2 font-medium text-muted-foreground">
+                          {formatDateTimeThaiBE(batch.createdAt)}
+                        </span>
+                      ) : null}
+                    </span>
                   </div>
-                  <div className="flex justify-between text-sm border-b pb-2">
-                    <span className="text-muted-foreground">Generated At:</span>
-                    <span className="font-bold">{formatDateTimeThaiBE(batch.createdAt)}</span>
+                  <div className="flex justify-between gap-3 text-sm border-b pb-2">
+                    <span className="text-muted-foreground shrink-0">Approved By:</span>
+                    <span className="font-bold text-right">
+                      {batch.hrApprovedBy || '—'}
+                      {batch.hrApprovedAt ? (
+                        <span className="ml-2 font-medium text-muted-foreground">
+                          {formatDateTimeThaiBE(batch.hrApprovedAt)}
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3 text-sm border-b pb-2">
+                    <span className="text-muted-foreground shrink-0">Payment By:</span>
+                    <span className="font-bold text-right">
+                      {batch.financeApprovedBy || '—'}
+                      {batch.financeApprovedAt || batch.paidAt ? (
+                        <span className="ml-2 font-medium text-muted-foreground">
+                          {formatDateTimeThaiBE(batch.financeApprovedAt ?? batch.paidAt)}
+                        </span>
+                      ) : null}
+                    </span>
                   </div>
                 </CardContent>
               </Card>

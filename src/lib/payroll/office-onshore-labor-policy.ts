@@ -9,10 +9,12 @@ import { HR_OFFICE_ONSHORE_LABOR_POLICY_ID, HR_WORKER_GLOBAL_LABOR_POLICY_ID } f
 import { DEFAULT_MONTHLY_WORK_NORM, type MonthlyWorkNormPolicyConfig } from '@/lib/hr/monthly-work-norm-policy';
 import {
   DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT,
+  readLaborCostFieldModesFromConfig,
   type WorkerGlobalLaborContext,
   type WorkerGlobalLaborCostMultipliers,
   workerGlobalLaborContextFromPolicy,
 } from '@/lib/payroll/worker-global-labor-policy';
+import { defaultRatePolicyFieldModes, type RatePolicyFieldModes } from '@/lib/commercial/rate-policy-apply';
 import { coerceToGregorianYmd } from '@/lib/date-thai';
 
 export type OfficeHolidayMultipliers = {
@@ -26,6 +28,7 @@ export type OfficeOnshoreLaborContext = {
   calendarHolidays: CalendarHolidayEntry[];
   office: OfficeHolidayMultipliers;
   workerCost: WorkerGlobalLaborCostMultipliers;
+  costFieldModes?: RatePolicyFieldModes;
 };
 
 export const DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT: OfficeOnshoreLaborContext = {
@@ -37,6 +40,7 @@ export const DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT: OfficeOnshoreLaborContext = {
     holidayOt: DEFAULT_MONTHLY_WORK_NORM.officeHolidayOvertimeMultiplier ?? 1.5,
   },
   workerCost: { ...DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT.cost },
+  costFieldModes: defaultRatePolicyFieldModes('multiply'),
 };
 
 function num(v: unknown, fallback: number): number {
@@ -119,6 +123,7 @@ export function officeOnshoreLaborContextFromPolicy(
     ? (cfg.officeMultipliers as Record<string, unknown>)
     : {};
   const d = DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT.office;
+  const modes = readLaborCostFieldModesFromConfig(cfg);
   return {
     weeklyRestPattern: readWeekly(cfg),
     calendarHolidays: readHolidays(cfg),
@@ -128,6 +133,7 @@ export function officeOnshoreLaborContextFromPolicy(
       holidayOt: num(om.holidayOt, d.holidayOt),
     },
     workerCost: readWorkerCost(cfg),
+    costFieldModes: modes.costFieldModes,
   };
 }
 
@@ -138,6 +144,8 @@ export function onshoreWorkerLaborContextFromOfficeOnshore(
     cost: { ...ctx.workerCost },
     weeklyRestPattern: ctx.weeklyRestPattern,
     calendarHolidays: ctx.calendarHolidays,
+    costApplyMode: 'multiply',
+    costFieldModes: ctx.costFieldModes ?? defaultRatePolicyFieldModes('multiply'),
   };
 }
 
@@ -189,5 +197,6 @@ export async function fetchOfficeOnshoreLaborContextFromFirestore(
     weeklyRestPattern: seeded.weeklyRestPattern,
     calendarHolidays: seeded.calendarHolidays,
     workerCost: { ...seeded.cost },
+    costFieldModes: seeded.costFieldModes ?? defaultRatePolicyFieldModes('multiply'),
   };
 }

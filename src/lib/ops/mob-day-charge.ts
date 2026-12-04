@@ -249,7 +249,7 @@ export function resolveTimesheetBillingCharge(
       );
     }
   }
-  if (ts.eventType === 'work_day') {
+  if (ts.eventType === 'work_day' || ts.eventType === 'brief_day') {
     const h = Number(ts.normalHours);
     return { kind: 'WORKING', hours: Number.isFinite(h) && h > 0 ? h : pkg };
   }
@@ -348,7 +348,7 @@ export function resolveTimesheetPayrollCharge(
       );
     }
   }
-  if (ts.eventType === 'work_day') {
+  if (ts.eventType === 'work_day' || ts.eventType === 'brief_day') {
     const h = Number(ts.normalHours);
     return { kind: 'WORKING', hours: Number.isFinite(h) && h > 0 ? h : pkg };
   }

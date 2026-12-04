@@ -23,7 +23,7 @@ import {
   applyContractPayrollLaborOverlay,
   workerGlobalLaborToPayrollRestSchedule,
 } from '@/lib/payroll/worker-global-labor-policy';
-import { laborContextForWorker } from '@/lib/payroll/lump-sum-worker';
+import { isLumpSumWorker, laborContextForWorker } from '@/lib/payroll/lump-sum-worker';
 import { applyLaborCostEpochToWorkerForDate } from '@/lib/payroll/remob-position-for-payroll';
 import { resolveFrozenTimesheetGrossAmount } from '@/lib/payroll/prior-paid-timesheet-gross';
 import { resolveOffshoreHourlyDivisor } from '@/lib/commercial/position-rate-matrix';
@@ -413,10 +413,12 @@ function workDayPartsForTimesheet(
       deps.onshoreLabor,
       timesheetToLaborWorkMode(ts, deps.poWorkModeByPoId),
     ),
+    { payrollSide: isLumpSumWorker(wkLive) ? 'lump_sum' : 'company' },
   );
+  const policyOt = Number(laborCtx.cost.otAfterShift);
   const otMult =
+    (Number.isFinite(policyOt) && policyOt > 0 ? policyOt : 0) ||
     Number(costOt?.afterShift) ||
-    Number(laborCtx.cost.otAfterShift) ||
     1.5;
   const positionId = (ts.positionId || '').trim();
   const contractPositionRate = mainContract?.positionRates?.find(

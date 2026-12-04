@@ -672,6 +672,17 @@ export function canEditEmployeeCompensation(user: User | null): boolean {
 }
 
 /**
+ * ลบคนออกจากงวดจ่ายลูกจ้าง (คืนใบงานให้ดึงคำนวณใหม่ได้) —
+ * admin · HR (manager / officer / payroll) · operations manager ที่เข้าเมนูนี้ได้
+ */
+export function canRemoveWorkerLineFromPayrollBatch(user: User | null): boolean {
+  if (!user) return false;
+  if (isSystemAdmin(user) || isSimpleAdmin(user)) return true;
+  if (isPayrollOfficer(user) || isHrManager(user) || isOperationManager(user)) return true;
+  return getPrimaryLegacyRole(user) === 'hr_officer';
+}
+
+/**
  * Aligns with {@code canViewPayroll()} in firestore.rules (read on payroll_batches/…/lines,
  * office_payroll_runs/…/lines, collectionGroup "lines", etc.). Stricter than {@link ModuleKey}
  * {@code worker_payroll.view} — e.g. sales_manager may have matrix view but rules deny list.

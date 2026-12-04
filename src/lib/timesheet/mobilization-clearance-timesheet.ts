@@ -53,7 +53,7 @@ export async function isPoMonthTimesheetEditingBlocked(
   };
 }
 
-export type MobClearanceTimesheetKind = 'standby_day' | 'mobilization_day' | 'work_day';
+export type MobClearanceTimesheetKind = 'standby_day' | 'mobilization_day' | 'work_day' | 'brief_day';
 
 function buildBasePayload(
   a: Assignment,
@@ -102,7 +102,9 @@ function buildBasePayload(
         ? 'Mob — Final clearance · Standby'
         : eventType === 'mobilization_day'
           ? 'Mob — Final clearance · Mobilization'
-          : 'Mob — Final clearance · เริ่มวันทำงาน'),
+          : eventType === 'brief_day'
+            ? 'Mob — Final clearance · Brief'
+            : 'Mob — Final clearance · เริ่มวันทำงาน'),
     ...(mobCycleId ? { mobCycleId } : {}),
     ...(mobLocationKey ? { mobLocationKey } : {}),
   };
@@ -169,11 +171,14 @@ export async function upsertMobClearanceDailyTimesheet(
       ? 'standby_day'
       : kind === 'mobilization_day'
         ? 'mobilization_day'
-        : 'work_day';
-  let normalHours = kind === 'work_day' ? normalHoursFromPoLine(line) : 0;
+        : kind === 'brief_day'
+          ? 'brief_day'
+          : 'work_day';
+  let normalHours =
+    kind === 'work_day' || kind === 'brief_day' ? normalHoursFromPoLine(line) : 0;
   let chargeFields: Partial<DailyTimesheet> = {};
 
-  if (billingCharge && payrollCharge && kind !== 'work_day') {
+  if (billingCharge && payrollCharge && kind !== 'work_day' && kind !== 'brief_day') {
     const packageHours = normalHoursFromPoLine(line) === 12 ? 12 : 8;
     const built = buildTimesheetFieldsFromMobCharges(billingCharge, payrollCharge, packageHours);
     eventType = built.eventType;
@@ -193,6 +198,15 @@ export async function upsertMobClearanceDailyTimesheet(
     normalHours = built.normalHours;
     const { eventType: _e, normalHours: _n, ...rest } = built;
     chargeFields = rest;
+  } else if (kind === 'brief_day') {
+    /** Brief — ชม.แพ็กจาก PO · event brief_day (ตัวคูณ brief) — ไม่ตั้ง charge STANDBY/M1/WORKING */
+    const packageHours = normalHoursFromPoLine(line) === 12 ? 12 : 8;
+    normalHours = normalHours || packageHours;
+    chargeFields = {
+      standbyUnits: 0,
+      mobUnits: 0,
+      demobUnits: 0,
+    };
   } else if (kind === 'standby_day' && (!billingCharge || !payrollCharge)) {
     /** ช่องว่างก่อนเริ่มงาน / SB ไร้ charge — มาตรฐาน 8 ชม. เหมือน Pre-Mob / PO Active auto */
     const packageHours = normalHoursFromPoLine(line) === 12 ? 12 : 8;

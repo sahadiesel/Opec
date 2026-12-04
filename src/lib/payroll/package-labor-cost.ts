@@ -221,6 +221,11 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
   const pattern = schedule.weeklyRestPattern || 'none';
   const sunday = Number(cost.sunday ?? 1);
   const sundayOt = cost.sundayOt != null && !isNaN(Number(cost.sundayOt)) ? Number(cost.sundayOt) : undefined;
+  const sundayMode = resolveRatePolicyFieldMode(
+    schedule.costFieldModes,
+    'sunday',
+    schedule.applyMode,
+  );
 
   if (isBangkokWeeklyRestDayYmd(ymd, pattern)) {
     return {
@@ -228,7 +233,22 @@ export function resolvePayrollRestDay(dateStr: string, schedule: PayrollRestDayS
       kind: 'weekly_rest',
       weeklyNormalMult: sunday,
       weeklyOtMult: sundayOt,
-      applyMode: resolveRatePolicyFieldMode(schedule.costFieldModes, 'sunday', schedule.applyMode),
+      applyMode: sundayMode,
+    };
+  }
+
+  /**
+   * วันอาทิตย์ปฏิทิน — ใช้ช่อง Sunday (× / + / F) เสมอ
+   * แม้รูปแบบวันหยุดประจำจะเป็น「ไม่มี」หรือค่าบนสัญญาอ่านไม่ครบ
+   * (เดิมเมื่อ pattern=none รองรับแค่ + / F ทำให้ตั้ง × แล้วไม่มีผล)
+   */
+  if (isBangkokWeeklyRestDayYmd(ymd, 'sunday_only')) {
+    return {
+      active: true,
+      kind: 'weekly_rest',
+      weeklyNormalMult: sunday,
+      weeklyOtMult: sundayOt,
+      applyMode: sundayMode,
     };
   }
 
@@ -424,13 +444,44 @@ export function computeWorkDayPayslipAmountParts(
   let overflowBeyond12Amount = 0;
 
   if (input.statedHours === OFFSHORE_PACKAGE_HOURS) {
-    /** แพ็ก 12 ชม.: ค่าแรงรายวัน = ราคาแพ็กเต็ม (ชม. 1–12) · แยก OT เฉพาะ normalHours เกิน 12 */
+    /**
+     * แพ็กออฟชอร์ 12 ชม. (LOCKED): D = 8 ปกติ + 4 OT×1.5 → baseH = D/14
+     * — ชม.ในแพ็ก (1–12) จ่ายตามสูตรนี้เสมอ ได้ D เต็มเมื่อครบ 12 ชม.
+     * — ช่อง OT บนตารางสัญญา (×/+/F) ใช้กับ OT นอกแพ็ก / เกิน 12 ชม. เท่านั้น
+     *   ห้ามเอา OT=1 จากตารางมาทำให้วันทำงานเหลือ D×12/14 (เช่น 1,500 → 1,285.71)
+     */
+    const pkg = Math.max(0, input.costPackagePerDay);
+    const packageOtLocked = PACKAGE_OT_TIER_MULT.OT_1_5;
+    const packageBaseH = derivePackageNormalHourlyRate(
+      pkg,
+      OFFSHORE_PACKAGE_HOURS,
+      packageOtLocked,
+      input.hourlyDivisor,
+    );
+    const hoursInPackage = Math.min(w.nh, OFFSHORE_PACKAGE_HOURS);
+    const legalInPkg = Math.min(hoursInPackage, LEGAL_NORMAL_HOURS_PER_DAY);
+    const otInPkg = Math.max(0, hoursInPackage - LEGAL_NORMAL_HOURS_PER_DAY);
+    let packageAmount = roundMoney(
+      legalInPkg * packageBaseH + otInPkg * packageBaseH * packageOtLocked,
+    );
+    /** ครบแพ็ก → ยอดฐาน = D ตรง ๆ (กันเศษทศนิยมจาก baseH) */
+    if (hoursInPackage >= OFFSHORE_PACKAGE_HOURS - 1e-9) {
+      packageAmount = roundMoney(pkg);
+    }
+
+    /** วันหยุด × — สเกลยอดแพ็ก; + / F ทำด้านล่าง */
+    if (rest.active && resolveRatePolicyApplyMode(rest.applyMode) === 'multiply') {
+      const factor =
+        rest.kind === 'public_holiday' ? rest.publicHolidayWrap : rest.weeklyNormalMult;
+      packageAmount = applyRatePolicyToAmount(packageAmount, Number(factor ?? 1), 'multiply');
+    }
+
     const hoursBeyond12 = Math.max(0, w.nh - OFFSHORE_PACKAGE_HOURS);
     overflowBeyond12Hours = hoursBeyond12;
-    overflowBeyond12Amount = roundMoney(
-      hoursBeyond12 * effectiveOtH,
-    );
-    baseAmount = roundMoney(normalPart + overflowPart - overflowBeyond12Amount);
+    /** OT หลังแพ็ก: ใช้ตัวคูณ OT จากตารางสัญญา/PO */
+    const afterShiftOtH = packageBaseH * Math.max(0, input.otAfterShiftMultiplier);
+    overflowBeyond12Amount = roundMoney(hoursBeyond12 * afterShiftOtH);
+    baseAmount = packageAmount;
   } else {
     baseAmount = roundMoney(normalPart);
     overflowOtAmount = roundMoney(overflowPart);

@@ -94,10 +94,6 @@ import {
 } from '@/lib/payroll/labor-cost-model';
 import { WorkerInfoTab } from './_components/worker-info-tab';
 import {
-  LUMP_SUM_ENGAGEMENT_LOCKED_MESSAGE,
-  workerPayrollEngagementChangeBlocked,
-} from '@/lib/payroll/lump-sum-worker';
-import {
   loadAssignedContractLaborQuotes,
   type AssignedContractLaborQuote,
 } from '@/lib/payroll/timesheet-labor-base-cost';
@@ -549,17 +545,6 @@ function WorkerDetailContent({ id }: { id: string }) {
     const editedKind = editedWorker.payrollEngagementKind;
     const afterKind =
       editedKind === 'LUMP_SUM' ? 'LUMP_SUM' : editedKind === 'COMPANY' ? 'COMPANY' : beforeKind;
-    if (
-      afterKind !== beforeKind &&
-      workerPayrollEngagementChangeBlocked(worker, workerMobilizations)
-    ) {
-      toast({
-        variant: 'destructive',
-        title: 'เปลี่ยนประเภทลูกจ้างไม่ได้',
-        description: LUMP_SUM_ENGAGEMENT_LOCKED_MESSAGE,
-      });
-      return;
-    }
     const draftStart = normalizeStaffDateYmd(editedWorker.startDate ?? worker.startDate);
     const draftEnd = normalizeStaffDateYmd(editedWorker.employmentEndDate ?? worker.employmentEndDate);
     const draftEndReason = editedWorker.employmentEndReason ?? worker.employmentEndReason;

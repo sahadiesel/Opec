@@ -54,14 +54,20 @@ import {
   HR_LUMP_SUM_WORKER_LABOR_POLICY_ID,
 } from '@/lib/payroll/d8/hr-statutory-policy-ids';
 import {
-  DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT,
-  type WorkerGlobalLaborContext,
+  normalizeLaborCostFieldModes,
   type WorkerGlobalLaborCostMultipliers,
   workerGlobalLaborContextFromPolicy,
 } from '@/lib/payroll/worker-global-labor-policy';
+import type { WeeklyRestPattern } from '@/lib/contract-position-rate-extras';
 import {
-  DEFAULT_LUMP_SUM_WORKER_LABOR_CONTEXT,
-  DEFAULT_LUMP_SUM_WHT_RATE_PERCENT,
+  resolveRatePolicyFieldMode,
+  type RatePolicyApplyMode,
+  type RatePolicyFieldKey,
+  type RatePolicyFieldModes,
+} from '@/lib/commercial/rate-policy-apply';
+import { cn } from '@/lib/utils';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import {
   lumpSumLaborContextFromPolicy,
   lumpSumWithholdingRatePercentFromPolicy,
 } from '@/lib/payroll/lump-sum-worker';
@@ -144,16 +150,18 @@ function CompactLaborMultInput({
   onChange,
   disabled,
   max,
+  step = '0.1',
 }: {
   value: number;
   onChange: (n: number) => void;
   disabled?: boolean;
   max?: number;
+  step?: string;
 }) {
   return (
     <Input
       type="number"
-      step="0.1"
+      step={step}
       min={0}
       max={max}
       disabled={disabled}
@@ -164,32 +172,115 @@ function CompactLaborMultInput({
   );
 }
 
+function LaborFieldModeToggle({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: RatePolicyApplyMode;
+  disabled?: boolean;
+  onChange: (mode: RatePolicyApplyMode) => void;
+}) {
+  const opts: { mode: RatePolicyApplyMode; mark: string; title: string }[] = [
+    { mode: 'multiply', mark: '×', title: 'ตัวคูณ' },
+    { mode: 'add', mark: '+', title: 'บวกเพิ่ม' },
+    { mode: 'fixed', mark: 'F', title: 'ค่าคงที่' },
+  ];
+  return (
+    <div className="inline-flex rounded border bg-background p-0.5 gap-0.5">
+      {opts.map((o) => (
+        <button
+          key={o.mode}
+          type="button"
+          title={o.title}
+          disabled={disabled}
+          onClick={() => onChange(o.mode)}
+          className={cn(
+            'h-5 min-w-[1.35rem] rounded px-1 text-[10px] font-bold leading-none',
+            value === o.mode
+              ? 'bg-primary text-primary-foreground'
+              : 'text-muted-foreground hover:bg-muted',
+            disabled && 'opacity-50 cursor-not-allowed',
+          )}
+        >
+          {o.mark}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function LaborMultiplierFieldList({
   fields,
   cost,
+  fieldModes,
   disabled,
   onChange,
+  onChangeMode,
   columns = 5,
 }: {
   fields: readonly { key: keyof WorkerGlobalLaborCostMultipliers; label: string }[];
   cost: WorkerGlobalLaborCostMultipliers;
+  fieldModes?: RatePolicyFieldModes | null;
   disabled?: boolean;
   onChange: (key: keyof WorkerGlobalLaborCostMultipliers, value: number) => void;
+  onChangeMode?: (key: RatePolicyFieldKey, mode: RatePolicyApplyMode) => void;
   columns?: 4 | 5;
 }) {
   const gridClass = columns === 4 ? 'grid-cols-4' : 'grid-cols-5';
+  const modes = normalizeLaborCostFieldModes(fieldModes, 'multiply');
   return (
     <div className={`grid ${gridClass} gap-x-3 gap-y-2`}>
-      {fields.map((f) => (
-        <div key={f.key} className="space-y-1 min-w-0">
-          <Label className="text-[10px] text-muted-foreground font-normal leading-tight">{f.label}</Label>
-          <CompactLaborMultInput
-            value={cost[f.key]}
-            disabled={disabled}
-            onChange={(n) => onChange(f.key, n)}
-          />
-        </div>
-      ))}
+      {fields.map((f) => {
+        const fieldKey = f.key as RatePolicyFieldKey;
+        const mode = resolveRatePolicyFieldMode(modes, fieldKey, 'multiply');
+        return (
+          <div key={f.key} className="space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Label className="min-w-0 cursor-default truncate text-[10px] text-muted-foreground font-normal leading-tight">
+                    {f.label}
+                  </Label>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="text-xs font-medium">
+                  {f.label}
+                </TooltipContent>
+              </Tooltip>
+              {onChangeMode ? (
+                <LaborFieldModeToggle
+                  value={mode}
+                  disabled={disabled}
+                  onChange={(m) => onChangeMode(fieldKey, m)}
+                />
+              ) : null}
+            </div>
+            <CompactLaborMultInput
+              value={cost[f.key]}
+              disabled={disabled}
+              step={mode === 'multiply' ? '0.1' : '1'}
+              onChange={(n) => onChange(f.key, n)}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function LaborModeLegend() {
+  return (
+    <div className="rounded-md border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground space-y-1">
+      <p className="font-medium text-foreground">โหมดแต่ละช่อง (เหมือนสัญญาหลัก)</p>
+      <p>
+        <span className="font-semibold text-foreground">(×)</span> ตัวคูณ — เช่น 2,000 × 1.5
+      </p>
+      <p>
+        <span className="font-semibold text-foreground">(+)</span> บวกเพิ่ม (บาท) — เช่น 2,000 + 200
+      </p>
+      <p>
+        <span className="font-semibold text-foreground">(F)</span> ค่าคงที่ — ใช้ตัวเลขในช่องตรง ๆ
+      </p>
     </div>
   );
 }
@@ -199,12 +290,12 @@ function LaborWeeklyRestSelect({
   disabled,
   onChange,
 }: {
-  value: WorkerGlobalLaborContext['weeklyRestPattern'];
+  value: WeeklyRestPattern;
   disabled?: boolean;
-  onChange: (v: WorkerGlobalLaborContext['weeklyRestPattern']) => void;
+  onChange: (v: WeeklyRestPattern) => void;
 }) {
   return (
-    <Select disabled={disabled} value={value} onValueChange={(v) => onChange(v as WorkerGlobalLaborContext['weeklyRestPattern'])}>
+    <Select disabled={disabled} value={value} onValueChange={(v) => onChange(v as WeeklyRestPattern)}>
       <SelectTrigger className="h-8 text-xs">
         <SelectValue />
       </SelectTrigger>
@@ -360,14 +451,6 @@ export default function HrSettingsPage() {
     calendarHolidays: [],
   }));
 
-  const [workerLaborDraft, setWorkerLaborDraft] = useState<WorkerGlobalLaborContext>(() => ({
-    ...DEFAULT_WORKER_GLOBAL_LABOR_CONTEXT,
-  }));
-  const [lumpSumLaborDraft, setLumpSumLaborDraft] = useState<WorkerGlobalLaborContext>(() => ({
-    ...DEFAULT_LUMP_SUM_WORKER_LABOR_CONTEXT,
-  }));
-  const [lumpSumWhtRatePercent, setLumpSumWhtRatePercent] = useState(DEFAULT_LUMP_SUM_WHT_RATE_PERCENT);
-
   /** โควตาวันลาพนักงานออฟฟิศ (ใช้เมื่อมีเมนูจัดการวันลา) — เก็บที่ hr_configuration */
   const [officeLeavePersonal, setOfficeLeavePersonal] = useState(0);
   const [officeLeaveSick, setOfficeLeaveSick] = useState(0);
@@ -439,9 +522,6 @@ export default function HrSettingsPage() {
           (cfg.latePenaltyBands ?? DEFAULT_OFFICE_LATE_PENALTY_BANDS).map((b) => ({ ...b })),
         );
       }
-      const wlRec = policies.find((p) => p.id === HR_WORKER_GLOBAL_LABOR_POLICY_ID);
-      const wlCtx = workerGlobalLaborContextFromPolicy(wlRec ?? null);
-      setWorkerLaborDraft(wlCtx);
       const ooRec = policies.find((p) => p.id === HR_OFFICE_ONSHORE_LABOR_POLICY_ID);
       if (ooRec) {
         setOfficeOnshoreDraft(officeOnshoreLaborContextFromPolicy(ooRec));
@@ -450,20 +530,17 @@ export default function HrSettingsPage() {
           ? monthlyWorkNormFromUnknownConfig(mw.config as Record<string, unknown>)
           : DEFAULT_MONTHLY_WORK_NORM;
         setOfficeOnshoreDraft({
-          weeklyRestPattern: wlCtx.weeklyRestPattern,
-          calendarHolidays: wlCtx.calendarHolidays,
+          ...DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT,
+          weeklyRestPattern: DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT.weeklyRestPattern,
+          calendarHolidays: [],
           office: {
             holidayNormal: mwCfg.officeHolidayNormalWorkMultiplier ?? 1,
             weekdayOt: mwCfg.officeWeekdayOvertimeMultiplier ?? 1.5,
             holidayOt: mwCfg.officeHolidayOvertimeMultiplier ?? 1.5,
           },
-          workerCost: { ...wlCtx.cost },
+          workerCost: { ...DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT.workerCost },
         });
       }
-      const lsRec = policies.find((p) => p.id === HR_LUMP_SUM_WORKER_LABOR_POLICY_ID);
-      setLumpSumLaborDraft(lumpSumLaborContextFromPolicy(lsRec ?? null));
-      setLumpSumWhtRatePercent(lumpSumWithholdingRatePercentFromPolicy(lsRec ?? null));
-
       const leaveRef = doc(firestore, HR_CONFIGURATION_COLLECTION, HR_OFFICE_LEAVE_ENTITLEMENTS_DOC_ID);
       const leaveSnap = await getDoc(leaveRef);
       if (leaveSnap.exists()) {
@@ -634,6 +711,7 @@ export default function HrSettingsPage() {
       const ooRef = doc(firestore, 'payroll_policies', HR_OFFICE_ONSHORE_LABOR_POLICY_ID);
       const lsRef = doc(firestore, 'payroll_policies', HR_LUMP_SUM_WORKER_LABOR_POLICY_ID);
       const leaveRef = doc(firestore, HR_CONFIGURATION_COLLECTION, HR_OFFICE_LEAVE_ENTITLEMENTS_DOC_ID);
+      /** อ่าน policy ลูกจ้าง Offshore / เหมาเดิมเพื่อ snapshot ประวัติเท่านั้น — ไม่บันทึกจากหน้านี้แล้ว (ย้ายไปสัญญาหลัก) */
       const [ssoPrev, taxPrev, mwPrev, wlPrev, ooPrev, lsPrev, leavePrev] = await Promise.all([
         getDoc(ssoRef),
         getDoc(taxRef),
@@ -643,6 +721,21 @@ export default function HrSettingsPage() {
         getDoc(lsRef),
         getDoc(leaveRef),
       ]);
+      const legacyWorkerLaborCtx = workerGlobalLaborContextFromPolicy(
+        wlPrev.exists()
+          ? ({ id: wlPrev.id, ...(wlPrev.data() as object) } as import('@/lib/types').PayrollPolicyRecord)
+          : null,
+      );
+      const legacyLumpCtx = lumpSumLaborContextFromPolicy(
+        lsPrev.exists()
+          ? ({ id: lsPrev.id, ...(lsPrev.data() as object) } as import('@/lib/types').PayrollPolicyRecord)
+          : null,
+      );
+      const legacyLumpWht = lumpSumWithholdingRatePercentFromPolicy(
+        lsPrev.exists()
+          ? ({ id: lsPrev.id, ...(lsPrev.data() as object) } as import('@/lib/types').PayrollPolicyRecord)
+          : null,
+      );
       const ssoCreated =
         ssoPrev.exists() && typeof ssoPrev.data()?.createdAt === 'number'
           ? (ssoPrev.data()!.createdAt as number)
@@ -655,19 +748,10 @@ export default function HrSettingsPage() {
         mwPrev.exists() && typeof mwPrev.data()?.createdAt === 'number'
           ? (mwPrev.data()!.createdAt as number)
           : now;
-      const wlCreated =
-        wlPrev.exists() && typeof wlPrev.data()?.createdAt === 'number'
-          ? (wlPrev.data()!.createdAt as number)
-          : now;
       const ooCreated =
         ooPrev.exists() && typeof ooPrev.data()?.createdAt === 'number'
           ? (ooPrev.data()!.createdAt as number)
           : now;
-      const lsCreated =
-        lsPrev.exists() && typeof lsPrev.data()?.createdAt === 'number'
-          ? (lsPrev.data()!.createdAt as number)
-          : now;
-
       const ssoPolicy: PayrollPolicyRecord = {
         id: HR_STATUTORY_POLICY_SSO_ID,
         kind: 'sso',
@@ -741,53 +825,16 @@ export default function HrSettingsPage() {
           calendarHolidays: officeOnshoreDraft.calendarHolidays,
           officeMultipliers: { ...officeOnshoreDraft.office },
           costMultipliers: { ...officeOnshoreDraft.workerCost },
+          costFieldModes: normalizeLaborCostFieldModes(officeOnshoreDraft.costFieldModes, 'multiply'),
         },
         updatedAt: now,
         createdAt: ooCreated,
       };
 
-      const workerLaborPolicy: PayrollPolicyRecord = {
-        id: HR_WORKER_GLOBAL_LABOR_POLICY_ID,
-        kind: 'worker_global_labor',
-        name: 'Offshore company worker payroll — OT/holiday multipliers & calendar (HR settings)',
-        effectiveFrom: '2000-01-01',
-        effectiveTo: null,
-        status: 'active',
-        appliesTo: 'worker',
-        config: {
-          costMultipliers: { ...workerLaborDraft.cost },
-          weeklyRestPattern: workerLaborDraft.weeklyRestPattern,
-          calendarHolidays: workerLaborDraft.calendarHolidays,
-        },
-        updatedAt: now,
-        createdAt: wlCreated,
-      };
-
-      const lumpRate = Math.max(0, Math.min(100, Number(lumpSumWhtRatePercent) || DEFAULT_LUMP_SUM_WHT_RATE_PERCENT));
-      const lumpSumLaborPolicy: PayrollPolicyRecord = {
-        id: HR_LUMP_SUM_WORKER_LABOR_POLICY_ID,
-        kind: 'lump_sum_worker_labor',
-        name: 'Lump-sum worker payroll — multipliers & 3% WHT (HR settings)',
-        effectiveFrom: '2000-01-01',
-        effectiveTo: null,
-        status: 'active',
-        appliesTo: 'worker',
-        config: {
-          costMultipliers: { ...lumpSumLaborDraft.cost },
-          weeklyRestPattern: lumpSumLaborDraft.weeklyRestPattern,
-          calendarHolidays: lumpSumLaborDraft.calendarHolidays,
-          withholdingRatePercent: lumpRate,
-        },
-        updatedAt: now,
-        createdAt: lsCreated,
-      };
-
       await setDoc(ssoRef, { ...ssoPolicy }, { merge: true });
       await setDoc(taxRef, { ...taxPolicy }, { merge: true });
       await setDoc(mwRef, { ...monthlyWorkPolicy }, { merge: true });
-      await setDoc(wlRef, { ...workerLaborPolicy }, { merge: true });
       await setDoc(ooRef, { ...officeOnshoreLaborPolicy }, { merge: true });
-      await setDoc(lsRef, { ...lumpSumLaborPolicy }, { merge: true });
 
       const leavePayload: OfficeLeaveEntitlementsDoc = {
         personalDaysPerYear: Math.max(0, Math.round(Number(officeLeavePersonal) || 0)),
@@ -820,10 +867,11 @@ export default function HrSettingsPage() {
         leavePersonal: leavePayload.personalDaysPerYear,
         leaveSick: leavePayload.sickDaysPerYear,
         leaveAnnual: leavePayload.annualVacationDaysPerYear,
-        workerLabor: workerLaborDraft,
+        /** ไม่แก้จาก HR แล้ว — คงค่าเดิมใน snapshot เพื่อไม่สร้าง diff หลอก */
+        workerLabor: legacyWorkerLaborCtx,
         officeOnshoreLabor: officeOnshoreDraft,
-        lumpSumLabor: lumpSumLaborDraft,
-        lumpSumWhtRatePercent: lumpRate,
+        lumpSumLabor: legacyLumpCtx,
+        lumpSumWhtRatePercent: legacyLumpWht,
       });
       const settingChanges = diffHrSettingsSnapshots(beforeSnap, afterSnap);
       try {
@@ -1434,7 +1482,7 @@ export default function HrSettingsPage() {
               พนักงานออฟฟิศและลูกจ้างแบบ Onshore
             </CardTitle>
             <CardDescription>
-              ปฏิทินวันหยุดร่วม · ตัวคูณพนักงานออฟฟิศ (A/B/C) แยกจากตัวคูณลูกจ้าง Onshore — ไม่ใช้กับลูกจ้างบริษัท Offshore และลูกจ้างแบบเหมา
+              ปฏิทินวันหยุดร่วม · ตัวคูณพนักงานออฟฟิศ (A/B/C) แยกจากตัวคูณลูกจ้าง Onshore — ลูกจ้างบริษัท Offshore / แบบเหมากำหนดที่สัญญาหลัก
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-5 text-sm">
@@ -1482,22 +1530,43 @@ export default function HrSettingsPage() {
 
             <div className="space-y-3">
               <Label className="text-[11px] font-semibold text-foreground">ตัวคูณลูกจ้าง Onshore</Label>
+              <LaborModeLegend />
               <LaborMultiplierFieldList
                 fields={LABOR_OT_MULT_FIELDS}
                 cost={officeOnshoreDraft.workerCost}
+                fieldModes={officeOnshoreDraft.costFieldModes}
                 disabled={loading || !canEdit}
                 columns={5}
                 onChange={(key, value) =>
                   setOfficeOnshoreDraft((d) => ({ ...d, workerCost: { ...d.workerCost, [key]: value } }))
                 }
+                onChangeMode={(key, mode) =>
+                  setOfficeOnshoreDraft((d) => ({
+                    ...d,
+                    costFieldModes: {
+                      ...normalizeLaborCostFieldModes(d.costFieldModes, 'multiply'),
+                      [key]: mode,
+                    },
+                  }))
+                }
               />
               <LaborMultiplierFieldList
                 fields={LABOR_EVENT_MULT_FIELDS}
                 cost={officeOnshoreDraft.workerCost}
+                fieldModes={officeOnshoreDraft.costFieldModes}
                 disabled={loading || !canEdit}
                 columns={5}
                 onChange={(key, value) =>
                   setOfficeOnshoreDraft((d) => ({ ...d, workerCost: { ...d.workerCost, [key]: value } }))
+                }
+                onChangeMode={(key, mode) =>
+                  setOfficeOnshoreDraft((d) => ({
+                    ...d,
+                    costFieldModes: {
+                      ...normalizeLaborCostFieldModes(d.costFieldModes, 'multiply'),
+                      [key]: mode,
+                    },
+                  }))
                 }
               />
             </div>
@@ -1525,152 +1594,21 @@ export default function HrSettingsPage() {
           </CardContent>
         </Card>
 
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-stretch">
-          <Card className="border-muted flex flex-col h-full">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <CalendarDays className="h-5 w-5 text-primary shrink-0" />
-                ลูกจ้างบริษัท (Offshore)
-              </CardTitle>
-              <CardDescription className="min-h-[3.25rem]">
-                ตัวคูณและปฏิทินวันหยุดจ่ายค่าแรงลูกจ้างบริษัท Offshore เท่านั้น — ไม่ใช้กับออฟฟิศ Onshore และลูกจ้างแบบเหมา
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex-1 space-y-4 text-sm">
-              <p className="flex gap-2 items-start text-[11px] leading-relaxed text-muted-foreground min-h-[2.75rem]">
-                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                <span>
-                  สัญญาหลักเหลือเฉพาะตัวคูณฝั่งลูกค้า (Billing) — แท็บ &quot;วันหยุดบริษัท&quot; ใน My Profile ใช้ปฏิทินชุดนี้
-                </span>
-              </p>
-
-              <div className="rounded-md border bg-muted/30 px-3 py-2 min-h-[3.5rem] flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-foreground">หักภาษี / ประกันสังคม</p>
-                  <p className="text-[10px] text-muted-foreground leading-snug">ตามตาราง PIT และ ปสง. ด้านบน</p>
-                </div>
-                <span className="font-mono text-xs text-muted-foreground w-[4.25rem] text-right shrink-0">—</span>
-              </div>
-
-              <div className="space-y-3">
-                <LaborMultiplierFieldList
-                  fields={LABOR_OT_MULT_FIELDS}
-                  cost={workerLaborDraft.cost}
-                  disabled={loading || !canEdit}
-                  columns={5}
-                  onChange={(key, value) =>
-                    setWorkerLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
-                  }
-                />
-                <LaborMultiplierFieldList
-                  fields={LABOR_EVENT_MULT_FIELDS}
-                  cost={workerLaborDraft.cost}
-                  disabled={loading || !canEdit}
-                  columns={5}
-                  onChange={(key, value) =>
-                    setWorkerLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
-                  }
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold">รูปแบบวันหยุดประจำสัปดาห์</Label>
-                <LaborWeeklyRestSelect
-                  disabled={loading || !canEdit}
-                  value={workerLaborDraft.weeklyRestPattern}
-                  onChange={(v) => setWorkerLaborDraft((d) => ({ ...d, weeklyRestPattern: v }))}
-                />
-              </div>
-
-              <CalendarHolidayEditor
-                title="วันหยุดในปฏิทิน"
-                disabled={loading || !canEdit}
-                holidays={workerLaborDraft.calendarHolidays}
-                setHolidays={(fn) =>
-                  setWorkerLaborDraft((d) => ({
-                    ...d,
-                    calendarHolidays: typeof fn === 'function' ? fn(d.calendarHolidays) : d.calendarHolidays,
-                  }))
-                }
-              />
-            </CardContent>
-          </Card>
-
-          <Card className="border-amber-200/80 flex flex-col h-full">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <CalendarDays className="h-5 w-5 text-amber-700 shrink-0" />
-                ลูกจ้างแบบเหมา
-              </CardTitle>
-              <CardDescription className="min-h-[3.25rem]">
-                ใช้เฉพาะคนที่ตั้งเป็นลูกจ้างแบบเหมาในทะเบียน — ไม่เปลี่ยนสูตรลูกจ้างบริษัท และการวางบิลลูกค้า
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex-1 space-y-4 text-sm">
-              <p className="flex gap-2 items-start text-[11px] leading-relaxed text-muted-foreground min-h-[2.75rem]">
-                <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                <span>
-                  ค่าแรงจากสัญญา/ทะเบียน × วันใน timesheet · ค่าเริ่มต้นวันหยุด 1 เท่า · ไม่มีวันหยุดประจำสัปดาห์ · OT 1.5
-                </span>
-              </p>
-
-              <div className="rounded-md border border-amber-200/70 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 min-h-[3.5rem] flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[11px] font-semibold text-foreground">หัก ณ ที่จ่ายแบบเหมา (%)</p>
-                  <p className="text-[10px] text-muted-foreground leading-snug">50ทวิ — ไม่หัก ปสง. / ภงด.1</p>
-                </div>
-                <CompactLaborMultInput
-                  value={lumpSumWhtRatePercent}
-                  disabled={loading || !canEdit}
-                  max={100}
-                  onChange={setLumpSumWhtRatePercent}
-                />
-              </div>
-
-              <div className="space-y-3">
-                <LaborMultiplierFieldList
-                  fields={LABOR_OT_MULT_FIELDS}
-                  cost={lumpSumLaborDraft.cost}
-                  disabled={loading || !canEdit}
-                  columns={5}
-                  onChange={(key, value) =>
-                    setLumpSumLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
-                  }
-                />
-                <LaborMultiplierFieldList
-                  fields={LABOR_EVENT_MULT_FIELDS}
-                  cost={lumpSumLaborDraft.cost}
-                  disabled={loading || !canEdit}
-                  columns={5}
-                  onChange={(key, value) =>
-                    setLumpSumLaborDraft((d) => ({ ...d, cost: { ...d.cost, [key]: value } }))
-                  }
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label className="text-[11px] font-semibold">รูปแบบวันหยุดประจำสัปดาห์</Label>
-                <LaborWeeklyRestSelect
-                  disabled={loading || !canEdit}
-                  value={lumpSumLaborDraft.weeklyRestPattern}
-                  onChange={(v) => setLumpSumLaborDraft((d) => ({ ...d, weeklyRestPattern: v }))}
-                />
-              </div>
-
-              <CalendarHolidayEditor
-                title="วันหยุดในปฏิทิน"
-                disabled={loading || !canEdit}
-                holidays={lumpSumLaborDraft.calendarHolidays}
-                setHolidays={(fn) =>
-                  setLumpSumLaborDraft((d) => ({
-                    ...d,
-                    calendarHolidays: typeof fn === 'function' ? fn(d.calendarHolidays) : d.calendarHolidays,
-                  }))
-                }
-              />
-            </CardContent>
-          </Card>
-        </div>
+        <Card className="border-dashed border-primary/30 bg-primary/5">
+          <CardContent className="py-4 text-sm">
+            <p className="flex gap-2 items-start text-[12px] leading-relaxed text-muted-foreground">
+              <Info className="h-4 w-4 shrink-0 mt-0.5 text-primary" />
+              <span>
+                ตัวคูณ / วันหยุดจ่ายค่าแรงลูกจ้างบริษัท Offshore และลูกจ้างแบบเหมา กำหนดที่{' '}
+                <Link href="/main-contracts" className="font-medium text-primary underline underline-offset-2">
+                  สัญญาหลัก
+                </Link>{' '}
+                —「ฝั่งลูกจ้าง (Payroll) เงินเดือน」และ「ฝั่งลูกจ้าง (payroll) แบบเหมาค่าแรง」+ ปฏิทินฝั่งต้นทุนในสัญญา ·
+                การคำนวณสิ้นเดือนใช้ตารางของสัญญาที่ลูกจ้างทำงาน
+              </span>
+            </p>
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

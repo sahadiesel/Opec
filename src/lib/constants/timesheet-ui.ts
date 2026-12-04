@@ -375,11 +375,23 @@ export function resolvePriorCycleWorkStartFloorYmd(
   return snapWs;
 }
 
-/** วันแรกของ mobilization รอบใหม่ (Standby หรือเริ่มงาน — อันไหนมาก่อน) */
+/** วันแรกของ mobilization รอบใหม่ (Brief / Pre-Mob / Standby / เริ่มงาน — อันไหนมาก่อน) */
 export function resolveMobSegmentStartYmd(
-  a: Pick<Assignment, 'mobStandbyDate' | 'mobWorkingStartDate' | 'mobPreMobDate' | 'mobPreMobSkipped'>,
+  a: Pick<
+    Assignment,
+    | 'mobStandbyDate'
+    | 'mobWorkingStartDate'
+    | 'mobBriefDate'
+    | 'mobBriefSkipped'
+    | 'mobPreMobDate'
+    | 'mobPreMobSkipped'
+  >,
 ): string | undefined {
   const candidates: string[] = [];
+  const brief = (a.mobBriefDate || '').trim().slice(0, 10);
+  if (a.mobBriefSkipped !== true && /^\d{4}-\d{2}-\d{2}$/.test(brief)) {
+    candidates.push(brief);
+  }
   const preMob = (a.mobPreMobDate || '').trim().slice(0, 10);
   /** Pre-Mob ที่บันทึกแล้ว = วันแรกของช่วงลงเวลา (ไม่นับเมื่อข้าม Pre-Mob) */
   if (a.mobPreMobSkipped !== true && /^\d{4}-\d{2}-\d{2}$/.test(preMob)) {

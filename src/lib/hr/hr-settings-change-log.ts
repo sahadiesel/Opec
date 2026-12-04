@@ -103,6 +103,7 @@ const LABELS: Record<string, string> = {
   cost_mobilization: 'ตัวคูณ Mob (ลูกจ้าง)',
   cost_demobilization: 'ตัวคูณ Demob (ลูกจ้าง)',
   cost_travel: 'ตัวคูณ Travel (ลูกจ้าง)',
+  cost_fieldModes: 'โหมดรายช่อง ×/+/F (ลูกจ้างบริษัท Offshore)',
   lump_weeklyRestPattern: 'วันหยุดประจำสัปดาห์ (ลูกจ้างแบบเหมา)',
   lump_calendarHolidays: 'วันหยุดในปฏิทิน (ลูกจ้างแบบเหมา)',
   lump_cost_otAfterShift: 'ตัวคูณ OT (ลูกจ้างแบบเหมา)',
@@ -116,6 +117,7 @@ const LABELS: Record<string, string> = {
   lump_cost_mobilization: 'ตัวคูณ Mob (ลูกจ้างแบบเหมา)',
   lump_cost_demobilization: 'ตัวคูณ Demob (ลูกจ้างแบบเหมา)',
   lump_cost_travel: 'ตัวคูณ Travel (ลูกจ้างแบบเหมา)',
+  lump_cost_fieldModes: 'โหมดรายช่อง ×/+/F (ลูกจ้างแบบเหมา)',
   lumpSumWhtRatePercent: 'อัตราหัก ณ ที่จ่ายลูกจ้างแบบเหมา (%)',
   oo_weeklyRestPattern: 'วันหยุดประจำสัปดาห์ (ออฟฟิศ+Onshore)',
   oo_calendarHolidays: 'วันหยุดในปฏิทิน (ออฟฟิศ+Onshore)',
@@ -133,7 +135,16 @@ const LABELS: Record<string, string> = {
   oo_cost_mobilization: 'ตัวคูณ Mob (ลูกจ้าง Onshore)',
   oo_cost_demobilization: 'ตัวคูณ Demob (ลูกจ้าง Onshore)',
   oo_cost_travel: 'ตัวคูณ Travel (ลูกจ้าง Onshore)',
+  oo_cost_fieldModes: 'โหมดรายช่อง ×/+/F (ลูกจ้าง Onshore)',
 };
+
+function fmtFieldModes(modes: WorkerGlobalLaborContext['costFieldModes']): string {
+  if (!modes || typeof modes !== 'object') return '';
+  const mark = (m: string | undefined) => (m === 'add' ? '+' : m === 'fixed' ? 'F' : '×');
+  return Object.entries(modes)
+    .map(([k, v]) => `${k}:${mark(v)}`)
+    .join(', ');
+}
 
 function weeklyRestLabel(v: string): string {
   return WEEKLY_REST_OPTIONS.find((o) => o.value === v)?.label || v;
@@ -209,6 +220,7 @@ export function flattenHrSettingsSnapshot(v: HrSettingsSnapshotValues): Record<s
     cost_mobilization: fmtNum(c.mobilization),
     cost_demobilization: fmtNum(c.demobilization),
     cost_travel: fmtNum(c.travel),
+    cost_fieldModes: fmtFieldModes(v.workerLabor.costFieldModes),
     lump_weeklyRestPattern: weeklyRestLabel(lumpLabor.weeklyRestPattern),
     lump_calendarHolidays: fmtHolidays(lumpLabor),
     lump_cost_otAfterShift: fmtNum(lc.otAfterShift),
@@ -222,6 +234,7 @@ export function flattenHrSettingsSnapshot(v: HrSettingsSnapshotValues): Record<s
     lump_cost_mobilization: fmtNum(lc.mobilization),
     lump_cost_demobilization: fmtNum(lc.demobilization),
     lump_cost_travel: fmtNum(lc.travel),
+    lump_cost_fieldModes: fmtFieldModes(lumpLabor.costFieldModes),
     lumpSumWhtRatePercent: fmtNum(v.lumpSumWhtRatePercent ?? 3),
     oo_weeklyRestPattern: weeklyRestLabel(oo.weeklyRestPattern),
     oo_calendarHolidays: fmtHolidays(ooAsLabor),
@@ -239,6 +252,7 @@ export function flattenHrSettingsSnapshot(v: HrSettingsSnapshotValues): Record<s
     oo_cost_mobilization: fmtNum(ooc.mobilization),
     oo_cost_demobilization: fmtNum(ooc.demobilization),
     oo_cost_travel: fmtNum(ooc.travel),
+    oo_cost_fieldModes: fmtFieldModes(oo.costFieldModes),
   };
 }
 

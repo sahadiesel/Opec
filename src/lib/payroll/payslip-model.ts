@@ -871,7 +871,7 @@ export function buildWorkerPayslipDeductionLines(
 
   const lumpWht = round2(Number(d.lump_sum_wht) || 0);
   if (lumpWht > 0.005) {
-    out.push({ label: 'หัก ณ ที่จ่ายแบบเหมา 3% (50ทวิ)', amount: lumpWht });
+    out.push({ label: 'หัก ณ ที่จ่ายแบบเหมา (50ทวิ)', amount: lumpWht });
   }
 
   const pit = lumpLine ? 0 : round2(Number(d.pit_withholding) || 0);

@@ -53,11 +53,12 @@ import type {
   PayrollPolicyRecord,
   User,
 } from '@/lib/types';
-import { HR_WORKER_GLOBAL_LABOR_POLICY_ID } from '@/lib/payroll/d8/hr-statutory-policy-ids';
+import { HR_OFFICE_ONSHORE_LABOR_POLICY_ID } from '@/lib/payroll/d8/hr-statutory-policy-ids';
 import {
-  type WorkerGlobalLaborContext,
-  workerGlobalLaborContextFromPolicy,
-} from '@/lib/payroll/worker-global-labor-policy';
+  DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT,
+  officeOnshoreLaborContextFromPolicy,
+  type OfficeOnshoreLaborContext,
+} from '@/lib/payroll/office-onshore-labor-policy';
 import { formatDateThaiBE, formatDateTimeThaiBE, formatYmdLocalThaiBE } from '@/lib/date-thai';
 import { WEEKLY_REST_OPTIONS } from '@/lib/contract-position-rate-extras';
 import { generateNextDocumentCode } from '@/lib/services/numbering-service';
@@ -787,26 +788,28 @@ export default function MyProfilePage() {
     emergencyContactPhone: '',
   });
 
-  const [workerLaborView, setWorkerLaborView] = useState<WorkerGlobalLaborContext | null>(null);
-  const [workerLaborLoad, setWorkerLaborLoad] = useState(false);
+  const [companyHolidayView, setCompanyHolidayView] = useState<OfficeOnshoreLaborContext | null>(null);
+  const [companyHolidayLoad, setCompanyHolidayLoad] = useState(false);
 
   useEffect(() => {
     if (!firestore || !linked) {
-      setWorkerLaborView(null);
+      setCompanyHolidayView(null);
       return;
     }
-    setWorkerLaborLoad(true);
+    setCompanyHolidayLoad(true);
     void (async () => {
       try {
-        const snap = await getDoc(doc(firestore, 'payroll_policies', HR_WORKER_GLOBAL_LABOR_POLICY_ID));
+        const snap = await getDoc(doc(firestore, 'payroll_policies', HR_OFFICE_ONSHORE_LABOR_POLICY_ID));
         const rec = snap.exists()
           ? ({ id: snap.id, ...(snap.data() as Omit<PayrollPolicyRecord, 'id'>) } as PayrollPolicyRecord)
           : null;
-        setWorkerLaborView(workerGlobalLaborContextFromPolicy(rec));
+        setCompanyHolidayView(
+          rec ? officeOnshoreLaborContextFromPolicy(rec) : { ...DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT, calendarHolidays: [] },
+        );
       } catch {
-        setWorkerLaborView(workerGlobalLaborContextFromPolicy(null));
+        setCompanyHolidayView({ ...DEFAULT_OFFICE_ONSHORE_LABOR_CONTEXT, calendarHolidays: [] });
       } finally {
-        setWorkerLaborLoad(false);
+        setCompanyHolidayLoad(false);
       }
     })();
   }, [firestore, linked]);
@@ -1509,43 +1512,38 @@ export default function MyProfilePage() {
                 <CardHeader>
                   <CardTitle className="text-base">วันหยุดและกฎค่าจ้างอ้างอิง</CardTitle>
                   <CardDescription>
-                    ปฏิทินวันหยุดและรูปแบบวันหยุดประจำสัปดาห์ — ดึงจาก{' '}
-                    <strong className="text-foreground">ตั้งค่า HR</strong> (นโยบายค่าจ้างลูกจ้าง / ปฏิทินเดียวกับที่ HR
-                    บันทึก)
+                    ปฏิทินวันหยุดออฟฟิศ/Onshore จาก{' '}
+                    <strong className="text-foreground">ตั้งค่า HR</strong>
+                    {linked.kind === 'worker'
+                      ? ' — ตัวคูณและวันหยุดจ่ายค่าแรงลูกจ้างภาคสนามดูที่สัญญาหลักที่ทำงาน'
+                      : ''}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4 text-sm">
-                  {workerLaborLoad ? (
+                  {companyHolidayLoad ? (
                     <div className="flex justify-center py-8">
                       <Loader2 className="h-7 w-7 animate-spin text-primary" />
                     </div>
-                  ) : workerLaborView ? (
+                  ) : companyHolidayView ? (
                     <>
                       <div className="rounded-lg border bg-muted/30 p-3 space-y-1 text-xs">
                         <p className="font-semibold text-foreground">รูปแบบวันหยุดประจำสัปดาห์</p>
                         <p className="text-muted-foreground">
-                          {WEEKLY_REST_OPTIONS.find((o) => o.value === workerLaborView.weeklyRestPattern)?.label ??
-                            workerLaborView.weeklyRestPattern}
+                          {WEEKLY_REST_OPTIONS.find((o) => o.value === companyHolidayView.weeklyRestPattern)?.label ??
+                            companyHolidayView.weeklyRestPattern}
                         </p>
                         {linked.kind === 'worker' ? (
-                          <>
-                            <p className="font-semibold text-foreground pt-2">ตัวคูณค่าจ้าง (ลูกจ้าง)</p>
-                            <p className="text-muted-foreground font-mono leading-relaxed">
-                              OT {workerLaborView.cost.otAfterShift} · Holiday {workerLaborView.cost.holiday} · นักขัตฤกษ์{' '}
-                              {workerLaborView.cost.publicHoliday} · อาทิตย์ {workerLaborView.cost.sunday} · อาทิตย์ OT{' '}
-                              {workerLaborView.cost.sundayOt}
-                              <br />
-                              Standby {workerLaborView.cost.standby} · Mob {workerLaborView.cost.mobilization} · Demob{' '}
-                              {workerLaborView.cost.demobilization} · Travel {workerLaborView.cost.travel}
-                            </p>
-                          </>
+                          <p className="text-muted-foreground pt-2">
+                            ตัวคูณ OT / Standby / วันหยุดจ่ายของลูกจ้างภาคสนามกำหนดในสัญญาหลัก
+                            (ตารางเงินเดือนหรือแบบเหมาค่าแรง) ตามประเภทลูกจ้างและสัญญาที่ทำงาน
+                          </p>
                         ) : (
                           <p className="text-muted-foreground pt-2">
-                            ข้อมูลตัวคูณ OT / Holiday เป็นขั้นตอนคำนวณค่าจ้างลูกจ้าง — พนักงานออฟฟิศใช้ตารางวันหยุดด้านล่างเป็นองค์ความรู้ทั่วไป
+                            พนักงานออฟฟิศใช้ตารางวันหยุดด้านล่างเป็นองค์ความรู้ทั่วไป — ตัวคูณ OT ออฟฟิศอยู่ในตั้งค่า HR
                           </p>
                         )}
                       </div>
-                      {workerLaborView.calendarHolidays.length === 0 ? (
+                      {companyHolidayView.calendarHolidays.length === 0 ? (
                         <p className="text-muted-foreground">ยังไม่มีวันที่เพิ่มในปฏิทิน — ติดต่อ HR หากต้องการตรวจสอบ</p>
                       ) : (
                         <Table>
@@ -1556,7 +1554,7 @@ export default function MyProfilePage() {
                             </TableRow>
                           </TableHeader>
                           <TableBody>
-                            {workerLaborView.calendarHolidays.map((h, i) => (
+                            {companyHolidayView.calendarHolidays.map((h, i) => (
                               <TableRow key={`${h.date}-${i}`}>
                                 <TableCell className="font-mono text-xs">
                                   {formatYmdLocalThaiBE(h.date, h.date)}

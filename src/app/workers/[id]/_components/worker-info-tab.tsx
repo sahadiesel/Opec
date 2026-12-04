@@ -25,8 +25,8 @@ import type { EmploymentEndReason } from '@/lib/hr/employment-tenure';
 import { displayWorkerRegistryJobStatus, workerRegistryJobStatusBadgeProps } from '@/lib/ops/worker-effective-job-status';
 import { workerEmploymentContractStatus } from '@/lib/hr/worker-employment-contract-status';
 import {
-  LUMP_SUM_ENGAGEMENT_LOCKED_MESSAGE,
-  workerPayrollEngagementChangeBlocked,
+  LUMP_SUM_ENGAGEMENT_MID_CYCLE_HINT,
+  workerPayrollEngagementMidCycle,
 } from '@/lib/payroll/lump-sum-worker';
 
 interface WorkerInfoTabProps {
@@ -102,7 +102,7 @@ export function WorkerInfoTab({
 
   const displayJobStatus = displayWorkerRegistryJobStatus(worker, openMobilizations ?? undefined);
   const jobBadge = workerRegistryJobStatusBadgeProps(displayJobStatus);
-  const engagementChangeLocked = workerPayrollEngagementChangeBlocked(worker, openMobilizations);
+  const engagementMidCycle = workerPayrollEngagementMidCycle(worker, openMobilizations);
 
   const positionsSorted = useMemo(
     () => sortPositionsByDisplayName(allPositions ?? []),
@@ -662,11 +662,9 @@ export function WorkerInfoTab({
                   </span>
                   <Switch
                     checked={isLumpSum}
-                    disabled={settingsLocked || engagementChangeLocked}
-                    title={engagementChangeLocked ? LUMP_SUM_ENGAGEMENT_LOCKED_MESSAGE : undefined}
+                    disabled={settingsLocked}
                     aria-label="ประเภทลูกจ้าง บริษัท หรือแบบเหมา"
                     onCheckedChange={(on) => {
-                      if (engagementChangeLocked) return;
                       setEditedWorker({
                         ...editedWorker,
                         payrollEngagementKind: on ? 'LUMP_SUM' : 'COMPANY',
@@ -682,11 +680,12 @@ export function WorkerInfoTab({
                     ลูกจ้างแบบเหมา
                   </span>
                 </div>
-                {engagementChangeLocked ? (
-                  <p className="text-[11px] text-amber-800 leading-snug">{LUMP_SUM_ENGAGEMENT_LOCKED_MESSAGE}</p>
+                {engagementMidCycle ? (
+                  <p className="text-[11px] text-amber-800 leading-snug">{LUMP_SUM_ENGAGEMENT_MID_CYCLE_HINT}</p>
                 ) : (
                   <p className="text-[11px] text-muted-foreground leading-snug">
-                    เงื่อนไขคำนวณจ่ายเงินยังตามประเภทเดิม — เปลี่ยนได้เมื่อยังไม่ถูกมอบหมาย / ยังไม่ลงไซต์
+                    กด「แก้ไข」แล้วเปลี่ยนได้ · ตอนคำนวณสิ้นเดือนใช้ตารางตัวคูณและเงื่อนไขตามสัญญาที่ลูกจ้างทำงาน
+                    (เงินเดือน / แบบเหมาค่าแรง) · สลิปและใบหัก ณ ที่จ่ายตามประเภทที่เลือก
                   </p>
                 )}
               </div>

@@ -125,6 +125,10 @@ export interface MobFinishUndoSnapshot {
   mobStandbyRecordedAt?: number;
   mobStandbyRecordedByUserId?: string;
   mobMobSkipped?: boolean;
+  mobBriefDate?: string;
+  mobBriefSkipped?: boolean;
+  mobBriefRecordedAt?: number;
+  mobBriefRecordedByUserId?: string;
   mobPreMobDate?: string;
   mobPreMobSkipped?: boolean;
   mobPreMobRecordedAt?: number;
@@ -189,6 +193,14 @@ export interface Assignment {
   mobReadyToTravelByUserId?: string;
   /** วันที่พร้อมเดินทางที่เลือก (YYYY-MM-DD, Asia/Bangkok) */
   mobReadyToTravelDate?: string;
+  /**
+   * Final clearance — วัน Brief (ตัวคูณ brief) ก่อน Pre-Mob
+   * ว่าง + `mobBriefSkipped` = ข้าม Brief
+   */
+  mobBriefDate?: string;
+  mobBriefSkipped?: boolean;
+  mobBriefRecordedAt?: number;
+  mobBriefRecordedByUserId?: string;
   /**
    * Final clearance — วัน Pre-Mob (SB 8 ชม.) แยกจากวัน Mob
    * ว่าง + `mobPreMobSkipped` = ข้าม Pre-Mob

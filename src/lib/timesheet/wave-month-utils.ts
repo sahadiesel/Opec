@@ -50,6 +50,7 @@ export function timesheetEventAbbrev(et: RateConditionEventType | string | undef
     unpaid_leave: 'UL',
     off_day_worked: 'OW',
     public_holiday_worked: 'PH',
+    brief_day: 'BR',
     training_day: 'TR',
     sick_leave_paid: 'SL',
     vacation_paid: 'V',
@@ -613,6 +614,9 @@ export function timesheetEventCellBadgeClasses(
     case 'off_day_worked':
     case 'public_holiday_worked':
       tone = 'border-fuchsia-500/60 bg-fuchsia-50 text-fuchsia-950';
+      break;
+    case 'brief_day':
+      tone = 'border-sky-600/50 bg-sky-50 text-sky-950';
       break;
     case 'training_day':
       tone = 'border-cyan-600/50 bg-cyan-50 text-cyan-950';

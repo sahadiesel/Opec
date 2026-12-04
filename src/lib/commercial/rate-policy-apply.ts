@@ -63,16 +63,25 @@ export function resolveContractFieldApplyMode(
     | {
         sellFieldModes?: RatePolicyFieldModes;
         costFieldModes?: RatePolicyFieldModes;
+        costLumpSumFieldModes?: RatePolicyFieldModes;
         sellApplyMode?: RatePolicyApplyMode;
         costApplyMode?: RatePolicyApplyMode;
+        costLumpSumApplyMode?: RatePolicyApplyMode;
       }
     | undefined
     | null,
-  side: 'sell' | 'cost',
+  side: 'sell' | 'cost' | 'costLumpSum',
   key: RatePolicyFieldKey,
 ): RatePolicyApplyMode {
   if (side === 'sell') {
     return resolveRatePolicyFieldMode(policy?.sellFieldModes, key, policy?.sellApplyMode);
+  }
+  if (side === 'costLumpSum') {
+    return resolveRatePolicyFieldMode(
+      policy?.costLumpSumFieldModes,
+      key,
+      policy?.costLumpSumApplyMode,
+    );
   }
   return resolveRatePolicyFieldMode(policy?.costFieldModes, key, policy?.costApplyMode);
 }
