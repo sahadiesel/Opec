@@ -1700,7 +1700,7 @@ export class PayrollService {
     if (!snap.exists()) throw new Error('Payroll batch not found');
     const st = (snap.data() as PayrollBatch).status;
     if (st !== 'GENERATED') {
-      throw new Error('ส่งขออนุมัติทำจ่ายได้เฉพาะงวดสถานะ GENERATED (กำลังตรวจ)');
+      throw new Error('ส่งให้ผู้จัดการอนุมัติได้เฉพาะงวดที่ยังไม่ส่ง (GENERATED)');
     }
     await updateDoc(docRef, {
       status: 'HR_REVIEWED',
@@ -1710,6 +1710,9 @@ export class PayrollService {
       financeRejectedBy: deleteField(),
       financeRejectedAt: deleteField(),
       financeRejectReason: deleteField(),
+      managerReturnReason: deleteField(),
+      managerReturnedBy: deleteField(),
+      managerReturnedAt: deleteField(),
       updatedAt: Date.now(),
     });
     await writeAuditLog(this.db, user, {
@@ -1795,15 +1798,19 @@ export class PayrollService {
     });
   }
 
-  /** HR ส่งกลับแก้ไข — คืนสถานะก่อนอนุมัติ (ล้าง hr approval) */
-  async sendBackBatch(id: string, user: User) {
+  /** ผู้จัดการส่งกลับแก้ไข — ต้องมีเหตุผล แล้วสถานะกลับ GENERATED พร้อมป้าย「รอการแก้ไข」 */
+  async sendBackBatch(id: string, user: User, reason: string) {
     assertPayrollPermission(user, 'payroll_worker', 'edit_batch');
+    const trimmed = (reason || '').trim();
+    if (!trimmed) {
+      throw new Error('ต้องระบุเหตุผลที่ส่งกลับแก้ไข เพื่อให้ฝ่ายเงินเดือนรู้ว่าต้องแก้จุดไหน');
+    }
     const docRef = doc(this.getBatchCollection(), id);
     const snap = await getDoc(docRef);
     if (!snap.exists()) throw new Error('Payroll batch not found');
     const st = (snap.data() as PayrollBatch).status;
-    if (st !== 'GENERATED' && st !== 'HR_REVIEWED') {
-      throw new Error('ส่งกลับได้เฉพาะงวดที่ยังไม่ HR อนุมัติ');
+    if (st !== 'HR_REVIEWED') {
+      throw new Error('ส่งกลับแก้ไขได้เฉพาะงวดที่รอผู้จัดการอนุมัติ');
     }
     await updateDoc(docRef, {
       status: 'GENERATED',
@@ -1812,6 +1819,9 @@ export class PayrollService {
       officerPayoutRequestAt: deleteField(),
       hrApprovedBy: deleteField(),
       hrApprovedAt: deleteField(),
+      managerReturnReason: trimmed,
+      managerReturnedBy: user.displayName || user.email || user.id,
+      managerReturnedAt: Date.now(),
       updatedAt: Date.now(),
     });
     await writeAuditLog(this.db, user, {
@@ -1820,7 +1830,7 @@ export class PayrollService {
       entityId: id,
       payrollBatchId: id,
       sourceModule: 'hr',
-      afterSummary: 'HR sent batch back for correction (status GENERATED)',
+      afterSummary: `Manager returned batch for correction: ${trimmed}`,
     });
   }
 

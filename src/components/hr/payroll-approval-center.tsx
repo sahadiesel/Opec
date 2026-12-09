@@ -56,6 +56,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { COMPACT_LIST_TABLE } from '@/components/ui/table-density';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -87,6 +89,15 @@ import { cn } from '@/lib/utils';
 import { formatPayrollYearMonthEnAbbrev, formatPayrollYearMonthMmYyyyThaiBE, timestampToHtmlDateValue } from '@/lib/date-thai';
 import { runStatusToD8Lifecycle } from '@/lib/payroll/d8';
 import { workerPayrollBatchStatusLabelTh } from '@/lib/payroll/worker-batch-status-display';
+import {
+  filterRowsByPayrollYearMonth,
+  payrollBatchYearMonth,
+  payrollYearOptionsFromYearMonths,
+} from '@/lib/payroll/payroll-batch-year-month';
+import {
+  PAYROLL_MONTH_FILTER_LATEST2,
+  PayrollYearMonthFilter,
+} from '@/components/payroll/payroll-year-month-filter';
 import {
   isOfficeRunPendingManagerApproval,
   officePayrollRunStatusLabelTh,
@@ -299,7 +310,7 @@ export function PayrollApprovalCenterD6({
 
   const batchesQuery = useMemoFirebase(() => {
     if (!firestore || !canWorker) return null;
-    return query(collection(firestore, 'payroll_batches'), orderBy('createdAt', 'desc'), limit(120));
+    return query(collection(firestore, 'payroll_batches'), orderBy('createdAt', 'desc'), limit(240));
   }, [firestore, canWorker]);
   const { data: allBatches, isLoading: loadingBatches } = useCollection<PayrollBatch>(batchesQuery as any);
 
@@ -360,8 +371,35 @@ export function PayrollApprovalCenterD6({
       if (d !== 0) return d;
       return (b.createdAt || 0) - (a.createdAt || 0);
     });
-    return list.slice(0, 60);
+    return list;
   }, [allBatches, currentUser]);
+
+  const [workerYearFilter, setWorkerYearFilter] = useState('all');
+  const [workerMonthFilter, setWorkerMonthFilter] = useState(PAYROLL_MONTH_FILTER_LATEST2);
+  const [returnReason, setReturnReason] = useState('');
+  /** กันกดซ้ำช่วงที่ Firestore ยังไม่สะท้อนสถานะใหม่ */
+  const [managerActionDoneId, setManagerActionDoneId] = useState<string | null>(null);
+
+  const workerBatchYearMonth = useCallback(
+    (b: PayrollBatch) => payrollBatchYearMonth(b, periodById.get(b.payrollPeriodId)),
+    [periodById],
+  );
+
+  const workerYearOptions = useMemo(
+    () => payrollYearOptionsFromYearMonths(workerBatches.map(workerBatchYearMonth)),
+    [workerBatches, workerBatchYearMonth],
+  );
+
+  const workerBatchesFiltered = useMemo(
+    () =>
+      filterRowsByPayrollYearMonth(
+        workerBatches,
+        workerBatchYearMonth,
+        workerYearFilter,
+        workerMonthFilter,
+      ),
+    [workerBatches, workerBatchYearMonth, workerYearFilter, workerMonthFilter],
+  );
 
   const officeRuns = useMemo(() => {
     const list = (allRuns || []).filter((r) => OFFICE_MANAGER_QUEUE_STATUSES.has(r.status));
@@ -418,6 +456,15 @@ export function PayrollApprovalCenterD6({
     () => workerBatches.find((b) => b.id === selectedBatchId) || null,
     [workerBatches, selectedBatchId]
   );
+
+  useEffect(() => {
+    if (!selectedBatchId) return;
+    if (!workerBatchesFiltered.some((b) => b.id === selectedBatchId)) {
+      setSelectedBatchId(null);
+      setWorkerLines(null);
+      setReturnReason('');
+    }
+  }, [workerBatchesFiltered, selectedBatchId]);
   const selectedRun = useMemo(
     () => officeRuns.find((r) => r.id === selectedRunId) || null,
     [officeRuns, selectedRunId]
@@ -572,6 +619,7 @@ export function PayrollApprovalCenterD6({
         title: 'อนุมัติและส่งบัญชีจ่ายเงินแล้ว',
         description: `Batch ${selectedBatch.id} → FINANCE_PREPARED (คิวบัญชีรอจ่ายตามรายการฝ่ายเงินเดือน)`,
       });
+      setManagerActionDoneId(selectedBatch.id);
       setWorkerLines(null);
       await loadWorkerLines(selectedBatch.id);
     } catch (e) {
@@ -583,11 +631,19 @@ export function PayrollApprovalCenterD6({
 
   const handleWorkerSendBack = async () => {
     if (!firestore || !selectedBatch || !canWorkerEditBatch) return;
+    if (selectedBatch.status !== 'HR_REVIEWED') return;
     setBusy(true);
     try {
       const svc = new PayrollService(firestore);
-      await svc.sendBackBatch(selectedBatch.id, currentUser);
-      toast({ title: 'ส่งกลับแก้ไข', description: 'สถานะคืนเป็น GENERATED' });
+      const reason = returnReason.trim();
+      if (!reason) {
+        toast({ variant: 'destructive', title: 'ยังไม่ได้ใส่เหตุผล', description: 'ระบุให้ฝ่ายเงินเดือนรู้ว่าต้องแก้จุดไหน' });
+        return;
+      }
+      await svc.sendBackBatch(selectedBatch.id, currentUser, reason);
+      toast({ title: 'ส่งกลับแก้ไข', description: 'สถานะเป็นรอการแก้ไข — ฝ่ายเงินเดือนเห็นเหตุผลบนงวดนี้' });
+      setManagerActionDoneId(selectedBatch.id);
+      setReturnReason('');
       setWorkerLines(null);
       await loadWorkerLines(selectedBatch.id);
     } catch (e) {
@@ -711,11 +767,21 @@ export function PayrollApprovalCenterD6({
             <>
               <Card>
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-base">งวดลูกจ้างที่เกี่ยวข้อง</CardTitle>
-                    <CardDescription>
-                      คอลัมน์สถานะแสดงความหมายเป็นภาษาไทย — HR_REVIEWED ={' '}
-                      <span className="font-medium text-foreground">รอผู้จัดการอนุมัติ</span>
-                    </CardDescription>
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div>
+                        <CardTitle className="text-base">งวดลูกจ้างที่เกี่ยวข้อง</CardTitle>
+                        <CardDescription>
+                          คอลัมน์สถานะแสดงความหมายเป็นภาษาไทย — ค่าเริ่มต้นแสดง 2 เดือนล่าสุด
+                        </CardDescription>
+                      </div>
+                      <PayrollYearMonthFilter
+                        years={workerYearOptions}
+                        year={workerYearFilter}
+                        month={workerMonthFilter}
+                        onYearChange={setWorkerYearFilter}
+                        onMonthChange={setWorkerMonthFilter}
+                      />
+                    </div>
                   </CardHeader>
                 <CardContent className="p-0">
                   <Table className={D6_COMPACT_LIST_TABLE}>
@@ -729,20 +795,21 @@ export function PayrollApprovalCenterD6({
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {workerBatches.length === 0 ? (
+                      {workerBatchesFiltered.length === 0 ? (
                         <TableRow>
                           <TableCell colSpan={5} className="text-center text-muted-foreground py-10 h-auto">
-                            ไม่มีงวดในรายการ D6 (รวมงวดย้อนหลังสำหรับสลิป)
+                            ไม่มีงวดในช่วงปี/เดือนที่เลือก
                           </TableCell>
                         </TableRow>
                       ) : (
-                        workerBatches.map((b) => (
+                        workerBatchesFiltered.map((b) => (
                           <TableRow
                             key={b.id}
                             className={cn('cursor-pointer', selectedBatchId === b.id && 'bg-muted/50')}
                             onClick={() => {
                               const same = selectedBatchId === b.id;
                               setSelectedBatchId(b.id);
+                              setReturnReason('');
                               setValidationFocusCheckId(null);
                               /** ถ้าคลิกแถวเดิม selectedBatchId ไม่เปลี่ยน → effect ไม่รัน — ต้องโหลดบรรทัดเอง */
                               if (same) {
@@ -763,10 +830,12 @@ export function PayrollApprovalCenterD6({
                                 className={
                                   b.status === 'HR_REVIEWED'
                                     ? 'border-amber-500/60 bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100'
-                                    : ''
+                                    : b.status === 'GENERATED' && b.managerReturnReason?.trim()
+                                      ? 'border-orange-500/70 bg-orange-50 text-orange-950'
+                                      : ''
                                 }
                               >
-                                {workerPayrollBatchStatusLabelTh(b.status)}
+                                {workerPayrollBatchStatusLabelTh(b.status, b)}
                               </Badge>
                             </TableCell>
                             <TableCell className="text-right tabular-nums">{b.totalWorkers}</TableCell>
@@ -816,8 +885,10 @@ export function PayrollApprovalCenterD6({
                               : ''
                           }
                         >
-                          {workerPayrollBatchStatusLabelTh(selectedBatch.status)}
-                          <span className="ml-1 font-mono text-[10px] opacity-60">({selectedBatch.status})</span>
+                          {workerPayrollBatchStatusLabelTh(selectedBatch.status, selectedBatch)}
+                          {selectedBatch.status === 'GENERATED' && selectedBatch.managerReturnReason?.trim() ? null : (
+                            <span className="ml-1 font-mono text-[10px] opacity-60">({selectedBatch.status})</span>
+                          )}
                         </Badge>
                       </div>
                       <div>
@@ -925,25 +996,57 @@ export function PayrollApprovalCenterD6({
                         (สถานะ FINANCE_PREPARED)
                       </CardDescription>
                     </CardHeader>
-                    <CardContent className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                      <Button
-                        disabled={
-                          busy ||
-                          !canManagerApproveWorkerBatch ||
-                          workerBlocking ||
-                          selectedBatch.status !== 'HR_REVIEWED'
-                        }
-                        onClick={() => void handleManagerApprovePayout()}
-                      >
-                        อนุมัติและส่งบัญชีจ่ายเงิน
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={busy || !canWorkerEditBatch || !['GENERATED', 'HR_REVIEWED'].includes(selectedBatch.status)}
-                        onClick={() => void handleWorkerSendBack()}
-                      >
-                        ส่งกลับแก้ไข
-                      </Button>
+                    <CardContent className="space-y-3">
+                      {selectedBatch.status === 'HR_REVIEWED' && managerActionDoneId !== selectedBatch.id ? (
+                        <>
+                          <div className="space-y-1.5 max-w-xl">
+                            <Label htmlFor="manager-return-reason">เหตุผลที่ส่งกลับแก้ไข</Label>
+                            <Textarea
+                              id="manager-return-reason"
+                              rows={3}
+                              value={returnReason}
+                              onChange={(e) => setReturnReason(e.target.value)}
+                              placeholder="ระบุให้ฝ่ายเงินเดือนรู้ว่าต้องแก้จุดไหน"
+                              disabled={busy}
+                            />
+                          </div>
+                          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                            <Button
+                              disabled={
+                                busy ||
+                                !canManagerApproveWorkerBatch ||
+                                workerBlocking ||
+                                selectedBatch.status !== 'HR_REVIEWED'
+                              }
+                              onClick={() => void handleManagerApprovePayout()}
+                            >
+                              อนุมัติและส่งบัญชีจ่ายเงิน
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              disabled={
+                                busy ||
+                                !canWorkerEditBatch ||
+                                selectedBatch.status !== 'HR_REVIEWED' ||
+                                !returnReason.trim()
+                              }
+                              onClick={() => void handleWorkerSendBack()}
+                            >
+                              ส่งกลับแก้ไข
+                            </Button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="space-y-2 text-sm text-muted-foreground">
+                          <p>ปุ่มอนุมัติและส่งกลับใช้ได้เฉพาะงวดที่สถานะรอผู้จัดการอนุมัติ</p>
+                          {selectedBatch.managerReturnReason?.trim() ? (
+                            <p className="text-foreground">
+                              <span className="font-medium">เหตุผลที่ส่งกลับ: </span>
+                              {selectedBatch.managerReturnReason.trim()}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
                     </CardContent>
                   </Card>
 

@@ -29,6 +29,15 @@ import { formatStoredDateRangeThaiBE } from '@/lib/date-thai';
 import { PayrollBatch, PayrollPeriod, PayrollPeriodStatus, PoMonthTimesheetReview, User } from '@/lib/types';
 import { isSystemAdmin } from '@/lib/permission-core';
 import { workerBatchStatusBadge } from '@/lib/payroll/worker-batch-status-badge';
+import {
+  filterRowsByPayrollYearMonth,
+  payrollBatchYearMonth,
+  payrollYearOptionsFromYearMonths,
+} from '@/lib/payroll/payroll-batch-year-month';
+import {
+  PAYROLL_MONTH_FILTER_LATEST2,
+  PayrollYearMonthFilter,
+} from '@/components/payroll/payroll-year-month-filter';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
 import { collection, query, orderBy, limit, where, getDocs, updateDoc, doc, deleteField } from 'firebase/firestore';
@@ -164,15 +173,45 @@ function PayrollBatchesPageContent() {
 
   const batchQuery = useMemoFirebase(() => {
     if (!firestore || !canAccessBatchesPage) return null;
-    return query(collection(firestore, 'payroll_batches'), orderBy('createdAt', 'desc'), limit(50));
+    return query(collection(firestore, 'payroll_batches'), orderBy('createdAt', 'desc'), limit(240));
   }, [firestore, canAccessBatchesPage]);
   const { data: batches, isLoading: isBatchesLoading } = useCollection<PayrollBatch>(batchQuery as any);
-  const visibleBatches = useMemo(() => {
+  const statusFilteredBatches = useMemo(() => {
     const list = batches ?? [];
     if (!accountingPayoutQueueOnly) return list;
     const allow = new Set<PayrollBatch['status']>(WORKER_BATCH_STATUSES_FOR_ACCOUNTING_PAYOUT);
     return list.filter((b) => allow.has(b.status));
   }, [batches, accountingPayoutQueueOnly]);
+
+  const periodById = useMemo(() => {
+    const m = new Map<string, PayrollPeriod>();
+    for (const p of periods ?? []) m.set(p.id, p);
+    return m;
+  }, [periods]);
+
+  const [listYearFilter, setListYearFilter] = useState('all');
+  const [listMonthFilter, setListMonthFilter] = useState(PAYROLL_MONTH_FILTER_LATEST2);
+
+  const batchYearMonth = useCallback(
+    (b: PayrollBatch) => payrollBatchYearMonth(b, periodById.get(b.payrollPeriodId)),
+    [periodById],
+  );
+
+  const listYearOptions = useMemo(
+    () => payrollYearOptionsFromYearMonths(statusFilteredBatches.map(batchYearMonth)),
+    [statusFilteredBatches, batchYearMonth],
+  );
+
+  const visibleBatches = useMemo(
+    () =>
+      filterRowsByPayrollYearMonth(
+        statusFilteredBatches,
+        batchYearMonth,
+        listYearFilter,
+        listMonthFilter,
+      ),
+    [statusFilteredBatches, batchYearMonth, listYearFilter, listMonthFilter],
+  );
 
   const periodsQuery = useMemoFirebase(() => {
     if (!firestore || !canAccessBatchesPage) return null;
@@ -367,7 +406,9 @@ function PayrollBatchesPageContent() {
     }
   };
 
-  const getStatusBadge = (status: string) => <StatusBadge {...workerBatchStatusBadge(status)} />;
+  const getStatusBadge = (batch: PayrollBatch) => (
+    <StatusBadge {...workerBatchStatusBadge(batch.status, batch)} />
+  );
 
   if (userLoading || !currentUser) return null;
   if (!canAccessBatchesPage) {
@@ -393,7 +434,7 @@ function PayrollBatchesPageContent() {
                 title="นโยบายการเบิกจ่าย"
                 tips={[
                   'รายการที่เข้า Payroll Batch ต้องเป็นใบงานรายวันที่ระบบตั้ง readyForPayroll แล้ว — เกิดหลังล็อกงวด/ปิดงวดที่เอกสารสรุปลงเวลารายเดือน (PO + เดือน) ซึ่งจะส่งต่อไปยังพอร์ทัลลูกค้า และเป็นฐานทำใบแจ้งหนี้จากสรุปรายเดือน (แทนการอ้าง Wave เดิม)',
-                  'ลำดับการอนุมัติภายใน: ฝ่ายเงินเดือนส่งขออนุมัติ → ผู้จัดการ HR / ผู้จัดการปฏิบัติการกดอนุมัติจ่ายเงินครั้งเดียว → สถานะ FINANCE_PREPARED (คิวบัญชีรอจ่าย) → บัญชีกด «ยืนยันจ่าย» ในหน้ารายละเอียด batch พร้อมเลือกบัญชีธนาคารตัดจ่าย — จึงจะมีสถานะ PAID + ลง cashbook',
+                  'ลำดับการอนุมัติภายใน: ฝ่ายเงินเดือนส่งให้ผู้จัดการอนุมัติ → ผู้จัดการที่ศูนย์อนุมัติกดอนุมัติจ่ายเงินครั้งเดียว → สถานะ FINANCE_PREPARED (คิวบัญชีรอจ่าย) → บัญชีกด «ยืนยันจ่าย» พร้อมเลือกบัญชีธนาคารตัดจ่าย — จึงจะมีสถานะ PAID + ลง cashbook งวดที่ยังไม่ถึงผู้จัดการขออนุมัติจ่ายเงินไม่ได้',
                   'ข้อมูลใน Batch จะถูก Snapshot ไว้เพื่อป้องกันการเปลี่ยนแปลงย้อนหลังในประวัติคนงาน',
                 ]}
               />
@@ -405,7 +446,7 @@ function PayrollBatchesPageContent() {
             {accountingPayoutQueueOnly && (
               <p className="text-xs text-blue-800 bg-blue-50/80 border border-blue-200 rounded-md px-2.5 py-1.5 max-w-3xl leading-snug">
                 <strong>มุมมองบัญชี (เฉพาะทำจ่าย):</strong> แสดงเฉพาะงวดที่ <strong>ส่งถึงฝ่ายบัญชีแล้ว (FINANCE_PREPARED ขึ้นไป)</strong> —
-                หลังผู้จัดการ HR / ผู้จัดการปฏิบัติการกดอนุมัติจ่ายเงินที่ศูนย์อนุมัติ (หรือหน้ารายละเอียด batch) ระบบจะตั้งสถานะเป็น FINANCE_PREPARED โดยตรง — ไม่มีขั้นส่งบัญชีแยก
+                หลังผู้จัดการ HR / ผู้จัดการปฏิบัติการกดอนุมัติจ่ายเงินที่ศูนย์อนุมัติ ระบบจะตั้งสถานะเป็น FINANCE_PREPARED โดยตรง — ไม่มีขั้นส่งบัญชีแยก งวดที่ยังไม่ส่งให้ผู้จัดการจะไม่เข้าคิวนี้
               </p>
             )}
           </div>
@@ -796,6 +837,16 @@ function PayrollBatchesPageContent() {
         </AlertDialog>
 
         <Card className="shadow-lg border-none overflow-hidden">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b px-4 py-3">
+            <p className="text-xs text-muted-foreground">ค่าเริ่มต้นแสดง 2 เดือนล่าสุด</p>
+            <PayrollYearMonthFilter
+              years={listYearOptions}
+              year={listYearFilter}
+              month={listMonthFilter}
+              onYearChange={setListYearFilter}
+              onMonthChange={setListMonthFilter}
+            />
+          </div>
           <CardContent className="p-0">
             {isBatchesLoading ? (
               <div className="py-20 text-center animate-pulse">กำลังประมวลผลข้อมูล...</div>
@@ -813,13 +864,27 @@ function PayrollBatchesPageContent() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {visibleBatches.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
+                        ไม่มีงวดในช่วงปี/เดือนที่เลือก
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
                   {visibleBatches.map((b) => (
                     <TableRow key={b.id} className="hover:bg-muted/30 group transition-colors cursor-pointer" onClick={() => router.push(`/payroll/batches/${b.id}`)}>
                       <TableCell className="pl-4 font-mono text-[11px] font-semibold text-primary">{b.id}</TableCell>
                       <TableCell className="capitalize text-[11px] font-medium">{b.workModeScope}</TableCell>
                       <TableCell className="text-center font-semibold tabular-nums">{b.totalWorkers} คน</TableCell>
                       <TableCell className="text-right font-bold text-primary tabular-nums">฿ {b.netAmount.toLocaleString()}</TableCell>
-                      <TableCell className="[&_.badge]:text-[10px]">{getStatusBadge(b.status)}</TableCell>
+                      <TableCell className="[&_.badge]:text-[10px]">
+                        {getStatusBadge(b)}
+                        {b.status === 'GENERATED' && b.managerReturnReason?.trim() ? (
+                          <p className="mt-1 max-w-[220px] text-[10px] leading-snug text-orange-900" title={b.managerReturnReason}>
+                            {b.managerReturnReason.trim()}
+                          </p>
+                        ) : null}
+                      </TableCell>
                       <TableCell className="text-[10px] text-muted-foreground whitespace-nowrap">{formatDateThaiBE(b.createdAt)}</TableCell>
                       <TableCell
                         className="text-right pr-3"

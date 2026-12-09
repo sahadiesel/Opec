@@ -219,6 +219,13 @@ export interface PayrollBatch {
   hrApprovedAt?: number;
   financePreparedBy?: string;
   financePreparedAt?: number;
+  /**
+   * ผู้จัดการที่ศูนย์อนุมัติส่งกลับให้แก้ — สถานะยังเป็น GENERATED
+   * ป้ายที่แสดงคือ「รอการแก้ไข」จนกว่าฝ่ายเงินเดือนจะส่งขออนุมัติใหม่
+   */
+  managerReturnReason?: string;
+  managerReturnedBy?: string;
+  managerReturnedAt?: number;
   /** บัญชีไม่อนุมัติจ่าย — ส่งกลับฝ่ายเงินเดือนตรวจ (GENERATED) */
   financeRejectedBy?: string;
   financeRejectedAt?: number;

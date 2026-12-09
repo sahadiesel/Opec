@@ -12,7 +12,20 @@ const WORKER_BATCH_STATUS_LABEL_TH: Record<PayrollBatchStatus, string> = {
   LOCKED: 'ล็อก (snapshot)',
 };
 
-export function workerPayrollBatchStatusLabelTh(status: PayrollBatchStatus | string): string {
+/** ผู้จัดการส่งกลับให้ฝ่ายเงินเดือนแก้ — เก็บสถานะ GENERATED แต่ป้ายเป็น「รอการแก้ไข」 */
+export function workerPayrollBatchAwaitingCorrection(
+  batch?: { status?: string | null; managerReturnReason?: string | null } | null,
+): boolean {
+  return batch?.status === 'GENERATED' && String(batch.managerReturnReason || '').trim().length > 0;
+}
+
+export function workerPayrollBatchStatusLabelTh(
+  status: PayrollBatchStatus | string,
+  batch?: { managerReturnReason?: string | null } | null,
+): string {
+  if (status === 'GENERATED' && String(batch?.managerReturnReason || '').trim()) {
+    return 'รอการแก้ไข';
+  }
   return WORKER_BATCH_STATUS_LABEL_TH[status as PayrollBatchStatus] ?? String(status);
 }
 

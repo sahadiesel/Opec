@@ -294,7 +294,7 @@ export function WorkerInfoTab({
                 <Input disabled={profileLocked} value={(isEditingProfile ? editedWorker.thaiNationalId : worker.thaiNationalId) ?? ''} onChange={e => setEditedWorker({...editedWorker, thaiNationalId: e.target.value})} />
               </div>
               <div className="space-y-2">
-                <Label className="font-bold">คำนำหน้าชื่อ (ภาษาไทย)</Label>
+                <Label className="font-bold">คำนำหน้าชื่อ (ภาษาไทย) *</Label>
                 <NameTitleSelect
                   disabled={profileLocked}
                   value={(isEditingProfile ? editedWorker.nameTitle : worker.nameTitle) ?? ''}
@@ -302,11 +302,11 @@ export function WorkerInfoTab({
                 />
               </div>
               <div className="space-y-2">
-                <Label className="font-bold">ชื่อ (ภาษาไทย)</Label>
+                <Label className="font-bold">ชื่อ (ภาษาไทย) *</Label>
                 <Input disabled={profileLocked} value={(isEditingProfile ? editedWorker.firstNameTh : worker.firstNameTh) ?? ''} onChange={e => setEditedWorker({...editedWorker, firstNameTh: e.target.value})} />
               </div>
               <div className="space-y-2">
-                <Label className="font-bold">นามสกุล (ภาษาไทย)</Label>
+                <Label className="font-bold">นามสกุล (ภาษาไทย) *</Label>
                 <Input disabled={profileLocked} value={(isEditingProfile ? editedWorker.lastNameTh : worker.lastNameTh) ?? ''} onChange={e => setEditedWorker({...editedWorker, lastNameTh: e.target.value})} />
               </div>
               <div className="space-y-2">
@@ -424,7 +424,7 @@ export function WorkerInfoTab({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 xl:gap-5">
               <div className="space-y-2">
-                <Label className="font-bold">ที่อยู่ (Residential Address)</Label>
+                <Label className="font-bold">ที่อยู่ (Residential Address) *</Label>
                 <Textarea
                   disabled={profileLocked}
                   rows={5}
@@ -456,7 +456,7 @@ export function WorkerInfoTab({
 
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4 xl:gap-5">
               <div className="space-y-2 col-span-2">
-                <Label className="font-bold">ชื่อผู้ติดต่อฉุกเฉิน (Contact Name)</Label>
+                <Label className="font-bold">ชื่อผู้ติดต่อฉุกเฉิน (Contact Name) *</Label>
                 <Input
                   disabled={profileLocked}
                   value={(isEditingProfile ? editedWorker.emergencyContactName : worker.emergencyContactName) ?? ''}
@@ -464,7 +464,7 @@ export function WorkerInfoTab({
                 />
               </div>
               <div className="space-y-2 col-span-2">
-                <Label className="font-bold">เบอร์โทรฉุกเฉิน (Emergency Phone)</Label>
+                <Label className="font-bold">เบอร์โทรฉุกเฉิน (Emergency Phone) *</Label>
                 <Input
                   disabled={profileLocked}
                   value={(isEditingProfile ? editedWorker.emergencyContactPhone : worker.emergencyContactPhone) ?? ''}

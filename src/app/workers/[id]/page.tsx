@@ -523,9 +523,26 @@ function WorkerDetailContent({ id }: { id: string }) {
       return;
     }
     if (!workerRef || !worker) return;
-    const firstName = String(editedWorker.firstName ?? worker.firstName ?? '').trim();
-    if (!firstName) {
-      toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'กรุณาระบุชื่อ (ภาษาอังกฤษ)' });
+    const merged = { ...worker, ...editedWorker };
+    const filled = (v: unknown) => String(v ?? '').trim().length > 0;
+    const missing: string[] = [];
+    if (!filled(merged.workerCode)) missing.push('รหัสคนงาน');
+    if (!filled(merged.thaiNationalId)) missing.push('เลขบัตรประชาชน');
+    if (!filled(merged.nameTitle)) missing.push('คำนำหน้าชื่อ (ภาษาไทย)');
+    if (!filled(merged.firstNameTh)) missing.push('ชื่อ (ภาษาไทย)');
+    if (!filled(merged.lastNameTh)) missing.push('นามสกุล (ภาษาไทย)');
+    if (!filled(merged.firstName)) missing.push('ชื่อ (ภาษาอังกฤษ)');
+    if (!filled(merged.lastName)) missing.push('นามสกุล (ภาษาอังกฤษ)');
+    if (!filled(merged.contactPhone)) missing.push('เบอร์โทรศัพท์');
+    if (!filled(merged.address)) missing.push('ที่อยู่');
+    if (!filled(merged.emergencyContactName)) missing.push('ชื่อผู้ติดต่อฉุกเฉิน');
+    if (!filled(merged.emergencyContactPhone)) missing.push('เบอร์โทรฉุกเฉิน');
+    if (missing.length > 0) {
+      toast({
+        variant: 'destructive',
+        title: 'ข้อมูลไม่ครบ',
+        description: `ยังไม่ได้ใส่: ${missing.join(', ')}`,
+      });
       return;
     }
     persistWorkerMaster(pickWorkerPatch(WORKER_PROFILE_KEYS), 'บันทึกข้อมูลส่วนตัวแล้ว');

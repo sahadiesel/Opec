@@ -57,7 +57,6 @@ import {
   isMatrixControlledRole,
 } from '@/lib/permissions';
 import {
-  canApproveWorkerPayrollBatchAsManager,
   isHrManager,
   isOperationManager,
   isPayrollOfficer,
@@ -139,8 +138,6 @@ export function PayrollBatchDetailView({
   const ensuredTimesheetLockBatchIdRef = useRef<string | null>(null);
   const canEditBatch = payrollPerm('payroll_worker', 'edit_batch');
   const canRemoveBatchLine = canRemoveWorkerLineFromPayrollBatch(currentUser as User);
-  /** อนุมัติยอดหลัง HR_REVIEWED — เฉพาะผู้จัดการ (ไม่ใช่ payroll_officer) */
-  const canManagerApproveWorkerBatch = canApproveWorkerPayrollBatchAsManager(currentUser as User);
   const canOpenPayrollApprovalCenter = canViewHrApprovalSubsection(
     currentUser as User,
     isSystemAdmin(currentUser) || isSimpleAdmin(currentUser)
@@ -497,7 +494,7 @@ export function PayrollBatchDetailView({
       const body = buildWorkerPayrollBatchLinesListPrintHtml({
         batchId: batch.id,
         periodLabel: period?.label || batch.payrollPeriodId,
-        batchStatusLabel: workerPayrollBatchStatusLabelTh(batch.status),
+        batchStatusLabel: workerPayrollBatchStatusLabelTh(batch.status, batch),
         rows,
         workerCountLabel: String(linesSorted.length || safeNum(batch.totalWorkers)),
         grossTotalLabel: fmtBaht(displayBatchTotals.gross),
@@ -543,29 +540,11 @@ export function PayrollBatchDetailView({
       const svc = new PayrollService(firestore);
       await svc.submitOfficerBatchForPayoutApproval(batch.id, currentUser as User);
       toast({
-        title: 'ส่งขออนุมัติทำจ่ายแล้ว',
-        description: 'Batch will be queued for manager approval (HR_REVIEWED) in the Payroll approval center',
+        title: 'ส่งให้ผู้จัดการอนุมัติแล้ว',
+        description: 'งวดเข้าคิวศูนย์อนุมัติ รอผู้จัดการ — ยังไม่ขออนุมัติจ่ายเงิน',
       });
     } catch (e) {
       toast({ variant: 'destructive', title: 'ส่งคำขอไม่สำเร็จ', description: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setPayoutActionBusy(false);
-    }
-  }, [firestore, batch, currentUser, toast]);
-
-  const handleManagerApprovePayout = useCallback(async () => {
-    if (!firestore || !batch || !currentUser) return;
-    if (!canApproveWorkerPayrollBatchAsManager(currentUser as User)) return;
-    setPayoutActionBusy(true);
-    try {
-      const svc = new PayrollService(firestore);
-      await svc.managerApprovePayoutAndNotifyAccounting(batch.id, currentUser as User);
-      toast({
-        title: 'อนุมัติและส่งบัญชีจ่ายเงินแล้ว',
-        description: 'สถานะ → FINANCE_PREPARED (คิวบัญชีรอจ่าย — ไม่มีขั้นส่งบัญชีแยก)',
-      });
-    } catch (e) {
-      toast({ variant: 'destructive', title: 'อนุมัติไม่สำเร็จ', description: e instanceof Error ? e.message : String(e) });
     } finally {
       setPayoutActionBusy(false);
     }
@@ -787,8 +766,10 @@ export function PayrollBatchDetailView({
               }
             >
               {isLocked && <Lock className="h-3 w-3 mr-2" />}
-              {workerPayrollBatchStatusLabelTh(batch.status)}
-              <span className="ml-1.5 font-mono text-[10px] opacity-70">({batch.status})</span>
+              {workerPayrollBatchStatusLabelTh(batch.status, batch)}
+              {batch.status === 'GENERATED' && batch.managerReturnReason?.trim() ? null : (
+                <span className="ml-1.5 font-mono text-[10px] opacity-70">({batch.status})</span>
+              )}
             </Badge>
           </div>
         </div>
@@ -831,12 +812,26 @@ export function PayrollBatchDetailView({
         {batch.status === 'GENERATED' && canEditBatch && (isSystemAdmin(currentUser) || isPayrollOfficer(currentUser)) && (
           <Card className="border-l-4 border-l-amber-500/80">
             <CardHeader className="pb-2">
-              <CardTitle className="text-base">ฝ่ายเงินเดือน</CardTitle>
+              <CardTitle className="text-base">
+                {batch.managerReturnReason?.trim() ? 'รอการแก้ไข' : 'ฝ่ายเงินเดือน'}
+              </CardTitle>
               <CardDescription>
-                ตรวจรายละเอียด/correction ครบแล้ว ให้กดส่งงวดนี้เข้าคิวอนุมัติ — งวดจะไปแสดงที่ศูนย์อนุมัติ (D6) รอ
-                ผู้จัดการปฏิบัติการ/HR (ฝ่ายเงินเดือนไม่ต้องเข้าศูนย์อนุมัติ)
+                {batch.managerReturnReason?.trim()
+                  ? 'ผู้จัดการส่งกลับให้งวดนี้ — แก้ตามเหตุผลด้านล่าง แล้วส่งให้ผู้จัดการอนุมัติใหม่ ปุ่มนี้ยังไม่ขออนุมัติจ่ายเงิน'
+                  : 'งวดนี้ยังไม่ถึงผู้จัดการ จึงขออนุมัติจ่ายเงินไม่ได้ ปุ่มด้านล่างส่งเข้าคิวศูนย์อนุมัติ (D6) เท่านั้น — จ่ายเงินได้หลังผู้จัดการอนุมัติที่ศูนย์อนุมัติ'}
               </CardDescription>
             </CardHeader>
+            {batch.managerReturnReason?.trim() ? (
+              <CardContent className="pt-0 pb-2">
+                <p className="rounded-md border border-orange-200 bg-orange-50 px-3 py-2 text-sm text-orange-950">
+                  <span className="font-semibold">เหตุผลจากผู้จัดการ: </span>
+                  {batch.managerReturnReason.trim()}
+                  {batch.managerReturnedBy ? (
+                    <span className="mt-1 block text-xs text-orange-900/80">โดย {batch.managerReturnedBy}</span>
+                  ) : null}
+                </p>
+              </CardContent>
+            ) : null}
             <CardContent className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Button
@@ -847,7 +842,7 @@ export function PayrollBatchDetailView({
                   onClick={() => void handleOfficerSubmitForPayout()}
                 >
                   {payoutActionBusy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : null}
-                  ส่งขออนุมัติทำจ่าย
+                  ส่งให้ผู้จัดการอนุมัติ
                 </Button>
                 {canOpenPayrollApprovalCenter && (
                   <Button variant="outline" size="sm" asChild>
@@ -879,43 +874,21 @@ export function PayrollBatchDetailView({
           </Card>
         )}
 
-        {batch.status === 'HR_REVIEWED' && !canManagerApproveWorkerBatch && (
+        {batch.status === 'HR_REVIEWED' && (
           <Card className="border-l-4 border-l-slate-400/90 bg-muted/15">
             <CardHeader className="pb-2">
               <CardTitle className="text-base">รอผู้จัดการอนุมัติ</CardTitle>
               <CardDescription>
-                ฝ่ายเงินเดือนส่งขออนุมัติแล้ว — งวดนี้อยู่ในคิวของผู้จัดการปฏิบัติการ/HR ที่ศูนย์อนุมัติ (Payroll D6)
-                ไม่แสดงในคิวอนุมัติของ payroll officer
+                งวดนี้ส่งถึงผู้จัดการแล้ว อนุมัติจ่ายเงินหรือส่งกลับแก้ไขทำได้ที่ศูนย์อนุมัติเท่านั้น — หน้านี้ขออนุมัติจ่ายเงินเองไม่ได้
               </CardDescription>
             </CardHeader>
-          </Card>
-        )}
-
-        {batch.status === 'HR_REVIEWED' && canManagerApproveWorkerBatch && (
-          <Card className="border-l-4 border-l-emerald-600/80">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">ผู้จัดการ/ศูนย์อนุมัติ</CardTitle>
-              <CardDescription>
-                งวด: {period?.label || batch.payrollPeriodId} — ตรวจยอดรวมแล้ว กดอนุมัติและส่งบัญชีจ่ายเงินเพื่อเข้าคิวบัญชีรอจ่าย (FINANCE_PREPARED)
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                className="gap-2"
-                disabled={payoutActionBusy}
-                onClick={() => void handleManagerApprovePayout()}
-              >
-                {payoutActionBusy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : null}
-                อนุมัติและส่งบัญชีจ่ายเงิน
-              </Button>
-              {canOpenPayrollApprovalCenter && (
+            {canOpenPayrollApprovalCenter ? (
+              <CardContent className="pt-0">
                 <Button variant="outline" size="sm" asChild>
-                  <Link href={`/hr/payroll-approval?batch=${id}`}>รายละเอียด/แผง D6</Link>
+                  <Link href={`/hr/payroll-approval?batch=${id}`}>ไปศูนย์อนุมัติ (D6)</Link>
                 </Button>
-              )}
-            </CardContent>
+              </CardContent>
+            ) : null}
           </Card>
         )}
 

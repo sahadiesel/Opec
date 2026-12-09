@@ -3,8 +3,20 @@ import type { PayrollBatchStatus } from '@/lib/types';
 import { workerPayrollBatchStatusLabelTh } from '@/lib/payroll/worker-batch-status-display';
 
 /** Status badge for worker `PayrollBatch.status` (HR / payroll batches list). */
-export function workerBatchStatusBadge(status: PayrollBatchStatus | string): StatusBadgeSpec {
-  const label = workerPayrollBatchStatusLabelTh(status);
+export function workerBatchStatusBadge(
+  status: PayrollBatchStatus | string,
+  batch?: { managerReturnReason?: string | null } | null,
+): StatusBadgeSpec {
+  const awaitingFix = status === 'GENERATED' && String(batch?.managerReturnReason || '').trim().length > 0;
+  const label = workerPayrollBatchStatusLabelTh(status, batch);
+  if (awaitingFix) {
+    return {
+      label,
+      tone: 'warning',
+      className: 'border-orange-500/70 bg-orange-50 text-orange-950',
+      title: String(batch?.managerReturnReason || '').trim(),
+    };
+  }
   switch (status) {
     case 'GENERATED':
       return { label, tone: 'info', className: 'border-transparent text-blue-700', title: status };
