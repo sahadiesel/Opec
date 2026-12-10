@@ -183,6 +183,12 @@ function PayrollBatchesPageContent() {
     return list.filter((b) => allow.has(b.status));
   }, [batches, accountingPayoutQueueOnly]);
 
+  const periodsQuery = useMemoFirebase(() => {
+    if (!firestore || !canAccessBatchesPage) return null;
+    return query(collection(firestore, 'payroll_periods'), orderBy('startDate', 'desc'));
+  }, [firestore, canAccessBatchesPage]);
+  const { data: periods } = useCollection<PayrollPeriod>(periodsQuery as any);
+
   const periodById = useMemo(() => {
     const m = new Map<string, PayrollPeriod>();
     for (const p of periods ?? []) m.set(p.id, p);
@@ -212,12 +218,6 @@ function PayrollBatchesPageContent() {
       ),
     [statusFilteredBatches, batchYearMonth, listYearFilter, listMonthFilter],
   );
-
-  const periodsQuery = useMemoFirebase(() => {
-    if (!firestore || !canAccessBatchesPage) return null;
-    return query(collection(firestore, 'payroll_periods'), orderBy('startDate', 'desc'));
-  }, [firestore, canAccessBatchesPage]);
-  const { data: periods } = useCollection<PayrollPeriod>(periodsQuery as any);
 
   const poMonthReviewsQuery = useMemoFirebase(() => {
     if (!firestore || !canAccessBatchesPage) return null;
