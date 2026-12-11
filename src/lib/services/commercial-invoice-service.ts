@@ -71,9 +71,18 @@ import {
   isStandbyOnlyClosedTripBatch,
   isTripBatchCommercialInvoiceActive,
   markTripBatchInvoiced,
+  markTripMembersInvoiced,
+  releaseFinishedTripWorkersForBilling,
   releaseTripBatchesLinkedToCommercialInvoice,
   releaseTripBillingBatchAfterInvoiceRemoved,
 } from '@/lib/services/trip-billing-service';
+import {
+  coverageFromInvoiceDocs,
+  finishedTripBillableInMonth,
+  listFinishedTripCandidates,
+  shiftYearMonth,
+  tripWindowAlreadyInvoiced,
+} from '@/lib/timesheet/finished-trip-billing';
 import {
   loadTripMobDemobMembers,
   resolveTripMobDemobLocationChoice,
@@ -689,15 +698,6 @@ async function detachRangesBilledByInactiveInvoices(
   }));
 }
 
-function reviewOverlapsYearMonth(review: MobCycleBillingReview, ym: string): boolean {
-  if ((review.spansYearMonths ?? []).includes(ym)) return true;
-  const start = String(review.tripStartDate || review.tripAnchorStartDate || '').slice(0, 7);
-  const end = String(review.tripEndDate || review.tripStartDate || review.tripAnchorStartDate || '').slice(0, 7);
-  if (!/^\d{4}-\d{2}$/.test(start)) return false;
-  const endYm = /^\d{4}-\d{2}$/.test(end) ? end : start;
-  return start <= ym && endYm >= ym;
-}
-
 async function loadMobReviewsForPo(db: Firestore, poId: string): Promise<MobCycleBillingReview[]> {
   const snap = await getDocs(query(collection(db, 'mob_cycle_billing_reviews'), where('poId', '==', poId)));
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as MobCycleBillingReview));
@@ -709,11 +709,12 @@ async function tripWorkersFromReviews(
   po: PurchaseOrder,
   yearMonth: string,
   people: Array<{ workerId: string; workerName: string }>,
+  invoices: readonly CommercialInvoice[] = [],
 ): Promise<InvoiceReadyWorker[]> {
   let reviews = await loadMobReviewsForPo(db, po.id);
   const ids = new Set(people.map((p) => p.workerId));
   const hasBatch = reviews.some(
-    (r) => ids.has(r.workerId) && r.status !== 'void' && !!r.tripBillingBatchId && reviewOverlapsYearMonth(r, yearMonth),
+    (r) => ids.has(r.workerId) && r.status !== 'void' && !!r.tripBillingBatchId && finishedTripBillableInMonth(r, yearMonth),
   );
   if (!hasBatch) {
     try {
@@ -734,16 +735,31 @@ async function tripWorkersFromReviews(
         r.status !== 'invoiced' &&
         r.status !== 'open' &&
         !!r.tripBillingBatchId &&
-        reviewOverlapsYearMonth(r, yearMonth),
+        finishedTripBillableInMonth(r, yearMonth),
     );
     for (const r of rows) {
+      if (
+        tripWindowAlreadyInvoiced(
+          {
+            workerId: r.workerId,
+            workerName: r.workerNameSnapshot || person.workerName,
+            mobCycleId: r.mobCycleId || r.id,
+            tripStartDate: r.tripStartDate,
+            tripEndDate: r.tripEndDate,
+          },
+          invoices,
+        )
+      ) {
+        continue;
+      }
       const batchId = r.tripBillingBatchId!;
-      const key = `t|${batchId}|${person.workerId}`;
+      const cycleId = String(r.mobCycleId || r.id || '').trim();
+      const key = `t|${batchId}|${cycleId}|${person.workerId}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const start = String(r.tripStartDate || '').slice(0, 10);
       const end = String(r.tripEndDate || '').slice(0, 10);
-      const detail = start && end ? `Trip ${start.slice(8)}–${end.slice(8)}` : 'Trip';
+      const detail = start && end ? `Trip ${start}–${end}` : 'Trip';
       out.push({
         key,
         kind: 'trip',
@@ -829,7 +845,99 @@ async function monthlyWorkersFromReadyTimesheets(
   return out;
 }
 
-/** คนที่ส่งรอออกบิลแล้ว และยังไม่มีใบแจ้งหนี้ครอบช่วงนั้น */
+/**
+ * รายชื่อสร้างใบแจ้งหนี้แบบ Trip ใช้เกณฑ์เดียวกับปุ่มส่งออกบิลบนตารางเวลา
+ * คนที่ demob แล้วและยังมีวันไม่อยู่ในใบ — ไม่ต้องกดส่งก่อน
+ */
+async function listFinishedTripWorkersForInvoice(
+  db: Firestore,
+  po: PurchaseOrder,
+  yearMonth: string,
+  invoices: readonly CommercialInvoice[],
+): Promise<InvoiceReadyWorker[]> {
+  let reviews: MobCycleBillingReview[] = [];
+  try {
+    const { syncMobCycleBillingReviewsForPo, loadMobCycleBillingReviewsForPo } = await import(
+      '@/lib/services/mob-cycle-billing-sync'
+    );
+    await syncMobCycleBillingReviewsForPo(db, po);
+    reviews = await loadMobCycleBillingReviewsForPo(db, po.id);
+  } catch {
+    reviews = await loadMobReviewsForPo(db, po.id);
+  }
+  const start = `${shiftYearMonth(yearMonth, -18)}-01`;
+  const end = lastDayOfCalendarMonth(yearMonth);
+  const snap = await getDocs(
+    query(
+      collection(db, 'daily_timesheets'),
+      where('purchaseOrderId', '==', po.id),
+      where('date', '>=', start),
+      where('date', '<=', end),
+    ),
+  );
+  const sheets = snap.docs.map((d) => {
+    const data = d.data() as {
+      workerId?: string;
+      workerNameSnapshot?: string;
+      date?: string;
+      eventType?: string;
+      readyForBilling?: boolean;
+    };
+    return {
+      id: d.id,
+      workerId: String(data.workerId || ''),
+      workerName: data.workerNameSnapshot,
+      poId: po.id,
+      date: String(data.date || ''),
+      eventType: data.eventType,
+      readyForBilling: data.readyForBilling,
+    };
+  });
+  const candidates = listFinishedTripCandidates({
+    monthYm: yearMonth,
+    sheets,
+    invoices: coverageFromInvoiceDocs(invoices),
+  });
+  const out: InvoiceReadyWorker[] = [];
+  for (const candidate of candidates) {
+    const review =
+      reviews.find(
+        (r) =>
+          r.workerId === candidate.workerId &&
+          r.status !== 'void' &&
+          r.status !== 'invoiced' &&
+          String(r.tripEndDate || '').slice(0, 10) === candidate.demobYmd,
+      ) ||
+      reviews.find(
+        (r) =>
+          r.workerId === candidate.workerId &&
+          r.status !== 'void' &&
+          r.status !== 'invoiced' &&
+          !!r.tripBillingBatchId &&
+          finishedTripBillableInMonth(r, yearMonth),
+      );
+    const batchId = String(review?.tripBillingBatchId || '').trim();
+    const cycleId = String(review?.mobCycleId || review?.id || candidate.demobYmd).trim();
+    const key = batchId
+      ? `t|${batchId}|${cycleId}|${candidate.workerId}`
+      : `t|sheet|${po.id}|${candidate.workerId}|${candidate.demobYmd}`;
+    if (out.some((row) => row.key === key)) continue;
+    out.push({
+      key,
+      kind: 'trip',
+      poId: po.id,
+      poCode: po.poCode || po.id,
+      workerId: candidate.workerId,
+      workerName: candidate.workerName,
+      yearMonth,
+      ...(batchId ? { tripBatchId: batchId } : {}),
+      detail: `Trip ${candidate.tripStartYmd}–${candidate.demobYmd}`,
+    });
+  }
+  return out;
+}
+
+/** คนที่ demob แล้วและยังไม่มีใบแจ้งหนี้ครอบรอบนั้น */
 export async function listWorkersReadyForInvoice(
   db: Firestore,
   customerId: string,
@@ -842,12 +950,17 @@ export async function listWorkersReadyForInvoice(
   const poSnap = await getDocs(query(collection(db, 'purchase_orders'), where('customerId', '==', cid)));
   const pos = poSnap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as PurchaseOrder));
   const out: InvoiceReadyWorker[] = [];
-  const modeByPoId = new Map<string, 'TRIP' | 'MONTHLY'>();
+  let customerInvoices: CommercialInvoice[] = [];
+  try {
+    const invSnap = await getDocs(query(collection(db, 'commercial_invoices'), where('customerId', '==', cid)));
+    customerInvoices = invSnap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as CommercialInvoice));
+  } catch {
+    customerInvoices = [];
+  }
 
   for (const po of pos) {
     if ((po.poType || 'contract') === 'quotation') continue;
     const billingMode = await resolveBillingMode(db, po);
-    modeByPoId.set(po.id, billingMode);
     const closures = await detachRangesBilledByInactiveInvoices(
       db,
       await fetchWorkerClosuresForPoMonth(db, po.id, ym),
@@ -865,30 +978,9 @@ export async function listWorkersReadyForInvoice(
       readyClosures.push(c);
     }
     if (billingMode === 'TRIP') {
-      const people = new Map<string, { workerId: string; workerName: string }>();
-      for (const c of readyClosures) {
-        people.set(c.workerId, { workerId: c.workerId, workerName: c.workerName || c.workerId });
-      }
-      try {
-        const reviews = await loadMobReviewsForPo(db, po.id);
-        for (const r of reviews) {
-          if (r.status === 'void') continue;
-          if (!reviewOverlapsYearMonth(r, ym)) continue;
-          const workerId = String(r.workerId || '').trim();
-          if (!workerId || people.has(workerId)) continue;
-          people.set(workerId, {
-            workerId,
-            workerName: r.workerNameSnapshot || workerId,
-          });
-        }
-      } catch {
-        /* ใช้รายจาก closure ถ้ามี */
-      }
-      if (people.size > 0) {
-        const tripRows = await tripWorkersFromReviews(db, po, ym, [...people.values()]);
-        for (const row of tripRows) {
-          if (!out.some((w) => w.key === row.key)) out.push(row);
-        }
+      const tripRows = await listFinishedTripWorkersForInvoice(db, po, ym, customerInvoices);
+      for (const row of tripRows) {
+        if (!out.some((w) => w.key === row.key)) out.push(row);
       }
       continue;
     }
@@ -930,58 +1022,13 @@ export async function listWorkersReadyForInvoice(
           batch = { ...batch, status: 'approved', sourceCommercialInvoiceId: undefined };
         }
       }
-      if (batch.sourceCommercialInvoiceId) continue;
-      if (batch.status !== 'approved' && batch.status !== 'ready') continue;
-      const start = String(batch.periodStart || '').slice(0, 7);
-      const end = String(batch.periodEnd || batch.periodStart || '').slice(0, 7);
-      const overlapsYm =
-        (start && start <= ym && (!end || end >= ym)) || start === ym || end === ym;
-      if (!overlapsYm) continue;
-      const po = pos.find((p) => p.id === batch.poId);
-      if (modeByPoId.get(batch.poId) !== 'TRIP') continue;
-      const ids = batch.memberWorkerIds ?? [];
-      const names = batch.memberWorkerNames ?? [];
-      ids.forEach((workerId, i) => {
-        const key = `t|${batch.id}|${workerId}`;
-        if (out.some((w) => w.key === key)) return;
-        out.push({
-          key,
-          kind: 'trip',
-          poId: batch.poId,
-          poCode: po?.poCode || batch.poId,
-          workerId,
-          workerName: names[i] || workerId,
-          yearMonth: ym,
-          tripBatchId: batch.id,
-          detail: 'Trip',
-        });
-      });
     }
   } catch {
     /* index อาจยังไม่มี — ราย monthly ยังใช้ได้ */
   }
 
-  const billedTripWorkers = new Set<string>();
-  try {
-    const invSnap = await getDocs(query(collection(db, 'commercial_invoices'), where('customerId', '==', cid)));
-    for (const d of invSnap.docs) {
-      const inv = d.data() as CommercialInvoice;
-      if (inv.status === 'VOID' || inv.status === 'REVISED') continue;
-      if (isCommercialInvoiceSuperseded(inv)) continue;
-      /** ใบตรวจภายในไม่บล็อกรายชื่อ — ให้สร้างใหม่ได้ถ้าใบเก่าถูกลบจากลิสต์ / ชุดค้าง invoiced */
-      if (inv.status !== 'ISSUED' && inv.status !== 'PENDING_CUSTOMER') continue;
-      const ps = String(inv.periodStart || '').slice(0, 7);
-      const pe = String(inv.periodEnd || '').slice(0, 7);
-      if (ps > ym || pe < ym) continue;
-      for (const wid of inv.coveredWorkerIds ?? []) billedTripWorkers.add(String(wid));
-    }
-  } catch {
-    /* ถ้าอ่านใบเก่าไม่ได้ ยังแสดงรายชื่อ trip */
-  }
-
-  const visible = out.filter((w) => w.kind !== 'trip' || !billedTripWorkers.has(w.workerId));
-  visible.sort((a, b) => a.workerName.localeCompare(b.workerName, 'th', { sensitivity: 'base' }));
-  return visible;
+  out.sort((a, b) => a.workerName.localeCompare(b.workerName, 'th', { sensitivity: 'base' }) || a.detail.localeCompare(b.detail));
+  return out;
 }
 
 export async function nextTripMobLocationPrompt(
@@ -1166,6 +1213,15 @@ export async function createCommercialInvoiceForReadyWorkers(
   }
 
   const trip = workers.filter((w) => w.kind === 'trip' && w.tripBatchId);
+  const markedTripPos = new Set<string>();
+  for (const w of trip) {
+    if (markedTripPos.has(w.poId)) continue;
+    markedTripPos.add(w.poId);
+    const po = poById.get(w.poId);
+    if (!po) continue;
+    const workerIds = trip.filter((row) => row.poId === w.poId).map((row) => row.workerId);
+    await releaseFinishedTripWorkersForBilling(db, po, w.yearMonth, workerIds, { allowNone: true });
+  }
   const byBatch = new Map<string, InvoiceReadyWorker[]>();
   for (const w of trip) {
     const list = byBatch.get(w.tripBatchId!) ?? [];
@@ -1310,12 +1366,12 @@ export async function createCommercialInvoiceForReadyWorkers(
       }
       for (const batchId of byBatch.keys()) {
         const group = byBatch.get(batchId) ?? [];
-        const snap = await getDoc(doc(db, 'trip_billing_batches', batchId));
-        if (!snap.exists()) continue;
-        const batch = { id: snap.id, ...(snap.data() as object) } as TripBillingBatch;
-        const selected = new Set(group.map((g) => g.workerId));
-        const all = (batch.memberWorkerIds ?? []).every((wid) => selected.has(wid));
-        if (all) await markTripBatchInvoiced(db, batchId, id);
+        await markTripMembersInvoiced(
+          db,
+          batchId,
+          group.map((g) => g.workerId),
+          id,
+        );
       }
     },
   });
@@ -2555,7 +2611,7 @@ export async function voidCommercialInvoice(
     });
   }
 
-  await releaseTripBatchesLinkedToCommercialInvoice(db, cur);
+  await releaseTripBatchesLinkedToCommercialInvoice(db, { ...cur, id: invoiceId });
 
   const poIds = [...new Set([...(cur.sourcePoIds ?? []), cur.poId].map((id) => String(id || '').trim()).filter(Boolean))];
   const yearMonths = yearMonthsCovering(cur.periodStart, cur.periodEnd);
@@ -2601,7 +2657,7 @@ export async function deleteCommercialInvoice(
   if (!snap.exists()) throw new Error('ไม่พบใบแจ้งหนี้');
   const cur = snap.data() as CommercialInvoice;
 
-  await releaseTripBatchesLinkedToCommercialInvoice(db, cur);
+  await releaseTripBatchesLinkedToCommercialInvoice(db, { ...cur, id: invoiceId });
 
   const baseNo = parseCommercialInvoiceBaseNo(cur.invoiceNo) || String(cur.invoiceNo || '').trim();
   await deleteDoc(ref);

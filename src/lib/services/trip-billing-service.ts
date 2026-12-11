@@ -10,11 +10,13 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import type { CommercialInvoice, DailyTimesheet, MobCycleBillingReview, TripBillingBatch, User } from '@/lib/types';
 import {
   isStandbyOnlyActivityTimesheets,
+  loadMobCycleBillingReviewsForPo,
   loadTimesheetsForMobCycleBilling,
   markTimesheetsReadyForBillingByMobCycles,
   syncMobCycleBillingReviewsForPo,
@@ -22,6 +24,8 @@ import {
 import { resolveBillingMode } from '@/lib/commercial/resolve-billing-mode';
 import type { PurchaseOrder } from '@/lib/types';
 import { sanitizeFirestorePayload } from '@/lib/utils';
+import { lastDayOfCalendarMonth } from '@/lib/timesheet/wave-month-utils';
+import { shiftYearMonth } from '@/lib/timesheet/finished-trip-billing';
 
 const BATCH_COLLECTION = 'trip_billing_batches';
 const REVIEW_COLLECTION = 'mob_cycle_billing_reviews';
@@ -285,13 +289,27 @@ export async function releaseTripBatchesLinkedToCommercialInvoice(
   } catch {
     /* index อาจยังไม่มี */
   }
+  const invoiceId = String(invoice.id || '').trim();
+  const now = Date.now();
   for (const cycleId of invoice.memberMobCycleIds ?? []) {
     const id = String(cycleId || '').trim();
     if (!id) continue;
     const reviewSnap = await getDoc(doc(db, REVIEW_COLLECTION, id));
     if (!reviewSnap.exists()) continue;
-    const bid = String((reviewSnap.data() as MobCycleBillingReview).tripBillingBatchId || '').trim();
+    const review = reviewSnap.data() as MobCycleBillingReview;
+    const bid = String(review.tripBillingBatchId || '').trim();
     if (bid) ids.add(bid);
+    if (
+      invoiceId &&
+      review.status === 'invoiced' &&
+      String(review.sourceCommercialInvoiceId || '') === invoiceId
+    ) {
+      await setDoc(
+        doc(db, REVIEW_COLLECTION, id),
+        { status: 'approved', sourceCommercialInvoiceId: deleteField(), updatedAt: now },
+        { merge: true },
+      );
+    }
   }
   for (const batchId of ids) {
     await releaseTripBillingBatchAfterInvoiceRemoved(db, batchId);
@@ -321,8 +339,151 @@ export async function releaseTripBillingBatchAfterInvoiceRemoved(
   for (const mobCycleId of batch.memberMobCycleIds ?? []) {
     await setDoc(
       doc(db, REVIEW_COLLECTION, mobCycleId),
-      { status: 'approved', updatedAt: now },
+      { status: 'approved', sourceCommercialInvoiceId: deleteField(), updatedAt: now },
       { merge: true },
     );
   }
+}
+
+/**
+ * ออกใบให้บางคนในชุด — ปิดเฉพาะรอบของคนที่เลือก
+ * ทั้งชุดเป็น invoiced เมื่อทุกคนในชุดออกใบแล้ว
+ */
+export async function markTripMembersInvoiced(
+  db: Firestore,
+  batchId: string,
+  workerIds: readonly string[],
+  commercialInvoiceId: string,
+): Promise<void> {
+  const invoiceId = commercialInvoiceId.trim();
+  if (!invoiceId) return;
+  const ref = doc(db, BATCH_COLLECTION, batchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return;
+  const batch = { id: snap.id, ...(snap.data() as object) } as TripBillingBatch;
+  const selected = new Set(workerIds.map((id) => String(id || '').trim()).filter(Boolean));
+  const now = Date.now();
+  let pending = 0;
+  for (const mobCycleId of batch.memberMobCycleIds ?? []) {
+    const id = String(mobCycleId || '').trim();
+    if (!id) continue;
+    const reviewSnap = await getDoc(doc(db, REVIEW_COLLECTION, id));
+    if (!reviewSnap.exists()) {
+      pending++;
+      continue;
+    }
+    const review = reviewSnap.data() as MobCycleBillingReview;
+    if (selected.has(String(review.workerId || '').trim()) && review.status !== 'void') {
+      await setDoc(
+        doc(db, REVIEW_COLLECTION, id),
+        { status: 'invoiced', sourceCommercialInvoiceId: invoiceId, updatedAt: now },
+        { merge: true },
+      );
+      continue;
+    }
+    if (review.status !== 'invoiced' && review.status !== 'void') pending++;
+  }
+  if (pending === 0) {
+    await updateDoc(ref, {
+      status: 'invoiced',
+      sourceCommercialInvoiceId: invoiceId,
+      updatedAt: now,
+    });
+  }
+}
+
+async function markFinishedTripSheetsReadyForBilling(
+  db: Firestore,
+  poId: string,
+  workerId: string,
+  monthEnd: string,
+): Promise<number> {
+  const start = `${shiftYearMonth(monthEnd.slice(0, 7), -18)}-01`;
+  const snap = await getDocs(
+    query(
+      collection(db, 'daily_timesheets'),
+      where('purchaseOrderId', '==', poId),
+      where('date', '>=', start),
+      where('date', '<=', monthEnd),
+    ),
+  );
+  const mine = snap.docs.filter((d) => String((d.data() as DailyTimesheet).workerId || '') === workerId);
+  const demobs = mine
+    .map((d) => d.data() as DailyTimesheet)
+    .filter((t) => t.eventType === 'demobilization_day')
+    .map((t) => String(t.date || '').slice(0, 10))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= monthEnd)
+    .sort();
+  if (demobs.length === 0) return 0;
+  const lastDemob = demobs[demobs.length - 1]!;
+  const ts = Date.now();
+  let batch = writeBatch(db);
+  let n = 0;
+  let updated = 0;
+  for (const d of mine) {
+    const row = d.data() as DailyTimesheet;
+    const ymd = String(row.date || '').slice(0, 10);
+    if (ymd > lastDemob) continue;
+    if (row.readyForBilling === true) continue;
+    batch.update(d.ref, { readyForBilling: true, updatedAt: ts });
+    updated++;
+    n++;
+    if (n >= 400) {
+      await batch.commit();
+      batch = writeBatch(db);
+      n = 0;
+    }
+  }
+  if (n > 0) await batch.commit();
+  return updated;
+}
+
+/**
+ * ส่งคนที่ demob แล้วออกวางบิล โดยไม่รอคนอื่นในชุดเดียวกัน
+ * ใช้ได้ทั้งเดือนที่ demob และเดือนถัดไปถ้ายังไม่ออกใบ
+ */
+export async function releaseFinishedTripWorkersForBilling(
+  db: Firestore,
+  po: PurchaseOrder,
+  yearMonth: string,
+  workerIds: string[],
+  options?: { allowNone?: boolean },
+): Promise<{ released: number }> {
+  const allow = [...new Set(workerIds.map((id) => id.trim()).filter(Boolean))];
+  if (allow.length === 0) throw new Error('ไม่ได้เลือกคนงาน');
+  const monthEnd = lastDayOfCalendarMonth(yearMonth);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(monthEnd)) throw new Error('เดือนไม่ถูกต้อง');
+
+  await syncMobCycleBillingReviewsForPo(db, po);
+  const reviews = await loadMobCycleBillingReviewsForPo(db, po.id);
+  const now = Date.now();
+  let released = 0;
+  const cycleIds: string[] = [];
+
+  for (const workerId of allow) {
+    const finished = reviews.filter((r) => {
+      if (r.workerId !== workerId || r.status === 'void' || r.status === 'invoiced') return false;
+      const end = String(r.tripEndDate || '').slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(end) && end <= monthEnd;
+    });
+    for (const r of finished) {
+      const cycleId = String(r.mobCycleId || r.id || '').trim();
+      if (cycleId) cycleIds.push(cycleId);
+      await setDoc(
+        doc(db, REVIEW_COLLECTION, r.id),
+        { status: 'approved', updatedAt: now },
+        { merge: true },
+      );
+    }
+    const flagged = await markFinishedTripSheetsReadyForBilling(db, po.id, workerId, monthEnd);
+    if (finished.length > 0 || flagged > 0) released++;
+  }
+
+  if (cycleIds.length > 0) {
+    await markTimesheetsReadyForBillingByMobCycles(db, cycleIds);
+  }
+  if (released === 0 && !options?.allowNone) {
+    throw new Error('คนที่เลือกยังไม่ demob ในเดือนนี้ หรือออกบิลครบแล้ว');
+  }
+  return { released };
 }

@@ -173,6 +173,13 @@ import {
 } from '@/lib/commercial/partial-po-month-billing';
 import { isCommittedNormalPayrollBatch } from '@/lib/payroll/committed-normal-batch';
 import { resolveBillingModeFromMaps } from '@/lib/commercial/resolve-billing-mode';
+import {
+  finishedTripPickNote,
+  listFinishedTripCandidates,
+  shiftYearMonth,
+  type TripInvoiceCoverage,
+} from '@/lib/timesheet/finished-trip-billing';
+import { releaseFinishedTripWorkersForBilling } from '@/lib/services/trip-billing-service';
 import { isPoMonthDocumentGated, isPoMonthFullGridLock } from '@/lib/timesheet/po-month-review-status';
 import { isWorkerMonthClosureGridLocked } from '@/lib/timesheet/worker-month-closure';
 import { ensureWorkerMonthlyPayrollPeriodForYearMonth, workerPayrollPeriodIdForYearMonth } from '@/lib/timesheet/po-month-timesheet-bridge';
@@ -283,6 +290,7 @@ type WaveMonthClosePick = {
   name: string;
   poCode: string;
   openDates: string[];
+  note?: string;
 };
 
 export default function WaveMonthTimesheetSummaryPage() {
@@ -1666,6 +1674,99 @@ export default function WaveMonthTimesheetSummaryPage() {
     return m;
   }, [activeContracts]);
 
+  const [tripLookbackSheets, setTripLookbackSheets] = useState<DailyTimesheet[]>([]);
+  const [tripInvoiceCoverage, setTripInvoiceCoverage] = useState<TripInvoiceCoverage[]>([]);
+
+  const tripScopedPoIds = useMemo(
+    () => scopedPoIdsList.filter((id) => resolveBillingModeFromMaps(poById.get(id), contractsById) === 'TRIP'),
+    [scopedPoIdsList, poById, contractsById],
+  );
+
+  useEffect(() => {
+    if (!firestore || tripScopedPoIds.length === 0 || !/^\d{4}-\d{2}$/.test(monthYm)) return;
+    let cancelled = false;
+    const start = `${shiftYearMonth(monthYm, -18)}-01`;
+    const end = lastDayOfCalendarMonth(monthYm);
+    void (async () => {
+      const sheets: DailyTimesheet[] = [];
+      const coverage: TripInvoiceCoverage[] = [];
+      for (const poId of tripScopedPoIds) {
+        try {
+          const snap = await getDocs(
+            query(
+              collection(firestore, 'daily_timesheets'),
+              where('purchaseOrderId', '==', poId),
+              where('date', '>=', start),
+              where('date', '<=', end),
+            ),
+          );
+          for (const d of snap.docs) {
+            sheets.push({ id: d.id, ...(d.data() as object) } as DailyTimesheet);
+          }
+        } catch (err) {
+          console.warn('[wave-month] trip lookback timesheets:', err);
+        }
+        try {
+          const invSnap = await getDocs(query(collection(firestore, 'commercial_invoices'), where('poId', '==', poId)));
+          for (const d of invSnap.docs) {
+            const inv = d.data() as {
+              status?: string;
+              supersededByInvoiceId?: string;
+              periodStart?: string;
+              periodEnd?: string;
+              coveredWorkerIds?: string[];
+              memberWorkerNames?: string[];
+              lines?: Array<{ workerId?: string; workerName?: string; timesheetIds?: string[] }>;
+            };
+            if (inv.status === 'VOID' || inv.status === 'REVISED') continue;
+            if (String(inv.supersededByInvoiceId || '').trim()) continue;
+            const periodStart = String(inv.periodStart || '').slice(0, 10);
+            const periodEnd = String(inv.periodEnd || '').slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(periodStart) || !/^\d{4}-\d{2}-\d{2}$/.test(periodEnd)) continue;
+            const timesheetIds = [
+              ...new Set(
+                (inv.lines ?? []).flatMap((line) => (line.timesheetIds ?? []).map((id) => String(id || '').trim()).filter(Boolean)),
+              ),
+            ];
+            if (timesheetIds.length > 0) {
+              coverage.push({ periodStart, periodEnd, timesheetIds });
+              continue;
+            }
+            const workerIds = new Set<string>();
+            for (const workerId of inv.coveredWorkerIds ?? []) {
+              const id = String(workerId || '').trim();
+              if (id) workerIds.add(id);
+            }
+            for (const line of inv.lines ?? []) {
+              const id = String(line.workerId || '').trim();
+              if (id) workerIds.add(id);
+            }
+            for (const workerId of workerIds) {
+              coverage.push({ workerId, periodStart, periodEnd });
+            }
+            for (const name of inv.memberWorkerNames ?? []) {
+              const workerName = String(name || '').trim();
+              if (workerName) coverage.push({ workerName, periodStart, periodEnd });
+            }
+            for (const line of inv.lines ?? []) {
+              const workerName = String(line.workerName || '').trim();
+              if (workerName) coverage.push({ workerName, periodStart, periodEnd });
+            }
+          }
+        } catch (err) {
+          console.warn('[wave-month] trip invoice coverage:', err);
+        }
+      }
+      if (!cancelled) {
+        setTripLookbackSheets(sheets);
+        setTripInvoiceCoverage(coverage);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [firestore, tripScopedPoIds, monthYm]);
+
   const collectBillingPicks = useCallback((): WaveMonthClosePick[] => {
     const nameByKey = new Map<string, { name: string; poCode: string }>();
     for (const tr of dedupedTableRows) {
@@ -1736,9 +1837,65 @@ export default function WaveMonthTimesheetSummaryPage() {
         openDates: unbilledDates,
       });
     }
+    if (tripScopedPoIds.length > 0) {
+      const tripPoSet = new Set(tripScopedPoIds);
+      const seenSheet = new Set<string>();
+      const tripSheets = [];
+      for (const t of [...tripLookbackSheets, ...monthSheetsForOpenPos]) {
+        if (!tripPoSet.has(t.purchaseOrderId) || seenSheet.has(t.id)) continue;
+        seenSheet.add(t.id);
+        tripSheets.push({
+          id: t.id,
+          workerId: t.workerId,
+          workerName: t.workerNameSnapshot,
+          poId: t.purchaseOrderId,
+          date: t.date,
+          eventType: t.eventType,
+          readyForBilling: t.readyForBilling,
+        });
+      }
+      for (const candidate of listFinishedTripCandidates({
+        monthYm,
+        sheets: tripSheets,
+        invoices: tripInvoiceCoverage,
+      })) {
+        const key = `${candidate.poId}|${candidate.workerId}`;
+        const note = finishedTripPickNote(candidate);
+        if (pushed.has(key)) {
+          const existing = out.find((p) => p.key === key);
+          if (existing && !existing.note) existing.note = note;
+          continue;
+        }
+        const closure = workerClosureByKey.get(key);
+        if (closure?.status === 'deferred' || closure?.status === 'rejected') continue;
+        const meta = nameByKey.get(key);
+        pushed.add(key);
+        out.push({
+          key,
+          poId: candidate.poId,
+          workerId: candidate.workerId,
+          name: meta?.name || candidate.workerName,
+          poCode: meta?.poCode || poById.get(candidate.poId)?.poCode || candidate.poId,
+          openDates: candidate.unbilledDates,
+          note,
+        });
+      }
+    }
     out.sort((a, b) => a.name.localeCompare(b.name, 'th', { sensitivity: 'base' }));
     return out;
-  }, [workerClosureRows, dedupedTableRows, monthYm, contractsById, poMonthByPoId, workerClosureByKey, monthSheetsForOpenPos]);
+  }, [
+    workerClosureRows,
+    dedupedTableRows,
+    monthYm,
+    contractsById,
+    poMonthByPoId,
+    workerClosureByKey,
+    monthSheetsForOpenPos,
+    tripScopedPoIds,
+    tripLookbackSheets,
+    tripInvoiceCoverage,
+    poById,
+  ]);
 
   const openCloseDialog = useCallback(() => {
     if (payrollMonthCommitted) {
@@ -1762,6 +1919,13 @@ export default function WaveMonthTimesheetSummaryPage() {
     setBillingSelected(new Set());
     setBillingDialogOpen(true);
   }, [collectBillingPicks]);
+
+  useEffect(() => {
+    if (!billingDialogOpen) return;
+    const picks = collectBillingPicks();
+    const handle = window.setTimeout(() => setBillingPicks(picks), 0);
+    return () => window.clearTimeout(handle);
+  }, [billingDialogOpen, collectBillingPicks]);
 
   const handlePartialCloseSelected = useCallback(async () => {
     if (!firestore || !currentUser || !canEditTs) return;
@@ -1849,6 +2013,12 @@ export default function WaveMonthTimesheetSummaryPage() {
     try {
       let released = 0;
       for (const [poId, workerIds] of byPo) {
+        const po = poById.get(poId);
+        if (po && resolveBillingModeFromMaps(po, contractsById) === 'TRIP') {
+          const res = await releaseFinishedTripWorkersForBilling(firestore, po, monthYm, workerIds);
+          released += res.released;
+          continue;
+        }
         const res = await releaseWorkersForBilling(firestore, {
           poId,
           yearMonth: monthYm,
@@ -1872,7 +2042,18 @@ export default function WaveMonthTimesheetSummaryPage() {
     } finally {
       setPartialWorkflowBusy(false);
     }
-  }, [firestore, currentUser, canEditTs, billingPicks, billingSelected, monthYm, refreshWorkerClosures, toast]);
+  }, [
+    firestore,
+    currentUser,
+    canEditTs,
+    billingPicks,
+    billingSelected,
+    monthYm,
+    refreshWorkerClosures,
+    toast,
+    poById,
+    contractsById,
+  ]);
 
   const handleMarkWorkerDeferred = useCallback(
     async (poId: string, workerId: string, workerName: string) => {
@@ -4404,8 +4585,8 @@ export default function WaveMonthTimesheetSummaryPage() {
           <DialogHeader>
             <DialogTitle>ส่งรอออกบิล</DialogTitle>
             <DialogDescription>
-              เลือกคนที่มีวันทำงานในเดือนนี้ที่ยังไม่วางบิล — ไม่ต้องปิดงวด Payroll ก่อน และไม่เข้าคิวผู้จัดการ
-              งานข้ามเดือนให้เปิดตารางของแต่ละเดือนแล้วส่งเดือนนั้น (เช่น เริ่ม ต.ค. แล้ว demob พ.ย. หรือ ธ.ค. ส่ง ต.ค. พ.ย. และ ธ.ค. แยกกัน ตามวันที่ลงจริงจนถึงวัน demob)
+              คนที่ demob แล้วและยังไม่มีใบแจ้งหนี้ ชื่อชุดนี้ไปโผล่ที่หน้าสร้างใบแจ้งหนี้ของเดือนนี้โดยไม่ต้องกดส่ง
+              กดส่งได้ถ้าต้องการทำเครื่องหมายไว้ก่อน สร้างใบจากรายชื่อนี้ได้เลย
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -4437,8 +4618,8 @@ export default function WaveMonthTimesheetSummaryPage() {
             <div className="max-h-64 overflow-y-auto rounded-md border">
               {billingPicks.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">
-                  เดือนนี้ไม่มีวันที่ยังส่งออกบิล — ถ้าคนนี้ทำงานต่อจากเดือนก่อน ให้เปิดตารางเดือนนั้นแล้วส่งวันที่ค้าง
-                  คนที่ส่งไปแล้วให้สร้างใบแจ้งหนี้ที่เมนูการออกใบแจ้งหนี้ของเดือนนั้น
+                  เดือนนี้ยังไม่มีคนที่ demob แล้วและยังไม่วางบิล — เปิดเดือนที่มีวัน demob
+                  หรือเดือนถัดไปถ้ายังไม่ได้ออกใบแจ้งหนี้
                 </p>
               ) : (
                 billingPicks.map((p) => (
@@ -4461,7 +4642,11 @@ export default function WaveMonthTimesheetSummaryPage() {
                       <span className="text-muted-foreground">
                         {' '}
                         · {p.poCode}
-                        {p.openDates.length > 0 ? ` · ${p.openDates.length} วันที่ยังไม่วางบิล` : ''}
+                        {p.note
+                          ? ` · ${p.note}`
+                          : p.openDates.length > 0
+                            ? ` · ${p.openDates.length} วันที่ยังไม่วางบิล`
+                            : ''}
                       </span>
                     </span>
                   </label>

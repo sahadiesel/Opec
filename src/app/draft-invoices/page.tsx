@@ -1545,7 +1545,7 @@ export default function DraftInvoicesPage() {
                           </p>
                         ) : invoiceWorkers.length === 0 ? (
                           <p className="p-3 text-sm text-muted-foreground">
-                            ยังไม่มีคนที่พร้อมออกบิลในเดือนนี้ — สัญญารายเดือนต้องปิดงวดแล้ว สัญญา Trip ต้องมีรอบที่จบ D1 (ชุดวางบิลพร้อมหรืออนุมัติแล้ว)
+                            ยังไม่มีคนที่ demob แล้วและยังไม่วางบิลในเดือนนี้ — รายชื่อนี้ตรงกับปุ่มส่งออกบิลบนตารางเวลา ไม่ต้องกดส่งก่อน
                           </p>
                         ) : (
                           invoiceWorkers.map((w) => (
@@ -1568,7 +1568,7 @@ export default function DraftInvoicesPage() {
                                 <span className="text-muted-foreground">
                                   {' '}
                                   · {w.poCode} · {w.detail}
-                                  {w.kind === 'trip' ? ' · Trip' : ''}
+                                  {w.kind === 'trip' && !w.detail.startsWith('Trip') ? ' · Trip' : ''}
                                 </span>
                               </span>
                             </label>
