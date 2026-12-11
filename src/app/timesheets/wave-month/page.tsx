@@ -1696,14 +1696,14 @@ export default function WaveMonthTimesheetSummaryPage() {
       });
     }
     /**
-     * ปิดงวดแบบ PO+เดือน (รายเดือน) ไม่ได้สร้างเอกสารปิดรายคน
-     * คนที่มีใบงานในเดือนที่ปิดแล้วต้องส่งออกบิลได้ — สัญญา Trip ไม่เข้าก้อนนี้
+     * รายเดือน: คนที่มีวันในเดือนนี้ที่ยังไม่ส่งออกบิล ต้องเลือกได้ทันที
+     * ไม่ต้องปิดงวด Payroll ทั้ง POk่อน — งานข้ามเดือนส่งทีละเดือนปฏิทิน (ต.ค. / พ.ย. / ธ.ค.)
+     * สัญญา Trip ไม่เข้าก้อนนี้
      */
     for (const tr of dedupedTableRows) {
       const po = tr.po;
       if (!po?.id) continue;
       if (resolveBillingModeFromMaps(po, contractsById) === 'TRIP') continue;
-      if (!isPoMonthDocumentGated(poMonthByPoId.get(po.id))) continue;
       const key = `${po.id}|${tr.rw.workerId}`;
       if (pushed.has(key)) continue;
       const closure = workerClosureByKey.get(key);
@@ -1712,13 +1712,20 @@ export default function WaveMonthTimesheetSummaryPage() {
       const alreadySent =
         closure?.status === 'approved' && (ranges.length === 0 || ranges.every((r) => r.billingReleased));
       if (alreadySent) continue;
-      const hasSheet = monthSheetsForOpenPos.some(
+      const monthSheets = monthSheetsForOpenPos.filter(
         (t) =>
           t.workerId === tr.rw.workerId &&
           t.purchaseOrderId === po.id &&
           String(t.date || '').startsWith(`${monthYm}-`),
       );
-      if (!hasSheet) continue;
+      if (monthSheets.length === 0) continue;
+      const unbilledDates = monthSheets
+        .filter((t) => t.readyForBilling !== true)
+        .map((t) => String(t.date || '').slice(0, 10))
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      const poGated = isPoMonthDocumentGated(poMonthByPoId.get(po.id));
+      if (!poGated && unbilledDates.length === 0) continue;
       pushed.add(key);
       out.push({
         key,
@@ -1726,7 +1733,7 @@ export default function WaveMonthTimesheetSummaryPage() {
         workerId: tr.rw.workerId,
         name: tr.rw.name,
         poCode: po.poCode || po.id,
-        openDates: [],
+        openDates: unbilledDates,
       });
     }
     out.sort((a, b) => a.name.localeCompare(b.name, 'th', { sensitivity: 'base' }));
@@ -4397,8 +4404,8 @@ export default function WaveMonthTimesheetSummaryPage() {
           <DialogHeader>
             <DialogTitle>ส่งรอออกบิล</DialogTitle>
             <DialogDescription>
-              เลือกคนที่จะส่งคำนวณทำ invoice วางบิล (ทริป / รายเดือนตามสัญญาเดิม) — คนที่ยังไม่เลือกมาส่งภายหลังได้
-              ไม่เข้าคิวผู้จัดการ
+              เลือกคนที่มีวันทำงานในเดือนนี้ที่ยังไม่วางบิล — ไม่ต้องปิดงวด Payroll ก่อน และไม่เข้าคิวผู้จัดการ
+              งานข้ามเดือนให้เปิดตารางของแต่ละเดือนแล้วส่งเดือนนั้น (เช่น เริ่ม ต.ค. แล้ว demob พ.ย. หรือ ธ.ค. ส่ง ต.ค. พ.ย. และ ธ.ค. แยกกัน ตามวันที่ลงจริงจนถึงวัน demob)
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -4430,8 +4437,8 @@ export default function WaveMonthTimesheetSummaryPage() {
             <div className="max-h-64 overflow-y-auto rounded-md border">
               {billingPicks.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">
-                  ยังไม่มีคนที่ปิดงวดแล้วรอออกบิล — ปิดงวด PO รายเดือนก่อน หรือปิดงวดรายคน
-                  คนที่ส่งไปแล้วให้สร้างใบแจ้งหนี้ที่เมนูการออกใบแจ้งหนี้
+                  เดือนนี้ไม่มีวันที่ยังส่งออกบิล — ถ้าคนนี้ทำงานต่อจากเดือนก่อน ให้เปิดตารางเดือนนั้นแล้วส่งวันที่ค้าง
+                  คนที่ส่งไปแล้วให้สร้างใบแจ้งหนี้ที่เมนูการออกใบแจ้งหนี้ของเดือนนั้น
                 </p>
               ) : (
                 billingPicks.map((p) => (
@@ -4451,7 +4458,11 @@ export default function WaveMonthTimesheetSummaryPage() {
                     />
                     <span className="min-w-0 text-sm">
                       <span className="font-medium">{p.name}</span>
-                      <span className="text-muted-foreground"> · {p.poCode}</span>
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · {p.poCode}
+                        {p.openDates.length > 0 ? ` · ${p.openDates.length} วันที่ยังไม่วางบิล` : ''}
+                      </span>
                     </span>
                   </label>
                 ))
