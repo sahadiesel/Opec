@@ -68,6 +68,7 @@ import {
 } from '@/lib/services/billing-line-generator';
 import {
   approveTripBillingBatch,
+  ensureFinishedTripBillingReviews,
   isStandbyOnlyClosedTripBatch,
   isTripBatchCommercialInvoiceActive,
   markTripBatchInvoiced,
@@ -773,6 +774,63 @@ async function tripWorkersFromReviews(
       });
     }
   }
+  const missing = people.filter((person) => !out.some((row) => row.workerId === person.workerId));
+  if (missing.length > 0) {
+    await ensureFinishedTripBillingReviews(
+      db,
+      po,
+      yearMonth,
+      missing.map((person) => person.workerId),
+      { alreadySynced: !hasBatch },
+    );
+    const refreshed = await loadMobReviewsForPo(db, po.id);
+    for (const person of missing) {
+      const rows = refreshed.filter(
+        (r) =>
+          r.workerId === person.workerId &&
+          r.status !== 'void' &&
+          r.status !== 'invoiced' &&
+          r.status !== 'open' &&
+          !!r.tripBillingBatchId &&
+          finishedTripBillableInMonth(r, yearMonth),
+      );
+      for (const r of rows) {
+        if (
+          tripWindowAlreadyInvoiced(
+            {
+              workerId: r.workerId,
+              workerName: r.workerNameSnapshot || person.workerName,
+              mobCycleId: r.mobCycleId || r.id,
+              tripStartDate: r.tripStartDate,
+              tripEndDate: r.tripEndDate,
+            },
+            invoices,
+          )
+        ) {
+          continue;
+        }
+        const batchId = r.tripBillingBatchId!;
+        const cycleId = String(r.mobCycleId || r.id || '').trim();
+        const key = `t|${batchId}|${cycleId}|${person.workerId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const start = String(r.tripStartDate || '').slice(0, 10);
+        const end = String(r.tripEndDate || '').slice(0, 10);
+        const detail = start && end ? `Trip ${start}–${end}` : 'Trip';
+        out.push({
+          key,
+          kind: 'trip',
+          poId: po.id,
+          poCode: po.poCode || po.id,
+          workerId: person.workerId,
+          workerName: person.workerName || r.workerNameSnapshot || person.workerId,
+          yearMonth,
+          tripBatchId: batchId,
+          detail,
+        });
+      }
+    }
+  }
   return out;
 }
 
@@ -898,6 +956,16 @@ async function listFinishedTripWorkersForInvoice(
     sheets,
     invoices: coverageFromInvoiceDocs(invoices),
   });
+  if (candidates.length > 0) {
+    await ensureFinishedTripBillingReviews(
+      db,
+      po,
+      yearMonth,
+      candidates.map((row) => row.workerId),
+      { alreadySynced: true },
+    );
+    reviews = await loadMobReviewsForPo(db, po.id);
+  }
   const out: InvoiceReadyWorker[] = [];
   for (const candidate of candidates) {
     const review =
@@ -1160,7 +1228,7 @@ export async function createCommercialInvoiceForReadyWorkers(
       ]);
       if (rows.length === 0) {
         throw new Error(
-          `${po.poCode || po.id} วางบิลแบบ Trip — ไม่พบรอบเดินทางของ ${w.workerName} จึงสร้างแบบรายเดือนไม่ได้`,
+          `${po.poCode || po.id} วางบิลแบบ Trip — ${w.workerName} ยังไม่จบรอบของตัวเอง (ไม่มีวัน demob) จึงยังออกใบไม่ได้`,
         );
       }
       for (const row of rows) {

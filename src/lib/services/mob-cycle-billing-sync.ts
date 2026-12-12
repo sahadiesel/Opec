@@ -8,6 +8,7 @@ import {
   query,
   setDoc,
   where,
+  writeBatch,
   type Firestore,
 } from 'firebase/firestore';
 import type {
@@ -414,6 +415,92 @@ function buildReviewFromTimesheets(
   }) as MobCycleBillingReview;
 }
 
+function assignmentAnchorYmd(assignment: Assignment): string {
+  const raw = String(
+    assignment.mobStandbyDate || assignment.mobWorkingStartDate || assignment.startDate || assignment.assignedDate || '',
+  ).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
+}
+
+function nextDifferentAssignmentStart(ordered: readonly Assignment[], index: number): string {
+  const current = assignmentAnchorYmd(ordered[index]!);
+  for (let i = index + 1; i < ordered.length; i += 1) {
+    const start = assignmentAnchorYmd(ordered[i]!);
+    if (start && start !== current) return start;
+  }
+  return '';
+}
+
+/**
+ * วัน demob บนตารางเวลาของ PO อาจชี้ assignment เก่าที่ไม่มีแล้ว
+ * รวมแถวของคนนี้เข้าใบมอบหมายที่ยังอยู่ เพื่อปิดรอบของคนนั้นได้โดยไม่ต้อง demob พร้อมคนอื่น
+ */
+export function timesheetsForAssignmentCycle(
+  assignment: Assignment,
+  sameWorkerAssignments: readonly Assignment[],
+  assignmentSheets: readonly DailyTimesheet[],
+  poWorkerSheets: readonly DailyTimesheet[],
+): DailyTimesheet[] {
+  const workerId = String(assignment.workerId || '').trim();
+  const ordered = [...sameWorkerAssignments].sort(
+    (a, b) => assignmentAnchorYmd(a).localeCompare(assignmentAnchorYmd(b)) || a.id.localeCompare(b.id),
+  );
+  const index = ordered.findIndex((row) => row.id === assignment.id);
+  const start = assignmentAnchorYmd(assignment);
+  const nextStart = index >= 0 ? nextDifferentAssignmentStart(ordered, index) : '';
+  const liveIds = new Set(ordered.map((row) => row.id));
+  const byId = new Map<string, DailyTimesheet>();
+  for (const ts of assignmentSheets) {
+    if (ts.id) byId.set(ts.id, ts);
+  }
+  for (const ts of poWorkerSheets) {
+    if (!ts.id || byId.has(ts.id)) continue;
+    if (workerId && String(ts.workerId || '').trim() !== workerId) continue;
+    const linkedId = String(ts.assignmentId || '').trim();
+    if (linkedId && liveIds.has(linkedId) && linkedId !== assignment.id) continue;
+    const ymd = String(ts.date || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) continue;
+    if (start && ymd < start && index !== 0) continue;
+    if (nextStart && ymd >= nextStart) continue;
+    byId.set(ts.id, ts);
+  }
+  return [...byId.values()];
+}
+
+async function loadPoTimesheetsForBillingSync(db: Firestore, poId: string): Promise<DailyTimesheet[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, 'daily_timesheets'),
+      where('purchaseOrderId', '==', poId),
+      where('date', '>=', '2020-01-01'),
+      where('date', '<=', '2099-12-31'),
+    ),
+  );
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as DailyTimesheet));
+}
+
+async function relinkClaimedTimesheets(
+  db: Firestore,
+  assignmentId: string,
+  sheets: readonly DailyTimesheet[],
+): Promise<void> {
+  const todo = sheets.filter((ts) => ts.id && String(ts.assignmentId || '').trim() !== assignmentId);
+  if (todo.length === 0) return;
+  const tsNow = Date.now();
+  let batch = writeBatch(db);
+  let n = 0;
+  for (const ts of todo) {
+    batch.update(doc(db, 'daily_timesheets', ts.id), { assignmentId, updatedAt: tsNow });
+    n += 1;
+    if (n >= 400) {
+      await batch.commit();
+      batch = writeBatch(db);
+      n = 0;
+    }
+  }
+  if (n > 0) await batch.commit();
+}
+
 /** ซิงก์ review ต่อ mobilization ใต้ PO — อ่านจาก timesheets + assignment */
 export async function syncMobCycleBillingReviewsForPo(
   db: Firestore,
@@ -434,10 +521,34 @@ export async function syncMobCycleBillingReviewsForPo(
   }
 
   const reviews: MobCycleBillingReview[] = [];
+  const assignments = mobSnap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as Assignment));
+  const assignmentsByWorker = new Map<string, Assignment[]>();
+  for (const assignment of assignments) {
+    const workerId = String(assignment.workerId || '').trim();
+    const list = assignmentsByWorker.get(workerId) ?? [];
+    list.push(assignment);
+    assignmentsByWorker.set(workerId, list);
+  }
+  const poSheets = await loadPoTimesheetsForBillingSync(db, po.id);
+  const poSheetsByWorker = new Map<string, DailyTimesheet[]>();
+  for (const ts of poSheets) {
+    const workerId = String(ts.workerId || '').trim();
+    if (!workerId) continue;
+    const list = poSheetsByWorker.get(workerId) ?? [];
+    list.push(ts);
+    poSheetsByWorker.set(workerId, list);
+  }
 
-  for (const d of mobSnap.docs) {
-    const assignment = { id: d.id, ...(d.data() as object) } as Assignment;
-    const allTimesheets = await loadTimesheetsForAssignment(db, assignment.id);
+  for (const assignment of assignments) {
+    const workerId = String(assignment.workerId || '').trim();
+    const ownSheets = await loadTimesheetsForAssignment(db, assignment.id);
+    const allTimesheets = timesheetsForAssignmentCycle(
+      assignment,
+      assignmentsByWorker.get(workerId) ?? [assignment],
+      ownSheets,
+      poSheetsByWorker.get(workerId) ?? [],
+    );
+    await relinkClaimedTimesheets(db, assignment.id, allTimesheets);
     const assignmentReviews = existingForPo.filter((r) => r.assignmentId === assignment.id);
     const cycleNumbers = listCycleNumbersToSync(assignment, allTimesheets, assignmentReviews);
     const syncedForAssignment = new Set<string>();

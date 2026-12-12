@@ -9,6 +9,7 @@ import {
   evaluateTripPeriodSelection,
   suggestedTripWindowFromEventDates,
   tripInvoiceStatusIsCollected,
+  unionTripWindows,
   ymdRangesOverlap,
   type TripPeriodEvaluation,
   type TripPeriodOverlapHit,
@@ -43,12 +44,22 @@ export function suggestedTripWindowFromTimesheets(timesheets: readonly DailyTime
   lastD1: string;
   firstM1: string;
 } {
-  const activityDates = timesheets.map((t) => asIsoYmd(t.date)).filter(Boolean);
-  return suggestedTripWindowFromEventDates({
-    m1Dates: eventDatesFromTimesheets(timesheets, 'mobilization_day'),
-    d1Dates: eventDatesFromTimesheets(timesheets, 'demobilization_day'),
-    activityDates,
+  const byWorker = new Map<string, DailyTimesheet[]>();
+  for (const ts of timesheets) {
+    const workerId = String(ts.workerId || '').trim() || '_';
+    const list = byWorker.get(workerId) ?? [];
+    list.push(ts);
+    byWorker.set(workerId, list);
+  }
+  const windows = [...byWorker.values()].map((rows) => {
+    const activityDates = rows.map((t) => asIsoYmd(t.date)).filter(Boolean);
+    return suggestedTripWindowFromEventDates({
+      m1Dates: eventDatesFromTimesheets(rows, 'mobilization_day'),
+      d1Dates: eventDatesFromTimesheets(rows, 'demobilization_day'),
+      activityDates,
+    });
   });
+  return unionTripWindows(windows);
 }
 
 async function loadTimesheetsForCycleIds(

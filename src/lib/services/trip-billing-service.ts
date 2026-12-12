@@ -20,12 +20,17 @@ import {
   loadTimesheetsForMobCycleBilling,
   markTimesheetsReadyForBillingByMobCycles,
   syncMobCycleBillingReviewsForPo,
+  tripBillingBatchDocId,
 } from '@/lib/services/mob-cycle-billing-sync';
 import { resolveBillingMode } from '@/lib/commercial/resolve-billing-mode';
 import type { PurchaseOrder } from '@/lib/types';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { lastDayOfCalendarMonth } from '@/lib/timesheet/wave-month-utils';
-import { shiftYearMonth } from '@/lib/timesheet/finished-trip-billing';
+import {
+  coverageFromInvoiceDocs,
+  listFinishedTripCandidates,
+  shiftYearMonth,
+} from '@/lib/timesheet/finished-trip-billing';
 
 const BATCH_COLLECTION = 'trip_billing_batches';
 const REVIEW_COLLECTION = 'mob_cycle_billing_reviews';
@@ -436,6 +441,131 @@ async function markFinishedTripSheetsReadyForBilling(
   }
   if (n > 0) await batch.commit();
   return updated;
+}
+
+/**
+ * คนที่ demob บนตารางเวลาแล้วต้องมีรอบวางบิลของตัวเอง แม้จะจบไม่พร้อมคนอื่นในชุด
+ * ถ้ารอบถูกปิดไปแล้วแต่ยังมีวันที่ไม่อยู่ในใบ ให้เปิดกลับมาเป็นรอวางบิล
+ */
+export async function ensureFinishedTripBillingReviews(
+  db: Firestore,
+  po: PurchaseOrder,
+  yearMonth: string,
+  workerIds: readonly string[],
+  options?: { alreadySynced?: boolean },
+): Promise<void> {
+  const ids = [...new Set(workerIds.map((id) => String(id || '').trim()).filter(Boolean))];
+  if (ids.length === 0 || !/^\d{4}-\d{2}$/.test(yearMonth)) return;
+  if (!options?.alreadySynced) {
+    await syncMobCycleBillingReviewsForPo(db, po);
+  }
+  const monthEnd = lastDayOfCalendarMonth(yearMonth);
+  const start = `${shiftYearMonth(yearMonth, -18)}-01`;
+  const [sheetSnap, invSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, 'daily_timesheets'),
+        where('purchaseOrderId', '==', po.id),
+        where('date', '>=', start),
+        where('date', '<=', monthEnd),
+      ),
+    ),
+    getDocs(query(collection(db, 'commercial_invoices'), where('poId', '==', po.id))),
+  ]);
+  const sheets = sheetSnap.docs.map((d) => {
+    const data = d.data() as DailyTimesheet;
+    return {
+      id: d.id,
+      workerId: String(data.workerId || ''),
+      workerName: data.workerNameSnapshot,
+      poId: po.id,
+      date: String(data.date || ''),
+      eventType: data.eventType,
+    };
+  });
+  const invoices = invSnap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as CommercialInvoice));
+  const wanted = new Set(ids);
+  const candidates = listFinishedTripCandidates({
+    monthYm: yearMonth,
+    sheets,
+    invoices: coverageFromInvoiceDocs(invoices),
+  }).filter((row) => wanted.has(row.workerId) && row.unbilledDates.length > 0);
+  if (candidates.length === 0) return;
+
+  const reviews = await loadMobCycleBillingReviewsForPo(db, po.id);
+  const now = Date.now();
+  let patched = false;
+  for (const candidate of candidates) {
+    const demob = candidate.demobYmd;
+    const review =
+      reviews.find(
+        (row) =>
+          row.workerId === candidate.workerId &&
+          row.status !== 'void' &&
+          String(row.tripEndDate || '').slice(0, 10) === demob,
+      ) ||
+      reviews.find(
+        (row) =>
+          row.workerId === candidate.workerId &&
+          (row.status === 'open' || row.status === 'pending_billing' || row.status === 'approved') &&
+          !String(row.tripEndDate || '').trim(),
+      );
+    if (!review) continue;
+    const end = String(review.tripEndDate || '').slice(0, 10);
+    const usable =
+      review.status !== 'invoiced' &&
+      review.status !== 'open' &&
+      !!String(review.tripBillingBatchId || '').trim() &&
+      end === demob;
+    if (usable) continue;
+    const anchor = String(review.tripAnchorStartDate || review.tripStartDate || candidate.tripStartYmd).slice(0, 10);
+    const batchId =
+      String(review.tripBillingBatchId || '').trim() ||
+      tripBillingBatchDocId(po.id, review.waveId, anchor);
+    await setDoc(
+      doc(db, REVIEW_COLLECTION, review.id),
+      {
+        status: 'pending_billing',
+        tripEndDate: end || demob,
+        tripStartDate: String(review.tripStartDate || candidate.tripStartYmd).slice(0, 10),
+        tripBillingBatchId: batchId,
+        sourceCommercialInvoiceId: deleteField(),
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+    if (end === demob) {
+      patched = true;
+      continue;
+    }
+    const cycleId = String(review.mobCycleId || review.id).trim();
+    const batchRef = doc(db, BATCH_COLLECTION, batchId);
+    const batchSnap = await getDoc(batchRef);
+    if (!batchSnap.exists()) {
+      await setDoc(
+        batchRef,
+        sanitizeFirestorePayload({
+          id: batchId,
+          poId: po.id,
+          contractId: po.contractId,
+          customerId: po.customerId,
+          waveId: review.waveId,
+          tripAnchorStartDate: anchor,
+          memberMobCycleIds: cycleId ? [cycleId] : [],
+          memberWorkerIds: [candidate.workerId],
+          memberWorkerNames: [review.workerNameSnapshot || candidate.workerName],
+          periodStart: candidate.tripStartYmd,
+          periodEnd: demob,
+          status: 'ready' as const,
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+    }
+  }
+  if (patched) {
+    await syncMobCycleBillingReviewsForPo(db, po);
+  }
 }
 
 /**

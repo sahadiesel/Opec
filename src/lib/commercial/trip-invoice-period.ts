@@ -109,6 +109,27 @@ export function suggestedTripWindowFromEventDates(input: {
   return { suggestedStart, suggestedEnd, lastD1, firstM1 };
 }
 
+/** รวมช่วงของแต่ละคน — คนที่ mob/demob คนละวันยังอยู่ในใบเดียวกันทั้งรอบของตัวเอง */
+export function unionTripWindows(
+  windows: readonly { suggestedStart: string; suggestedEnd: string; lastD1: string; firstM1: string }[],
+): { suggestedStart: string; suggestedEnd: string; lastD1: string; firstM1: string } {
+  let suggestedStart = '';
+  let suggestedEnd = '';
+  let lastD1 = '';
+  let firstM1 = '';
+  for (const window of windows) {
+    if (window.suggestedStart && (!suggestedStart || window.suggestedStart < suggestedStart)) {
+      suggestedStart = window.suggestedStart;
+    }
+    if (window.suggestedEnd && (!suggestedEnd || window.suggestedEnd > suggestedEnd)) {
+      suggestedEnd = window.suggestedEnd;
+    }
+    if (window.lastD1 && (!lastD1 || window.lastD1 > lastD1)) lastD1 = window.lastD1;
+    if (window.firstM1 && (!firstM1 || window.firstM1 < firstM1)) firstM1 = window.firstM1;
+  }
+  return { suggestedStart, suggestedEnd, lastD1, firstM1 };
+}
+
 export function tripInvoiceStatusIsCollected(status: string | undefined | null): boolean {
   return String(status || '').trim() === 'ISSUED';
 }

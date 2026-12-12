@@ -1416,7 +1416,7 @@ export default function DraftInvoicesPage() {
               </Button>
             </DialogTrigger>
             <DialogContent
-              className="max-w-lg"
+              className="flex max-h-[90vh] max-w-lg flex-col gap-3 overflow-hidden"
               onInteractOutside={(e) => {
                 if (creating || tripMobPrompt != null || invoiceCreateLockRef.current) e.preventDefault();
               }}
@@ -1424,7 +1424,7 @@ export default function DraftInvoicesPage() {
                 if (creating || tripMobPrompt != null || invoiceCreateLockRef.current) e.preventDefault();
               }}
             >
-              <DialogHeader>
+              <DialogHeader className="shrink-0 pr-6">
                 <DialogTitle>
                   {tripMobPrompt ? 'เลือกจุด Mob/Demob สำหรับค่า MOB' : 'สร้างใบแจ้งหนี้'}
                 </DialogTitle>
@@ -1434,6 +1434,7 @@ export default function DraftInvoicesPage() {
                     : 'เลือกที่มาของบิล แล้วเลือกคนงานหรือ PO ของลูกค้ารายเดียวกัน — รวมในใบแจ้งหนี้เดียว ไม่แยกตาม PO line'}
                 </DialogDescription>
               </DialogHeader>
+              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
               {tripMobPrompt ? (
                 <div className="space-y-2 py-2">
                   <Label htmlFor="invoice-trip-mob-location">จุด Mob/Demob</Label>
@@ -1652,7 +1653,8 @@ export default function DraftInvoicesPage() {
                 </div>
               </div>
               )}
-              <DialogFooter>
+              </div>
+              <DialogFooter className="shrink-0 border-t bg-background pt-3">
                 {tripMobPrompt ? (
                   <>
                     <Button
