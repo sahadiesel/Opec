@@ -239,9 +239,7 @@ export async function loadTimesheetsForMobCycleBilling(
   options?: { windowStartYmd?: string; windowEndYmd?: string },
 ): Promise<DailyTimesheet[]> {
   const assignmentId = String(review.assignmentId || '').trim();
-  if (!assignmentId) return [];
-
-  const all = await loadTimesheetsForAssignment(db, assignmentId);
+  const all = assignmentId ? await loadTimesheetsForAssignment(db, assignmentId) : [];
   const cycleNum = parseCycleNumberFromMobCycleId(review.mobCycleId);
   const start = String(review.tripStartDate || '').slice(0, 10);
   const end = String(review.tripEndDate || review.tripStartDate || start).slice(0, 10);
@@ -286,6 +284,25 @@ export async function loadTimesheetsForMobCycleBilling(
         continue;
       }
       byId.set(ts.id, ts);
+    }
+    const poId = String(review.poId || '').trim();
+    const workerId = String(review.workerId || '').trim();
+    if (poId && workerId) {
+      const poSnap = await getDocs(
+        query(
+          collection(db, 'daily_timesheets'),
+          where('purchaseOrderId', '==', poId),
+          where('date', '>=', windowStart),
+          where('date', '<=', windowEnd),
+        ),
+      );
+      for (const d of poSnap.docs) {
+        if (byId.has(d.id)) continue;
+        const ts = { id: d.id, ...(d.data() as object) } as DailyTimesheet;
+        if (String(ts.workerId || '').trim() !== workerId) continue;
+        if (!isTripActivityTimesheet(ts) && ts.readyForBilling !== true && ts.status !== 'LOCKED') continue;
+        byId.set(d.id, ts);
+      }
     }
   }
 
@@ -362,6 +379,13 @@ function buildReviewFromTimesheets(
 
   const tripStartDate = tripAnchorStartDate;
   let tripEndDate = demobDays.length ? demobDays[demobDays.length - 1] : undefined;
+  if (
+    !tripEndDate &&
+    existing?.tripEndDate &&
+    (existing.status === 'pending_billing' || existing.status === 'approved')
+  ) {
+    tripEndDate = String(existing.tripEndDate).slice(0, 10);
+  }
 
   const standbyOnly = isStandbyOnlyActivityTimesheets(timesheets);
   const keepStandbyOnlyClose =
@@ -521,7 +545,17 @@ export async function syncMobCycleBillingReviewsForPo(
   }
 
   const reviews: MobCycleBillingReview[] = [];
+  const poSheets = await loadPoTimesheetsForBillingSync(db, po.id);
   const assignments = mobSnap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as Assignment));
+  const knownAssignmentIds = new Set(assignments.map((row) => row.id));
+  for (const ts of poSheets) {
+    const assignmentId = String(ts.assignmentId || '').trim();
+    if (!assignmentId || knownAssignmentIds.has(assignmentId)) continue;
+    knownAssignmentIds.add(assignmentId);
+    const assignmentSnap = await getDoc(doc(db, 'mobilizations', assignmentId));
+    if (!assignmentSnap.exists()) continue;
+    assignments.push({ id: assignmentSnap.id, ...(assignmentSnap.data() as object) } as Assignment);
+  }
   const assignmentsByWorker = new Map<string, Assignment[]>();
   for (const assignment of assignments) {
     const workerId = String(assignment.workerId || '').trim();
@@ -529,7 +563,6 @@ export async function syncMobCycleBillingReviewsForPo(
     list.push(assignment);
     assignmentsByWorker.set(workerId, list);
   }
-  const poSheets = await loadPoTimesheetsForBillingSync(db, po.id);
   const poSheetsByWorker = new Map<string, DailyTimesheet[]>();
   for (const ts of poSheets) {
     const workerId = String(ts.workerId || '').trim();
@@ -541,7 +574,14 @@ export async function syncMobCycleBillingReviewsForPo(
 
   for (const assignment of assignments) {
     const workerId = String(assignment.workerId || '').trim();
-    const ownSheets = await loadTimesheetsForAssignment(db, assignment.id);
+    const ownRaw = await loadTimesheetsForAssignment(db, assignment.id);
+    const ownSheets =
+      String(assignment.poId || '') === po.id
+        ? ownRaw
+        : ownRaw.filter((ts) => {
+            const sheetPo = String(ts.purchaseOrderId || '').trim();
+            return !sheetPo || sheetPo === po.id;
+          });
     const allTimesheets = timesheetsForAssignmentCycle(
       assignment,
       assignmentsByWorker.get(workerId) ?? [assignment],
@@ -584,6 +624,18 @@ export async function syncMobCycleBillingReviewsForPo(
     for (const stale of assignmentReviews) {
       if (syncedForAssignment.has(stale.id)) continue;
       if (stale.status === 'invoiced' || stale.status === 'void') continue;
+      const staleEnd = String(stale.tripEndDate || '').slice(0, 10);
+      const staleSheets = poSheetsByWorker.get(String(stale.workerId || '').trim()) ?? [];
+      const demobStillOnTimesheet = staleSheets.some(
+        (ts) => ts.eventType === 'demobilization_day' && String(ts.date || '').slice(0, 10) === staleEnd,
+      );
+      if (
+        demobStillOnTimesheet &&
+        (stale.status === 'pending_billing' || stale.status === 'approved')
+      ) {
+        reviews.push(stale);
+        continue;
+      }
       await setDoc(
         doc(db, REVIEW_COLLECTION, stale.id),
         sanitizeFirestorePayload({ status: 'void' as const, updatedAt: now }),

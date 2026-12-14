@@ -24,6 +24,7 @@ import {
 } from '@/lib/services/mob-cycle-billing-sync';
 import { resolveBillingMode } from '@/lib/commercial/resolve-billing-mode';
 import type { PurchaseOrder } from '@/lib/types';
+import { buildMobCycleDocId } from '@/lib/ops/mob-cycle-ids';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { lastDayOfCalendarMonth } from '@/lib/timesheet/wave-month-utils';
 import {
@@ -443,6 +444,76 @@ async function markFinishedTripSheetsReadyForBilling(
   return updated;
 }
 
+async function attachFinishedWorkerToTripBatch(
+  db: Firestore,
+  args: {
+    batchId: string;
+    po: PurchaseOrder;
+    waveId?: string;
+    anchor: string;
+    cycleId: string;
+    workerId: string;
+    workerName: string;
+    periodStart: string;
+    periodEnd: string;
+    now: number;
+  },
+): Promise<void> {
+  const ref = doc(db, BATCH_COLLECTION, args.batchId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) {
+    await setDoc(
+      ref,
+      sanitizeFirestorePayload({
+        id: args.batchId,
+        poId: args.po.id,
+        contractId: args.po.contractId,
+        customerId: args.po.customerId,
+        waveId: args.waveId,
+        tripAnchorStartDate: args.anchor,
+        memberMobCycleIds: [args.cycleId],
+        memberWorkerIds: [args.workerId],
+        memberWorkerNames: [args.workerName || args.workerId],
+        periodStart: args.periodStart,
+        periodEnd: args.periodEnd,
+        status: 'ready' as const,
+        createdAt: args.now,
+        updatedAt: args.now,
+      }),
+    );
+    return;
+  }
+  const batch = snap.data() as TripBillingBatch;
+  const workerIds = [...(batch.memberWorkerIds ?? [])];
+  const cycleIds = [...(batch.memberMobCycleIds ?? [])];
+  const names = [...(batch.memberWorkerNames ?? [])];
+  const at = workerIds.indexOf(args.workerId);
+  if (at >= 0) {
+    cycleIds[at] = args.cycleId;
+    names[at] = args.workerName || names[at] || args.workerId;
+  } else {
+    workerIds.push(args.workerId);
+    cycleIds.push(args.cycleId);
+    names.push(args.workerName || args.workerId);
+  }
+  const starts = [batch.periodStart, args.periodStart].filter(Boolean).sort();
+  const ends = [batch.periodEnd, args.periodEnd].filter(Boolean).sort();
+  const periodStart = starts[0] || args.periodStart;
+  const periodEnd = ends[ends.length - 1] || args.periodEnd;
+  await setDoc(
+    ref,
+    sanitizeFirestorePayload({
+      memberMobCycleIds: cycleIds,
+      memberWorkerIds: workerIds,
+      memberWorkerNames: names,
+      periodStart,
+      periodEnd,
+      updatedAt: args.now,
+    }),
+    { merge: true },
+  );
+}
+
 /**
  * คนที่ demob บนตารางเวลาแล้วต้องมีรอบวางบิลของตัวเอง แม้จะจบไม่พร้อมคนอื่นในชุด
  * ถ้ารอบถูกปิดไปแล้วแต่ยังมีวันที่ไม่อยู่ในใบ ให้เปิดกลับมาเป็นรอวางบิล
@@ -481,6 +552,9 @@ export async function ensureFinishedTripBillingReviews(
       poId: po.id,
       date: String(data.date || ''),
       eventType: data.eventType,
+      assignmentId: String(data.assignmentId || '').trim(),
+      waveId: String(data.waveId || '').trim(),
+      positionId: String(data.positionId || '').trim(),
     };
   });
   const invoices = invSnap.docs.map((d) => ({ id: d.id, ...(d.data() as object) } as CommercialInvoice));
@@ -494,7 +568,6 @@ export async function ensureFinishedTripBillingReviews(
 
   const reviews = await loadMobCycleBillingReviewsForPo(db, po.id);
   const now = Date.now();
-  let patched = false;
   for (const candidate of candidates) {
     const demob = candidate.demobYmd;
     const review =
@@ -510,61 +583,81 @@ export async function ensureFinishedTripBillingReviews(
           (row.status === 'open' || row.status === 'pending_billing' || row.status === 'approved') &&
           !String(row.tripEndDate || '').trim(),
       );
-    if (!review) continue;
-    const end = String(review.tripEndDate || '').slice(0, 10);
+    const workerSheets = sheets.filter((row) => row.workerId === candidate.workerId);
+    const demobSheet = [...workerSheets]
+      .reverse()
+      .find((row) => row.eventType === 'demobilization_day' && row.date.slice(0, 10) === demob);
+    const assignmentId = String(
+      demobSheet?.assignmentId || workerSheets.find((row) => row.assignmentId)?.assignmentId || '',
+    ).trim();
+    const waveId = String(demobSheet?.waveId || review?.waveId || '').trim();
+    const positionId = String(demobSheet?.positionId || review?.positionId || '').trim();
+    const demobCount = workerSheets.filter(
+      (row) => row.eventType === 'demobilization_day' && row.date.slice(0, 10) <= demob,
+    ).length;
+    const anchor = String(review?.tripAnchorStartDate || review?.tripStartDate || candidate.tripStartYmd).slice(0, 10);
+    const batchId =
+      String(review?.tripBillingBatchId || '').trim() || tripBillingBatchDocId(po.id, waveId || undefined, anchor);
+    const generatedCycleId = (
+      assignmentId
+        ? buildMobCycleDocId(assignmentId, Math.max(1, demobCount))
+        : `sheet_${po.id}_${candidate.workerId}_c${Math.max(1, demobCount)}`
+    )
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 140);
+    const reviewDocId = review?.id || generatedCycleId;
+    const cycleId = reviewDocId;
+    const end = String(review?.tripEndDate || '').slice(0, 10);
     const usable =
+      !!review &&
       review.status !== 'invoiced' &&
       review.status !== 'open' &&
       !!String(review.tripBillingBatchId || '').trim() &&
       end === demob;
-    if (usable) continue;
-    const anchor = String(review.tripAnchorStartDate || review.tripStartDate || candidate.tripStartYmd).slice(0, 10);
-    const batchId =
-      String(review.tripBillingBatchId || '').trim() ||
-      tripBillingBatchDocId(po.id, review.waveId, anchor);
-    await setDoc(
-      doc(db, REVIEW_COLLECTION, review.id),
-      {
-        status: 'pending_billing',
-        tripEndDate: end || demob,
-        tripStartDate: String(review.tripStartDate || candidate.tripStartYmd).slice(0, 10),
-        tripBillingBatchId: batchId,
-        sourceCommercialInvoiceId: deleteField(),
-        updatedAt: now,
-      },
-      { merge: true },
-    );
-    if (end === demob) {
-      patched = true;
-      continue;
-    }
-    const cycleId = String(review.mobCycleId || review.id).trim();
-    const batchRef = doc(db, BATCH_COLLECTION, batchId);
-    const batchSnap = await getDoc(batchRef);
-    if (!batchSnap.exists()) {
+    if (!usable) {
       await setDoc(
-        batchRef,
+        doc(db, REVIEW_COLLECTION, reviewDocId),
         sanitizeFirestorePayload({
-          id: batchId,
+          id: reviewDocId,
+          mobCycleId: cycleId,
+          ...(assignmentId ? { assignmentId } : {}),
+          workerId: candidate.workerId,
+          workerNameSnapshot: review?.workerNameSnapshot || candidate.workerName,
           poId: po.id,
           contractId: po.contractId,
           customerId: po.customerId,
-          waveId: review.waveId,
+          ...(waveId ? { waveId } : {}),
+          ...(positionId ? { positionId } : {}),
           tripAnchorStartDate: anchor,
-          memberMobCycleIds: cycleId ? [cycleId] : [],
-          memberWorkerIds: [candidate.workerId],
-          memberWorkerNames: [review.workerNameSnapshot || candidate.workerName],
-          periodStart: candidate.tripStartYmd,
-          periodEnd: demob,
-          status: 'ready' as const,
-          createdAt: now,
+          tripStartDate: String(review?.tripStartDate || candidate.tripStartYmd).slice(0, 10),
+          tripEndDate: end || demob,
+          status: 'pending_billing' as const,
+          tripBillingBatchId: batchId,
           updatedAt: now,
+          ...(review ? {} : { createdAt: now }),
         }),
+        { merge: true },
       );
+      if (review?.sourceCommercialInvoiceId) {
+        await setDoc(
+          doc(db, REVIEW_COLLECTION, review.id),
+          { sourceCommercialInvoiceId: deleteField(), updatedAt: now },
+          { merge: true },
+        );
+      }
     }
-  }
-  if (patched) {
-    await syncMobCycleBillingReviewsForPo(db, po);
+    await attachFinishedWorkerToTripBatch(db, {
+      batchId,
+      po,
+      waveId: waveId || undefined,
+      anchor,
+      cycleId,
+      workerId: candidate.workerId,
+      workerName: review?.workerNameSnapshot || candidate.workerName,
+      periodStart: candidate.tripStartYmd,
+      periodEnd: demob,
+      now,
+    });
   }
 }
 
