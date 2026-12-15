@@ -85,7 +85,7 @@ import {
   QUOTATION_PO_WAVE_PLACEHOLDER,
   PO_MONTH_WAVE_PLACEHOLDER,
 } from '@/lib/services/commercial-invoice-service';
-import { collapseSameLocationMobDemobLines } from '@/lib/commercial/mob-demob-invoice-lines';
+import { prepareCommercialBillingLines } from '@/lib/commercial/mob-demob-invoice-lines';
 import { isCommercialInvoiceLatestEditable } from '@/lib/commercial/commercial-invoice-revision';
 import {
   COMMERCIAL_INVOICE_ATTACHMENT_MIME_ACCEPT,
@@ -272,7 +272,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
 
   useEffect(() => {
     if (!invoice) return;
-    setDraftLines(collapseSameLocationMobDemobLines((invoice.lines ?? []).map((l) => ({ ...l }))));
+    setDraftLines(prepareCommercialBillingLines((invoice.lines ?? []).map((l) => ({ ...l }))));
     setNotesDraft(invoice.notes ?? '');
     setLinesEditing(false);
     setNotesOnlyEditing(false);
@@ -499,7 +499,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
       purchaseOrder: purchaseOrder ?? undefined,
       mainContract: mainContract ?? undefined,
       quotation: quotation ?? undefined,
-      lines: collapseSameLocationMobDemobLines(draftLines),
+      lines: prepareCommercialBillingLines(draftLines),
       amountBeforeTax: previewTotals.before,
       vatAmount: previewTotals.vat,
       totalAmount: previewTotals.total,
@@ -784,7 +784,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
 
   const cancelLinesEditing = () => {
     if (!invoice) return;
-    setDraftLines(collapseSameLocationMobDemobLines((invoice.lines ?? []).map((l) => ({ ...l }))));
+    setDraftLines(prepareCommercialBillingLines((invoice.lines ?? []).map((l) => ({ ...l }))));
     setNotesDraft(invoice.notes ?? '');
     setLinesEditing(false);
   };
@@ -1918,7 +1918,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
           <CardHeader>
             <CardTitle>
               {docEn ? 'Line items' : 'รายการ'} (
-              {collapseSameLocationMobDemobLines(
+              {prepareCommercialBillingLines(
                 invoice.status === 'DRAFT' && canAct ? draftLines : (invoice.lines ?? []),
               ).length}{' '}
               {docEn ? 'rows' : 'แถว'})
@@ -1959,7 +1959,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
               <TableBody>
                 {(linesEditing
                   ? draftLines
-                  : collapseSameLocationMobDemobLines(
+                  : prepareCommercialBillingLines(
                       invoice.status === 'DRAFT' && canAct ? draftLines : (invoice.lines ?? []),
                     )
                 ).map((line) => {

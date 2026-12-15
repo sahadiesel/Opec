@@ -18,7 +18,7 @@ import { amountToEnglishBahtText } from '@/lib/documents/english-baht-text';
 import type { PrintDocumentLocale } from '@/lib/documents/document-print-i18n';
 import { printT } from '@/lib/documents/document-print-i18n';
 import { formatMoney2, roundMoney2 } from '@/lib/ops/purchase-payment-milestones';
-import { collapseSameLocationMobDemobLines } from '@/lib/commercial/mob-demob-invoice-lines';
+import { prepareCommercialBillingLines } from '@/lib/commercial/mob-demob-invoice-lines';
 import { presentDocumentLineUnit } from '@/lib/documents/line-unit';
 import {
   stripCommercialLinePoPrefix,
@@ -276,7 +276,7 @@ export function buildCommercialInvoicePrintHtml(params: {
   });
 
   const sortedCommercialForPrint = sortCommercialInvoiceLinesForDisplay(
-    collapseSameLocationMobDemobLines(lines),
+    prepareCommercialBillingLines(lines),
   );
   const lineRows = sortedCommercialForPrint
     .map((line, idx) => {

@@ -804,6 +804,14 @@ export default function DraftInvoicesPage() {
     : tripBillMeta;
 
   useEffect(() => {
+    if (!tripMobPrompt) return;
+    const id = window.requestAnimationFrame(() => {
+      document.body.style.pointerEvents = '';
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [tripMobPrompt]);
+
+  useEffect(() => {
     if (!dialogOpen || createSource !== 'timesheet' || !firestore || selectedTripWorkers.length === 0) {
       return;
     }
@@ -915,6 +923,59 @@ export default function DraftInvoicesPage() {
     } catch (err) {
       invoiceCreateLockRef.current = false;
       throw err;
+    }
+  };
+
+  const confirmTripMobAndCreate = async () => {
+    const prompt = tripMobPrompt;
+    if (!prompt?.selectedKey || !firestore) return;
+    document.body.style.pointerEvents = '';
+    setCreating(true);
+    try {
+      let keys = { ...prompt.keys, [prompt.batchId]: prompt.selectedKey };
+      let decided = [...prompt.decided, prompt.batchId];
+      while (true) {
+        const step = await nextTripMobLocationPrompt(firestore, prompt.workers, decided, keys);
+        if (step.done) {
+          await createTimesheetInvoice(
+            prompt.workers,
+            step.keys,
+            decided,
+            prompt.billingRetroChoices,
+            prompt.customerId,
+            prompt.tripPeriod,
+          );
+          return;
+        }
+        if (decided.includes(step.batchId)) {
+          throw new Error('ไม่สามารถเลือกจุด Mob/Demob ของชุดนี้ได้');
+        }
+        if (!step.options.some((opt) => opt.key === prompt.selectedKey)) {
+          setTripMobPrompt({
+            batchId: step.batchId,
+            label: step.label,
+            options: step.options,
+            selectedKey: step.options[0]?.key ?? '',
+            workers: prompt.workers,
+            keys: step.keys,
+            decided,
+            customerId: prompt.customerId,
+            billingRetroChoices: prompt.billingRetroChoices,
+            tripPeriod: prompt.tripPeriod,
+          });
+          return;
+        }
+        keys = { ...step.keys, [step.batchId]: prompt.selectedKey };
+        decided = [...decided, step.batchId];
+      }
+    } catch (err: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'ไม่สามารถสร้างได้',
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -1494,6 +1555,13 @@ export default function DraftInvoicesPage() {
                     onValueChange={(key) =>
                       setTripMobPrompt((prev) => (prev ? { ...prev, selectedKey: key } : null))
                     }
+                    onOpenChange={(open) => {
+                      if (!open) {
+                        requestAnimationFrame(() => {
+                          document.body.style.pointerEvents = '';
+                        });
+                      }
+                    }}
                   >
                     <SelectTrigger id="invoice-trip-mob-location">
                       <SelectValue placeholder="เลือกจุด" />
@@ -1748,27 +1816,7 @@ export default function DraftInvoicesPage() {
                     <Button
                       type="button"
                       disabled={!tripMobPrompt.selectedKey || creating}
-                      onClick={() => {
-                        const prompt = tripMobPrompt;
-                        if (!prompt.selectedKey) return;
-                        setCreating(true);
-                        void createTimesheetInvoice(
-                          prompt.workers,
-                          { ...prompt.keys, [prompt.batchId]: prompt.selectedKey },
-                          [...prompt.decided, prompt.batchId],
-                          prompt.billingRetroChoices,
-                          prompt.customerId,
-                          prompt.tripPeriod,
-                        )
-                          .catch((err: unknown) => {
-                            toast({
-                              variant: 'destructive',
-                              title: 'ไม่สามารถสร้างได้',
-                              description: err instanceof Error ? err.message : String(err),
-                            });
-                          })
-                          .finally(() => setCreating(false));
-                      }}
+                      onClick={() => void confirmTripMobAndCreate()}
                     >
                       {creating ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                       สร้างใบแจ้งหนี้

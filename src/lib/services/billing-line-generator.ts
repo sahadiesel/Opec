@@ -71,6 +71,8 @@ export interface GeneratedBillingLine {
   positionId: string;
   eventType: string;
   timesheetIds: string[];
+  /** คนที่มีส่วนในบรรทัดนี้ — ใช้ตอนรวมข้ามชุดเดินทาง ไม่บันทึกลงใบ */
+  workerIds?: string[];
   quantity: number;
   unitPrice: number;
   amount: number;
@@ -486,6 +488,29 @@ async function applyRetroHoursForCommercialBilling(
   return mergeRetroDeltasIntoTimesheets(enriched, retros);
 }
 
+/** ทุกเดือนในปฏิทินตั้งแต่เดือนเริ่มถึงเดือนจบ รวมเดือนกลางที่ไม่ได้เป็นปลายช่วง */
+function yearMonthsBetweenYmd(startYmd: string, endYmd: string): string[] {
+  const s = String(startYmd || '').slice(0, 7);
+  const e = String(endYmd || '').slice(0, 7);
+  if (!/^\d{4}-\d{2}$/.test(s)) return [];
+  if (!/^\d{4}-\d{2}$/.test(e) || e < s) return [s];
+  const out: string[] = [];
+  let y = Number(s.slice(0, 4));
+  let m = Number(s.slice(5, 7));
+  const ey = Number(e.slice(0, 4));
+  const em = Number(e.slice(5, 7));
+  while (y < ey || (y === ey && m <= em)) {
+    out.push(`${y}-${String(m).padStart(2, '0')}`);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    if (out.length > 36) break;
+  }
+  return out;
+}
+
 /** Retro OT/SB ของ PO ในงวด — ตารางรายเดือนโชว์ W+n† แต่ daily_timesheets อาจเป็น 0 ชม. */
 async function loadRetroAdjustmentsForPoPeriod(
   db: Firestore,
@@ -497,7 +522,7 @@ async function loadRetroAdjustmentsForPoPeriod(
   const { loadTimesheetRetroAdjustmentsForMonth } = await import(
     '@/lib/services/timesheet-retro-adjustment-service'
   );
-  const months = new Set<string>([periodStart.slice(0, 7), periodEnd.slice(0, 7)]);
+  const months = new Set<string>(yearMonthsBetweenYmd(periodStart, periodEnd));
   const out: TimesheetRetroAdjustment[] = [];
   const seen = new Set<string>();
   for (const ym of months) {
@@ -595,6 +620,29 @@ export function filterTimesheetsForTripMobCycleBilling(
   let droppedMobOverlap = 0;
   let droppedAfterD1 = 0;
 
+  const travelRowByWorkerDate = new Map<string, DailyTimesheet>();
+  for (const ts of timesheets) {
+    const wid = String(ts.workerId || '').trim();
+    const d = String(ts.date || '').slice(0, 10);
+    if (!wid || !d) continue;
+    if (ts.eventType !== 'mobilization_day' && ts.eventType !== 'demobilization_day') continue;
+    travelRowByWorkerDate.set(`${wid}|${d}|${ts.eventType}`, ts);
+  }
+
+  const keepOtOnTravelDay = (work: DailyTimesheet, eventType: 'mobilization_day' | 'demobilization_day') => {
+    const wid = String(work.workerId || '').trim();
+    const d = String(work.date || '').slice(0, 10);
+    const host = travelRowByWorkerDate.get(`${wid}|${d}|${eventType}`);
+    if (!host) return;
+    const o15 = Math.max(0, Number(work.ot15Hours) || 0);
+    const o20 = Math.max(0, Number(work.ot20Hours) || 0);
+    const o30 = Math.max(0, Number(work.ot30Hours) || 0);
+    if (o15 + o20 + o30 <= 0) return;
+    host.ot15Hours = Math.max(Math.max(0, Number(host.ot15Hours) || 0), o15);
+    host.ot20Hours = Math.max(Math.max(0, Number(host.ot20Hours) || 0), o20);
+    host.ot30Hours = Math.max(Math.max(0, Number(host.ot30Hours) || 0), o30);
+  };
+
   const out = timesheets.filter((ts) => {
     if (ts.eventType !== 'work_day') return true;
     const wid = String(ts.workerId || '').trim();
@@ -602,11 +650,13 @@ export function filterTimesheetsForTripMobCycleBilling(
     if (!wid || !d) return true;
 
     if (mobDaysByWorker.get(wid)?.has(d)) {
+      keepOtOnTravelDay(ts, 'mobilization_day');
       droppedMobOverlap++;
       return false;
     }
 
     if (d1DaysByWorker.get(wid)?.has(d)) {
+      keepOtOnTravelDay(ts, 'demobilization_day');
       droppedAfterD1++;
       return false;
     }
@@ -807,6 +857,46 @@ function workDayFromDayRateBilling(
   }
 }
 
+/** OT ที่บันทึกบนวัน Mob / Demob / Standby — ไม่สร้างค่าแรงวันทำงานซ้ำ */
+function explicitOtFromTimesheet(
+  ts: DailyTimesheet,
+  poLine: POLine,
+  mainContract: MainContract | undefined,
+  map: Map<string, LineAcc>,
+  workMode: JobMode,
+  contractRate?: PositionRate,
+) {
+  const o15 = Math.max(0, ts.ot15Hours || 0);
+  const o20 = Math.max(0, ts.ot20Hours || 0);
+  const o30 = Math.max(0, ts.ot30Hours || 0);
+  if (o15 + o20 + o30 <= 0) return;
+  const rateCtx = { poLine, workMode, contractRate };
+  const statedHours = resolveStatedPackageHoursForBilling(poLine, workMode);
+  const otHourlyFull = resolveBillingSellOtHourlyRate(rateCtx, statedHours);
+  if (otHourlyFull <= 0) return;
+  const ot2Hourly =
+    resolveBillingMatrixOtTierHourlyRate(rateCtx, 2) ?? Math.round(otHourlyFull * (2 / 1.5) * 100) / 100;
+  const ot3Hourly =
+    resolveBillingMatrixOtTierHourlyRate(rateCtx, 3) ?? Math.round(otHourlyFull * 2 * 100) / 100;
+  const sellRest = resolveSellRestDay(ts.date, mainContract);
+  const pushOtLine = (eventType: string, hours: number, rawAmount: number) => {
+    if (hours <= 0 || rawAmount <= 0) return;
+    const amt = applySellRestMultiplier(rawAmount, sellRest, 'ot');
+    if (amt <= 0) return;
+    pushAcc(map, accKey(ts.positionId, eventType, amt / hours), {
+      workerId: ts.workerId,
+      positionId: ts.positionId,
+      eventType,
+      timesheetIds: [ts.id],
+      amount: amt,
+      quantity: hours,
+    });
+  };
+  if (o15 > 0) pushOtLine('ot_1.5', o15, o15 * otHourlyFull);
+  if (o20 > 0) pushOtLine('ot_2.0', o20, o20 * ot2Hourly);
+  if (o30 > 0) pushOtLine('ot_3.0', o30, o30 * ot3Hourly);
+}
+
 function accKey(
   positionId: string,
   eventType: string,
@@ -968,6 +1058,7 @@ function billingNonWorkDayFromPoAndContract(
       amount: amt,
       quantity: 1,
     });
+    explicitOtFromTimesheet(ts, poLine, mainContract, map, workMode, contractRate);
     return;
   }
 
@@ -1187,11 +1278,10 @@ export async function generateBillingLines(
         const retroFrom = billingWindowStart || start;
         const retroTo = billingWindowEnd || end;
         if (aid && retroFrom && retroTo) {
-          const months = new Set<string>();
-          months.add(retroFrom.slice(0, 7));
-          months.add(retroTo.slice(0, 7));
-          months.add(start.slice(0, 7));
-          months.add(end.slice(0, 7));
+          const months = new Set<string>([
+            ...yearMonthsBetweenYmd(retroFrom, retroTo),
+            ...yearMonthsBetweenYmd(start, end),
+          ]);
           for (const ym of months) {
             if (!/^\d{4}-\d{2}$/.test(ym)) continue;
             const rows = await loadTimesheetRetroAdjustmentsForMonth(db, ym);
@@ -1735,6 +1825,7 @@ export async function generateBillingLines(
       positionId: acc.positionId,
       eventType: acc.eventType,
       timesheetIds: acc.timesheetIds,
+      workerIds: [...acc.workerIds],
       quantity: roundMoney(qty),
       unitPrice,
       amount,

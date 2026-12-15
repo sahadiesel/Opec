@@ -29,7 +29,7 @@ import { uploadCommercialPaymentProof } from '@/lib/storage/commercial-payment-p
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { DisputeService } from '@/lib/services/dispute-service';
 import { buildCommercialInvoicePrintHtml, openStandardPrintWindow } from '@/lib/documents/standard-document-print';
-import { collapseSameLocationMobDemobLines } from '@/lib/commercial/mob-demob-invoice-lines';
+import { prepareCommercialBillingLines } from '@/lib/commercial/mob-demob-invoice-lines';
 import { stripCommercialLinePoPrefix, translateCommercialLineDescriptionToEn, translateCommercialWaveCodeToEn } from '@/lib/documents/commercial-line-description-en';
 import { presentDocumentLineUnit } from '@/lib/documents/line-unit';
 import { Separator } from '@/components/ui/separator';
@@ -359,7 +359,7 @@ export default function ClientCommercialInvoicePage({ params }: { params: Promis
               </TableRow>
             </TableHeader>
             <TableBody>
-              {collapseSameLocationMobDemobLines(invoice.lines ?? []).map((line) => {
+              {prepareCommercialBillingLines(invoice.lines ?? []).map((line) => {
                 const presented = presentDocumentLineUnit(line);
                 return (
                 <TableRow key={line.id}>

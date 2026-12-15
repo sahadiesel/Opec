@@ -90,7 +90,7 @@ import {
   unanimousStoredTripMobDemobKey,
   type TripMobDemobLocationOption,
 } from '@/lib/services/trip-mob-demob-billing';
-import { collapseSameLocationMobDemobLines } from '@/lib/commercial/mob-demob-invoice-lines';
+import { prepareCommercialBillingLines } from '@/lib/commercial/mob-demob-invoice-lines';
 import {
   assertTripInvoicePeriodAllowed,
   previewTripInvoicePeriodForInvoice,
@@ -148,7 +148,7 @@ function computeCommercialInvoiceVatTotals(
 function mapGeneratedBillingLinesToInvoiceLines(
   lines: GeneratedBillingLine[],
 ): CommercialInvoiceLine[] {
-  return collapseSameLocationMobDemobLines(lines).map((l, idx) => {
+  return prepareCommercialBillingLines(lines).map((l, idx) => {
     const line: CommercialInvoiceLine = {
       id: newLineId(),
       displayOrder: idx,
@@ -2924,7 +2924,7 @@ export async function regenerateCommercialDraftInvoiceFromTimesheets(
   }
 
   const manualLines = (cur.lines ?? []).filter((l) => l.lineSource === 'manual');
-  const timesheetLines: CommercialInvoiceLine[] = collapseSameLocationMobDemobLines(gen.lines).map((l, idx) => ({
+  const timesheetLines: CommercialInvoiceLine[] = prepareCommercialBillingLines(gen.lines).map((l, idx) => ({
     id: newLineId(),
     displayOrder: idx,
     description: l.description,
