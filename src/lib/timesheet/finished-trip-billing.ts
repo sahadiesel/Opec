@@ -143,7 +143,7 @@ export function listFinishedTripCandidates(args: {
       workerName: String(named?.workerName || '').trim() || rows[0]!.workerId,
       poId: rows[0]!.poId,
       demobYmd: latest.demobYmd,
-      tripStartYmd: openCycles[0]!.tripStartYmd,
+      tripStartYmd: latest.tripStartYmd,
       unbilledDates,
       billedDateCount,
     });

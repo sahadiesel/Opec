@@ -7,9 +7,13 @@ import { isCommercialInvoiceSuperseded } from '@/lib/commercial/commercial-invoi
 import {
   asIsoYmd,
   evaluateTripPeriodSelection,
+  currentTripSpanFromDatedEvents,
+  lastIsoYmd,
   suggestedTripWindowFromEventDates,
   tripInvoiceStatusIsCollected,
+  unionSelectedTripPeriod,
   unionTripWindows,
+  widenPeriodToCoverSelectedTrips,
   ymdRangesOverlap,
   type TripPeriodEvaluation,
   type TripPeriodOverlapHit,
@@ -22,6 +26,8 @@ type TripReadyWorkerRef = {
   tripBatchId?: string;
   workerId: string;
   poId: string;
+  tripStartYmd?: string;
+  tripEndYmd?: string;
 };
 
 function uniqueIds(ids: readonly string[]): string[] {
@@ -53,11 +59,25 @@ export function suggestedTripWindowFromTimesheets(timesheets: readonly DailyTime
   }
   const windows = [...byWorker.values()].map((rows) => {
     const activityDates = rows.map((t) => asIsoYmd(t.date)).filter(Boolean);
-    return suggestedTripWindowFromEventDates({
+    const events = suggestedTripWindowFromEventDates({
       m1Dates: eventDatesFromTimesheets(rows, 'mobilization_day'),
       d1Dates: eventDatesFromTimesheets(rows, 'demobilization_day'),
       activityDates,
     });
+    const cycle = currentTripSpanFromDatedEvents(
+      rows.map((row) => ({
+        date: row.date,
+        eventType: row.eventType,
+        auto: row.poActiveAutoDaily === true,
+      })),
+    );
+    const lastDay = lastIsoYmd(activityDates);
+    return {
+      ...events,
+      suggestedStart: cycle?.startYmd || events.suggestedStart,
+      suggestedEnd: cycle?.endYmd || events.lastD1 || events.suggestedEnd || lastDay,
+      lastD1: cycle?.endYmd || events.lastD1,
+    };
   });
   return unionTripWindows(windows);
 }
@@ -171,12 +191,21 @@ export async function previewTripInvoicePeriodForReadyWorkers(
   const trip = workers.filter((w) => w.kind === 'trip');
   if (trip.length === 0) return null;
   const ctx = await mobCycleIdsForReadyWorkers(db, trip);
+  const fromSelection = unionSelectedTripPeriod(trip);
   const timesheets = await loadTimesheetsForCycleIds(db, ctx.cycleIds, ctx.workerIds);
   const window = suggestedTripWindowFromTimesheets(timesheets);
-  if (!window.suggestedStart || !window.suggestedEnd) return null;
+  const covered = widenPeriodToCoverSelectedTrips(
+    fromSelection?.startYmd || window.suggestedStart,
+    fromSelection?.endYmd || window.suggestedEnd,
+    [
+      { startYmd: fromSelection?.startYmd, endYmd: fromSelection?.endYmd },
+      { startYmd: window.suggestedStart, endYmd: window.suggestedEnd },
+    ],
+  );
+  if (!covered.startYmd || !covered.endYmd) return null;
   return {
-    range: { startYmd: window.suggestedStart, endYmd: window.suggestedEnd },
-    lastD1: window.lastD1,
+    range: covered,
+    lastD1: fromSelection?.endYmd || window.lastD1,
     firstM1: window.firstM1,
     cycleIds: ctx.cycleIds,
     workerIds: ctx.workerIds,

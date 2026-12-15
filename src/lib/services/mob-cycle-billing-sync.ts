@@ -118,7 +118,8 @@ function isTripActivityTimesheet(ts: DailyTimesheet): boolean {
     et === 'mobilization_day' ||
     et === 'demobilization_day' ||
     et === 'work_day' ||
-    et === 'standby_day'
+    et === 'standby_day' ||
+    et === 'brief_day'
   );
 }
 

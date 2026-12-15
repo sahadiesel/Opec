@@ -192,7 +192,7 @@ export async function generateTripMobDemobBillingLines(
 
   type Acc = {
     unitPrice: number;
-    workerIds: Set<string>;
+    tripCount: number;
   };
   const accMap = new Map<string, Acc>();
 
@@ -209,15 +209,15 @@ export async function generateTripMobDemobBillingLines(
     const key = String(up);
     let acc = accMap.get(key);
     if (!acc) {
-      acc = { unitPrice: up, workerIds: new Set() };
+      acc = { unitPrice: up, tripCount: 0 };
       accMap.set(key, acc);
     }
-    acc.workerIds.add(member.workerId);
+    acc.tripCount += 1;
   }
 
   const lines: GeneratedBillingLine[] = [];
   for (const acc of accMap.values()) {
-    const qty = acc.workerIds.size;
+    const qty = acc.tripCount;
     const amount = roundMoney(acc.unitPrice * qty);
     lines.push({
       description: `ค่า Mob/Demob ไป-กลับ (${locLabel})`,

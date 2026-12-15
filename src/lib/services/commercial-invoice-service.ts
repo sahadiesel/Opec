@@ -95,7 +95,12 @@ import {
   assertTripInvoicePeriodAllowed,
   previewTripInvoicePeriodForInvoice,
 } from '@/lib/services/trip-invoice-period';
-import { asIsoYmd, plausibleBillingYmd } from '@/lib/commercial/trip-invoice-period';
+import {
+  asIsoYmd,
+  plausibleBillingYmd,
+  unionSelectedTripPeriod,
+  widenPeriodToCoverSelectedTrips,
+} from '@/lib/commercial/trip-invoice-period';
 import { generateNextDocumentCode, releaseSequenceSlotIfLastIssued } from '@/lib/services/numbering-service';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 
@@ -660,6 +665,9 @@ export type InvoiceReadyWorker = {
   workerName: string;
   yearMonth: string;
   tripBatchId?: string;
+  /** วันแรกถึงวัน demob ของรอบนี้ — ใช้รวมช่วงบิลตามคนที่เลือก */
+  tripStartYmd?: string;
+  tripEndYmd?: string;
   detail: string;
 };
 
@@ -758,8 +766,8 @@ async function tripWorkersFromReviews(
       const key = `t|${batchId}|${cycleId}|${person.workerId}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const start = String(r.tripStartDate || '').slice(0, 10);
-      const end = String(r.tripEndDate || '').slice(0, 10);
+      const start = asIsoYmd(String(r.tripStartDate || '').slice(0, 10));
+      const end = asIsoYmd(String(r.tripEndDate || '').slice(0, 10));
       const detail = start && end ? `Trip ${start}–${end}` : 'Trip';
       out.push({
         key,
@@ -770,6 +778,8 @@ async function tripWorkersFromReviews(
         workerName: person.workerName || r.workerNameSnapshot || person.workerId,
         yearMonth,
         tripBatchId: batchId,
+        ...(start ? { tripStartYmd: start } : {}),
+        ...(end ? { tripEndYmd: end } : {}),
         detail,
       });
     }
@@ -814,8 +824,8 @@ async function tripWorkersFromReviews(
         const key = `t|${batchId}|${cycleId}|${person.workerId}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        const start = String(r.tripStartDate || '').slice(0, 10);
-        const end = String(r.tripEndDate || '').slice(0, 10);
+        const start = asIsoYmd(String(r.tripStartDate || '').slice(0, 10));
+        const end = asIsoYmd(String(r.tripEndDate || '').slice(0, 10));
         const detail = start && end ? `Trip ${start}–${end}` : 'Trip';
         out.push({
           key,
@@ -826,6 +836,8 @@ async function tripWorkersFromReviews(
           workerName: person.workerName || r.workerNameSnapshot || person.workerId,
           yearMonth,
           tripBatchId: batchId,
+          ...(start ? { tripStartYmd: start } : {}),
+          ...(end ? { tripEndYmd: end } : {}),
           detail,
         });
       }
@@ -999,6 +1011,8 @@ async function listFinishedTripWorkersForInvoice(
       workerName: candidate.workerName,
       yearMonth,
       ...(batchId ? { tripBatchId: batchId } : {}),
+      ...(asIsoYmd(candidate.tripStartYmd) ? { tripStartYmd: asIsoYmd(candidate.tripStartYmd) } : {}),
+      ...(asIsoYmd(candidate.demobYmd) ? { tripEndYmd: asIsoYmd(candidate.demobYmd) } : {}),
       detail: `Trip ${candidate.tripStartYmd}–${candidate.demobYmd}`,
     });
   }
@@ -1234,7 +1248,15 @@ export async function createCommercialInvoiceForReadyWorkers(
       for (const row of rows) {
         if (seen.has(row.key)) continue;
         seen.add(row.key);
-        normalized.push(row);
+        const span = widenPeriodToCoverSelectedTrips('', '', [
+          { tripStartYmd: w.tripStartYmd, tripEndYmd: w.tripEndYmd },
+          { tripStartYmd: row.tripStartYmd, tripEndYmd: row.tripEndYmd },
+        ]);
+        normalized.push({
+          ...row,
+          ...(span.startYmd ? { tripStartYmd: span.startYmd } : {}),
+          ...(span.endYmd ? { tripEndYmd: span.endYmd } : {}),
+        });
       }
     }
     workers = normalized;
@@ -1313,14 +1335,15 @@ export async function createCommercialInvoiceForReadyWorkers(
       const cycleIds = members.filter((m) => selected.has(m.workerId)).map((m) => m.mobCycleId);
       previewCycles.push(...(cycleIds.length > 0 ? cycleIds : batch.memberMobCycleIds));
     }
+    const selectedSpan = unionSelectedTripPeriod(workers.filter((w) => w.kind === 'trip'));
     await assertTripInvoicePeriodAllowed(db, {
       startYmd: tripPeriodStart,
       endYmd: tripPeriodEnd,
       poIds,
       workerIds: trip.map((w) => w.workerId),
-      suggestedStart: tripPeriod?.suggestedStart,
-      suggestedEnd: tripPeriod?.suggestedEnd,
-      lastD1: tripPeriod?.lastD1,
+      suggestedStart: selectedSpan?.startYmd || tripPeriod?.suggestedStart,
+      suggestedEnd: selectedSpan?.endYmd || tripPeriod?.suggestedEnd,
+      lastD1: selectedSpan?.endYmd || tripPeriod?.lastD1,
       mobCycleIds: previewCycles,
       acknowledgeWarnings: tripPeriod?.acknowledgeWarnings,
     });
@@ -2787,6 +2810,8 @@ export async function regenerateCommercialDraftInvoiceFromTimesheets(
 
   let gen: Awaited<ReturnType<typeof generateBillingLines>>;
   let tripMobDemobLocationKey = (cur.tripMobDemobLocationKey || '').trim() || undefined;
+  let tripPeriodStart = '';
+  let tripPeriodEnd = '';
 
   if (isTrip) {
     let mobCycleIds = cur.memberMobCycleIds ?? [];
@@ -2829,18 +2854,20 @@ export async function regenerateCommercialDraftInvoiceFromTimesheets(
       workerIds: regenWorkerIds,
       poIds: regenPoIds,
     });
-    const tripPeriodStart =
+    const requestedRegenStart =
       plausibleBillingYmd(options?.tripPeriod?.startYmd) ||
       plausibleBillingYmd(options?.tripPeriod?.suggestedStart) ||
       plausibleBillingYmd(cur.periodStart) ||
       previewWindow?.range.startYmd ||
       '';
-    const tripPeriodEnd =
+    const requestedRegenEnd =
       plausibleBillingYmd(options?.tripPeriod?.endYmd) ||
       plausibleBillingYmd(options?.tripPeriod?.suggestedEnd) ||
       plausibleBillingYmd(cur.periodEnd) ||
       previewWindow?.range.endYmd ||
       '';
+    tripPeriodStart = requestedRegenStart;
+    tripPeriodEnd = requestedRegenEnd;
     const useUserRange = Boolean(tripPeriodStart && tripPeriodEnd);
     if (useUserRange) {
       await assertTripInvoicePeriodAllowed(db, {
@@ -2934,8 +2961,8 @@ export async function regenerateCommercialDraftInvoiceFromTimesheets(
     payload.waveCode = 'PO+งวด (รวม wave)';
   }
   if (isTrip) {
-    const savedStart = plausibleBillingYmd(options?.tripPeriod?.startYmd) || gen.billedPeriodStart;
-    const savedEnd = plausibleBillingYmd(options?.tripPeriod?.endYmd) || gen.billedPeriodEnd;
+    const savedStart = tripPeriodStart || gen.billedPeriodStart;
+    const savedEnd = tripPeriodEnd || gen.billedPeriodEnd;
     if (savedStart) payload.periodStart = savedStart;
     if (savedEnd) payload.periodEnd = savedEnd;
     if (tripMobDemobLocationKey) {

@@ -110,7 +110,11 @@ import {
   evaluateTripInvoicePeriod,
   previewTripInvoicePeriodForReadyWorkers,
 } from '@/lib/services/trip-invoice-period';
-import { plausibleBillingYmd } from '@/lib/commercial/trip-invoice-period';
+import {
+  expandTripWorkerSelection,
+  plausibleBillingYmd,
+  unionSelectedTripPeriod,
+} from '@/lib/commercial/trip-invoice-period';
 import Link from 'next/link';
 import { resolvePoActiveBundleKeyForPo } from '@/lib/ops/po-active-bundle';
 import {
@@ -344,6 +348,7 @@ export default function DraftInvoicesPage() {
     workerIds: string[];
   } | null>(null);
   const [tripBillPreviewLoading, setTripBillPreviewLoading] = useState(false);
+  const [tripPeriodTouched, setTripPeriodTouched] = useState(false);
   const [tripPeriodConfirm, setTripPeriodConfirm] = useState<{
     messages: string[];
     run: () => Promise<void>;
@@ -753,33 +758,74 @@ export default function DraftInvoicesPage() {
     };
   }, [dialogOpen, createSource, firestore, customerId, createYm]);
 
-  const selectedTripWorkers = useMemo(
-    () => invoiceWorkers.filter((w) => w.kind === 'trip' && selectedWorkerKeys.has(w.key)),
+  const selectedInvoiceWorkers = useMemo(
+    () => expandTripWorkerSelection(invoiceWorkers, selectedWorkerKeys),
     [invoiceWorkers, selectedWorkerKeys],
   );
-  const selectedTripWorkerKey = useMemo(
-    () => selectedTripWorkers.map((w) => w.key).sort().join('|'),
+  const selectedTripWorkers = useMemo(
+    () => selectedInvoiceWorkers.filter((w) => w.kind === 'trip'),
+    [selectedInvoiceWorkers],
+  );
+  const selectedTripSpanKey = useMemo(
+    () =>
+      selectedTripWorkers
+        .map((w) => `${w.key}:${w.tripStartYmd || ''}:${w.tripEndYmd || ''}`)
+        .sort()
+        .join('|'),
     [selectedTripWorkers],
   );
+  const selectedTripSpan = useMemo(
+    () =>
+      unionSelectedTripPeriod(
+        selectedTripWorkers.map((w) => ({ startYmd: w.tripStartYmd, endYmd: w.tripEndYmd })),
+      ),
+    [selectedTripWorkers],
+  );
+  const [manualSpanKey, setManualSpanKey] = useState('');
+  const tripPeriodManual = tripPeriodTouched && manualSpanKey === selectedTripSpanKey;
+  const shownTripStartMs = tripPeriodManual
+    ? tripBillStartMs
+    : htmlDateValueToTimestampMs(selectedTripSpan?.startYmd ?? '') ?? tripBillStartMs;
+  const shownTripEndMs = tripPeriodManual
+    ? tripBillEndMs
+    : htmlDateValueToTimestampMs(selectedTripSpan?.endYmd ?? '') ?? tripBillEndMs;
+  const shownTripMeta = selectedTripSpan
+    ? {
+        suggestedStart: selectedTripSpan.startYmd,
+        suggestedEnd: selectedTripSpan.endYmd,
+        lastD1: selectedTripSpan.endYmd,
+        poIds: tripBillMeta?.poIds?.length
+          ? tripBillMeta.poIds
+          : [...new Set(selectedTripWorkers.map((w) => w.poId))],
+        workerIds: tripBillMeta?.workerIds?.length
+          ? tripBillMeta.workerIds
+          : [...new Set(selectedTripWorkers.map((w) => w.workerId))],
+      }
+    : tripBillMeta;
 
   useEffect(() => {
     if (!dialogOpen || createSource !== 'timesheet' || !firestore || selectedTripWorkers.length === 0) {
-      setTripBillMeta(null);
       return;
     }
     let cancelled = false;
-    setTripBillPreviewLoading(true);
+    if (!selectedTripSpan) setTripBillPreviewLoading(true);
     void previewTripInvoicePeriodForReadyWorkers(firestore, selectedTripWorkers)
       .then((preview) => {
-        if (cancelled) return;
-        if (!preview) {
-          setTripBillMeta(null);
+        if (cancelled || !preview) return;
+        if (selectedTripSpan) {
+          setTripBillMeta({
+            suggestedStart: selectedTripSpan.startYmd,
+            suggestedEnd: selectedTripSpan.endYmd,
+            lastD1: selectedTripSpan.endYmd,
+            poIds: [...new Set([...selectedTripWorkers.map((w) => w.poId), ...preview.poIds])],
+            workerIds: [...new Set([...selectedTripWorkers.map((w) => w.workerId), ...preview.workerIds])],
+          });
           return;
         }
         setTripBillMeta({
           suggestedStart: preview.range.startYmd,
           suggestedEnd: preview.range.endYmd,
-          lastD1: preview.lastD1,
+          lastD1: preview.lastD1 || preview.range.endYmd,
           poIds: preview.poIds,
           workerIds: preview.workerIds,
         });
@@ -787,7 +833,7 @@ export default function DraftInvoicesPage() {
         setTripBillEndMs(htmlDateValueToTimestampMs(preview.range.endYmd) ?? null);
       })
       .catch(() => {
-        if (!cancelled) setTripBillMeta(null);
+        if (!cancelled && !selectedTripSpan) setTripBillMeta(null);
       })
       .finally(() => {
         if (!cancelled) setTripBillPreviewLoading(false);
@@ -795,7 +841,7 @@ export default function DraftInvoicesPage() {
     return () => {
       cancelled = true;
     };
-  }, [dialogOpen, createSource, firestore, selectedTripWorkerKey]);
+  }, [dialogOpen, createSource, firestore, selectedTripSpan, selectedTripWorkers]);
 
   const resetForm = () => {
     setCustomerId('');
@@ -943,7 +989,7 @@ export default function DraftInvoicesPage() {
         router.push(`/draft-invoices/${id}`);
         return;
       }
-      const picked = invoiceWorkers.filter((w) => selectedWorkerKeys.has(w.key));
+      const picked = expandTripWorkerSelection(invoiceWorkers, selectedWorkerKeys);
       if (picked.length === 0) throw new Error('เลือกคนงานที่ส่งรอออกบิลแล้ว');
       const tripPicked = picked.filter((w) => w.kind === 'trip');
       let tripPeriod:
@@ -957,25 +1003,30 @@ export default function DraftInvoicesPage() {
           }
         | undefined;
       if (tripPicked.length > 0) {
-        const startYmd =
-          plausibleBillingYmd(timestampToHtmlDateValue(tripBillStartMs)) ||
-          plausibleBillingYmd(tripBillMeta?.suggestedStart);
-        const endYmd =
-          plausibleBillingYmd(timestampToHtmlDateValue(tripBillEndMs)) ||
-          plausibleBillingYmd(tripBillMeta?.suggestedEnd);
+        const selectedSpan = unionSelectedTripPeriod(
+          tripPicked.map((w) => ({ startYmd: w.tripStartYmd, endYmd: w.tripEndYmd })),
+        );
+        const pickerStart = plausibleBillingYmd(timestampToHtmlDateValue(shownTripStartMs));
+        const pickerEnd = plausibleBillingYmd(timestampToHtmlDateValue(shownTripEndMs));
+        const startYmd = tripPeriodManual
+          ? pickerStart || selectedSpan?.startYmd || plausibleBillingYmd(shownTripMeta?.suggestedStart)
+          : selectedSpan?.startYmd || pickerStart || plausibleBillingYmd(shownTripMeta?.suggestedStart);
+        const endYmd = tripPeriodManual
+          ? pickerEnd || selectedSpan?.endYmd || plausibleBillingYmd(shownTripMeta?.suggestedEnd)
+          : selectedSpan?.endYmd || pickerEnd || plausibleBillingYmd(shownTripMeta?.suggestedEnd);
         if (!startYmd || !endYmd) {
           throw new Error('กำหนดวันเริ่มต้นและวันสิ้นสุดของงวด Trip');
         }
         const evaluation = await evaluateTripInvoicePeriod(firestore, {
           startYmd,
           endYmd,
-          poIds: tripBillMeta?.poIds?.length ? tripBillMeta.poIds : [...new Set(tripPicked.map((w) => w.poId))],
-          workerIds: tripBillMeta?.workerIds?.length
-            ? tripBillMeta.workerIds
+          poIds: shownTripMeta?.poIds?.length ? shownTripMeta.poIds : [...new Set(tripPicked.map((w) => w.poId))],
+          workerIds: shownTripMeta?.workerIds?.length
+            ? shownTripMeta.workerIds
             : tripPicked.map((w) => w.workerId),
-          suggestedStart: tripBillMeta?.suggestedStart || startYmd,
-          suggestedEnd: tripBillMeta?.suggestedEnd || endYmd,
-          lastD1: tripBillMeta?.lastD1 || '',
+          suggestedStart: selectedSpan?.startYmd || shownTripMeta?.suggestedStart || startYmd,
+          suggestedEnd: selectedSpan?.endYmd || shownTripMeta?.suggestedEnd || endYmd,
+          lastD1: selectedSpan?.endYmd || shownTripMeta?.lastD1 || endYmd,
         });
         if (evaluation.blockMessage) throw new Error(evaluation.blockMessage);
         tripPeriod = {
@@ -1558,8 +1609,14 @@ export default function DraftInvoicesPage() {
                                 onChange={(e) => {
                                   setSelectedWorkerKeys((prev) => {
                                     const next = new Set(prev);
-                                    if (e.target.checked) next.add(w.key);
-                                    else next.delete(w.key);
+                                    const siblingKeys =
+                                      w.kind === 'trip'
+                                        ? invoiceWorkers
+                                            .filter((row) => row.kind === 'trip' && row.workerId === w.workerId)
+                                            .map((row) => row.key)
+                                        : [w.key];
+                                    if (e.target.checked) siblingKeys.forEach((key) => next.add(key));
+                                    else siblingKeys.forEach((key) => next.delete(key));
                                     return next;
                                   });
                                 }}
@@ -1578,30 +1635,41 @@ export default function DraftInvoicesPage() {
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         เลือกกี่คนก็รวมในใบเดียว แม้คนละ PO — ต้องเป็นลูกค้าคนเดียวกัน
-                        {' · '}งานสัญญา Trip คำนวณแบบ Trip และถามจุด Mob/Demob ถ้าสัญญากำหนดค่า MOB
+                        {' · '}คนเดียวที่ลงหลายสัญญา Trip จะรวมทุกรอบที่ demob แล้วยังไม่วางบิล และคิดค่า Mob/Premob ต่อรอบ
                       </p>
                     </div>
-                    {selectedTripWorkers.length > 0 ? (
-                      tripBillPreviewLoading ? (
-                        <p className="text-xs text-muted-foreground">กำลังคำนวณงวด Trip จาก M1–D1…</p>
+                      {selectedTripWorkers.length > 0 ? (
+                      tripBillPreviewLoading && !shownTripMeta ? (
+                        <p className="text-xs text-muted-foreground">กำลังคำนวณช่วงวันที่จากคนที่เลือก…</p>
                       ) : (
                         <TripBillingPeriodEditor
                           editing
-                          startMs={tripBillStartMs}
-                          endMs={tripBillEndMs}
-                          onStart={setTripBillStartMs}
-                          onEnd={setTripBillEndMs}
-                          displayStartYmd={tripBillMeta?.suggestedStart}
-                          displayEndYmd={tripBillMeta?.suggestedEnd}
-                          suggestedStart={tripBillMeta?.suggestedStart}
-                          suggestedEnd={tripBillMeta?.suggestedEnd}
-                          lastD1={tripBillMeta?.lastD1}
+                          startMs={shownTripStartMs}
+                          endMs={shownTripEndMs}
+                          onStart={(ms) => {
+                            setTripPeriodTouched(true);
+                            setManualSpanKey(selectedTripSpanKey);
+                            setTripBillStartMs(ms);
+                            setTripBillEndMs(shownTripEndMs);
+                          }}
+                          onEnd={(ms) => {
+                            setTripPeriodTouched(true);
+                            setManualSpanKey(selectedTripSpanKey);
+                            setTripBillStartMs(shownTripStartMs);
+                            setTripBillEndMs(ms);
+                          }}
+                          displayStartYmd={shownTripMeta?.suggestedStart}
+                          displayEndYmd={shownTripMeta?.suggestedEnd}
+                          suggestedStart={shownTripMeta?.suggestedStart}
+                          suggestedEnd={shownTripMeta?.suggestedEnd}
+                          lastD1={shownTripMeta?.lastD1}
                           disabled={creating}
                           onResetSuggested={
-                            tripBillMeta
+                            shownTripMeta
                               ? () => {
-                                  setTripBillStartMs(htmlDateValueToTimestampMs(tripBillMeta.suggestedStart));
-                                  setTripBillEndMs(htmlDateValueToTimestampMs(tripBillMeta.suggestedEnd));
+                                  setTripPeriodTouched(false);
+                                  setTripBillStartMs(htmlDateValueToTimestampMs(shownTripMeta.suggestedStart) ?? null);
+                                  setTripBillEndMs(htmlDateValueToTimestampMs(shownTripMeta.suggestedEnd) ?? null);
                                 }
                               : undefined
                           }

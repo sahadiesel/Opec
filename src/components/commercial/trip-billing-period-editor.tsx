@@ -35,7 +35,7 @@ export function TripBillingPeriodEditor(props: {
         <div>
           <Label>งวด Trip</Label>
           <p className="mt-0.5 text-[11px] text-muted-foreground">
-            ค่าเริ่มต้นตาม M1 ถึง D1 จาก timesheet — ดึง Premob (SB 8 ชม.) ด้วยการเลื่อนวันเริ่มต้นก่อน M1
+            ช่วงอัตโนมัติเริ่มที่ premob ของคนที่เริ่มก่อนสุด ถึง demob ของคนที่จบหลังสุด แก้วันเริ่มหรือวันสิ้นสุดได้เอง
           </p>
         </div>
         {showActions ? (
@@ -51,7 +51,7 @@ export function TripBillingPeriodEditor(props: {
                     disabled={props.disabled || props.saving}
                     onClick={props.onResetSuggested}
                   >
-                    ใช้ M1–D1
+                    ใช้ช่วงที่เลือก
                   </Button>
                 ) : null}
                 {props.onCancel ? (
@@ -102,7 +102,7 @@ export function TripBillingPeriodEditor(props: {
             disabled={props.disabled}
             onClick={props.onResetSuggested}
           >
-            ใช้ M1–D1
+            ใช้ช่วงที่เลือก
           </Button>
         ) : null}
       </div>
@@ -127,7 +127,7 @@ export function TripBillingPeriodEditor(props: {
       {(props.suggestedStart || props.lastD1) && (
         <p className="text-[11px] text-muted-foreground">
           {props.suggestedStart && props.suggestedEnd
-            ? `ค่าเริ่มต้นจาก timesheet ${formatStoredDateThaiBE(props.suggestedStart)} – ${formatStoredDateThaiBE(props.suggestedEnd)}`
+            ? `ช่วงของคนที่เลือก ${formatStoredDateThaiBE(props.suggestedStart)} – ${formatStoredDateThaiBE(props.suggestedEnd)}`
             : null}
           {props.lastD1 ? ` · D1 ${formatStoredDateThaiBE(props.lastD1)}` : null}
         </p>

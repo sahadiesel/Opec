@@ -109,6 +109,98 @@ export function suggestedTripWindowFromEventDates(input: {
   return { suggestedStart, suggestedEnd, lastD1, firstM1 };
 }
 
+/**
+ * รอบปัจจุบันของคนหนึ่ง คนละ demob ล่าสุด
+ * วันเริ่ม = วันแรกหลัง demob รอบก่อน (premob / brief / mob) ไม่นับวัน demob รอบก่อน และไม่เลื่อนไปวัน mob
+ * ตัวอย่าง: premob 5, brief 7, mob 8, demob 20 → 5–20
+ * อีกคน demob รอบก่อนวันที่ 3 แล้ว premob 6, brief 7, mob 8, demob 25 → 6–25
+ */
+export function currentTripSpanFromDatedEvents(
+  rows: readonly { date?: string | null; eventType?: string | null; auto?: boolean | null }[],
+): TripPeriodYmdRange | null {
+  const demobs = rows
+    .filter((row) => String(row.eventType || '') === 'demobilization_day')
+    .map((row) => asIsoYmd(row.date))
+    .filter(Boolean)
+    .sort();
+  if (demobs.length === 0) return null;
+  const endYmd = demobs[demobs.length - 1]!;
+  const prevDemob = demobs.length > 1 ? demobs[demobs.length - 2]! : '';
+  let startYmd = '';
+  for (const row of rows) {
+    if (row.auto) continue;
+    const date = asIsoYmd(row.date);
+    if (!date || date > endYmd || (prevDemob && date <= prevDemob)) continue;
+    if (!startYmd || date < startYmd) startYmd = date;
+  }
+  if (!startYmd) startYmd = endYmd;
+  return { startYmd, endYmd };
+}
+
+/**
+ * ช่วงวางบิลของคนที่เลือกเท่านั้น
+ * คนที่ 1 = 1–5, คนที่ 2 = 2–10, คนที่ 3 = 2–15, คนที่ 4 = 5–8
+ * เลือก 1–4 → 1–15 · เลือก 2 กับ 4 → 2–10 · เลือก 1, 2, 4 → 1–10
+ */
+export function unionSelectedTripPeriod(
+  ranges: readonly {
+    startYmd?: string | null;
+    endYmd?: string | null;
+    tripStartYmd?: string | null;
+    tripEndYmd?: string | null;
+  }[],
+): TripPeriodYmdRange | null {
+  let startYmd = '';
+  let endYmd = '';
+  for (const range of ranges) {
+    const start = asIsoYmd(range.startYmd || range.tripStartYmd);
+    const end = asIsoYmd(range.endYmd || range.tripEndYmd);
+    if (!start || !end || start > end) continue;
+    if (!startYmd || start < startYmd) startYmd = start;
+    if (!endYmd || end > endYmd) endYmd = end;
+  }
+  if (!startYmd || !endYmd) return null;
+  return { startYmd, endYmd };
+}
+
+/**
+ * คนเดียวที่ลงหลายสัญญา Trip ที่ demob แล้วและยังไม่วางบิล
+ * เลือกสัญญาใดสัญญาหนึ่งแล้วรวมทุกสัญญาของคนนั้นในใบเดียวกัน
+ * สัญญา A วันที่ 5–10 กับสัญญา B วันที่ 15–30 → ช่วงบิล 5–30 และค่า Mob/Premob ต่อสัญญา
+ */
+export function expandTripWorkerSelection<T extends { key: string; kind: string; workerId: string }>(
+  rows: readonly T[],
+  selectedKeys: ReadonlySet<string>,
+): T[] {
+  const workerIds = new Set(
+    rows.filter((row) => row.kind === 'trip' && selectedKeys.has(row.key)).map((row) => row.workerId),
+  );
+  return rows.filter(
+    (row) => selectedKeys.has(row.key) || (row.kind === 'trip' && workerIds.has(row.workerId)),
+  );
+}
+
+/** ไม่ให้ช่วงที่ส่งมาตัดวันของคนที่เลือก — เลื่อนวันออกไปกว้างกว่าช่วงนั้นได้ */
+export function widenPeriodToCoverSelectedTrips(
+  requestedStart: string | null | undefined,
+  requestedEnd: string | null | undefined,
+  ranges: readonly {
+    startYmd?: string | null;
+    endYmd?: string | null;
+    tripStartYmd?: string | null;
+    tripEndYmd?: string | null;
+  }[],
+): TripPeriodYmdRange {
+  const span = unionSelectedTripPeriod(ranges);
+  const start = asIsoYmd(requestedStart);
+  const end = asIsoYmd(requestedEnd);
+  if (!span) return { startYmd: start, endYmd: end };
+  return {
+    startYmd: start && start < span.startYmd ? start : span.startYmd,
+    endYmd: end && end > span.endYmd ? end : span.endYmd,
+  };
+}
+
 /** รวมช่วงของแต่ละคน — คนที่ mob/demob คนละวันยังอยู่ในใบเดียวกันทั้งรอบของตัวเอง */
 export function unionTripWindows(
   windows: readonly { suggestedStart: string; suggestedEnd: string; lastD1: string; firstM1: string }[],
