@@ -9,6 +9,7 @@ import {
 import { assignmentOverlapsYearMonthForPoDailyBoard } from '@/lib/ops/timesheet-hub-po-month';
 import { assignmentReleasedFromPoLineQuota } from '@/lib/ops/po-fulfillment-read-model';
 import { pickRosterLinePerWorker } from '@/lib/ops/assignment-roster';
+import { isPremobStandbyTimesheet } from '@/lib/timesheet/board-day-code';
 
 /** คืน yyyy-mm-dd สำหรับวันสุดท้ายของเดือน yyyy-mm */
 /** แนบเป็น PDF หรือไม่ (รองรับข้อมูลเก่าที่ไม่มี contentType) */
@@ -39,18 +40,28 @@ export function listDaysInMonth(ym: string): string[] {
   return out;
 }
 
-export function timesheetEventAbbrev(et: RateConditionEventType | string | undefined): string {
+export function timesheetEventAbbrev(
+  et: RateConditionEventType | string | undefined,
+  ts?: { eventType?: string; remark?: string; mobBoardCode?: string } | null,
+): string {
+  const effective = et || ts?.eventType;
+  if (
+    (!et || et === 'standby_day' || et === ts?.eventType) &&
+    isPremobStandbyTimesheet(ts ? { ...ts, eventType: effective || ts.eventType } : ts)
+  ) {
+    return 'PM';
+  }
   const map: Record<string, string> = {
     work_day: 'W',
     standby_day: 'SB',
     /** travel_day เลิกใช้ — รหัสเดียวกับ Mob */
     travel_day: 'MO',
     mobilization_day: 'MO',
-    demobilization_day: 'DMOB',
+    demobilization_day: 'DM',
     unpaid_leave: 'UL',
     off_day_worked: 'OW',
     public_holiday_worked: 'PH',
-    brief_day: 'BR',
+    brief_day: 'BF',
     training_day: 'TR',
     sick_leave_paid: 'SL',
     vacation_paid: 'V',
@@ -372,7 +383,7 @@ export function timesheetWaveMonthCellDisplayWithRetro(
   }
   const eventType = (retroEventOverride || ts.eventType) as DailyTimesheet['eventType'];
   if (eventType === 'unpaid_leave') return ' - ';
-  const abbr = timesheetEventAbbrev(eventType);
+  const abbr = timesheetEventAbbrev(eventType, retroEventOverride ? undefined : ts);
   const baseOt = otHoursCountedForWaveMonth({ ...ts, eventType });
   const retroOt = eventType === 'work_day' ? retroAddedOtHours(activeRetro) : 0;
   const retroM1 =
@@ -563,7 +574,7 @@ export function mobilizationsEligibleForPoMonthGrid(
 export function timesheetCellSummary(ts: DailyTimesheet | undefined): string {
   if (!ts) return '';
   const h = normalHoursCountedAsWork(ts);
-  const a = timesheetEventAbbrev(ts.eventType);
+  const a = timesheetEventAbbrev(ts.eventType, ts);
   return `${h}${a}`;
 }
 
@@ -574,7 +585,7 @@ export function timesheetCellSummary(ts: DailyTimesheet | undefined): string {
 export function timesheetWaveMonthCellDisplay(ts: DailyTimesheet | undefined): string {
   if (!ts) return ' - ';
   if (ts.eventType === 'unpaid_leave') return ' - ';
-  const abbr = timesheetEventAbbrev(ts.eventType);
+  const abbr = timesheetEventAbbrev(ts.eventType, ts);
   const ot = otHoursCountedForWaveMonth(ts);
   if (ot > 0) {
     const otLabel = Number.isInteger(ot) ? String(ot) : ot.toFixed(1);

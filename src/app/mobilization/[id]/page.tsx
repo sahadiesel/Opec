@@ -2452,7 +2452,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           </p>
                         ) : (
                           <p className="text-xs text-muted-foreground">
-                            Pre-Mob = SB 8 ชม. · หรือกด «ไม่มี Pre-Mob» หากไม่ต้องการวัน Standby ·
+                            Pre-Mob = PM · หรือกด «ไม่มี Pre-Mob» หากไม่ต้องการวันนี้ ·
                             เลือกวันแล้วระบบตั้งวัน Mob = +1 และวันเริ่มงาน = +2 ให้อัตโนมัติ ·
                             ต้องไม่ก่อนวันมอบหมาย · หลังวัน Brief (ถ้ามี) และก่อนวัน Mob
                           </p>

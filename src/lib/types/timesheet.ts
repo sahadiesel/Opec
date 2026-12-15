@@ -40,6 +40,11 @@ export interface DailyTimesheet {
   quantityOverride?: number;
   remark?: string;
   /**
+   * รหัสช่องบนตาราง — PM = Premob (ยังเป็น standby_day) · SB = Standby ที่ตั้งใจแยกจาก Premob
+   * ไม่มีค่า = ใช้ข้อความ remark (Pre-Mob) เป็นตัวแยก
+   */
+  mobBoardCode?: 'PM' | 'SB';
+  /**
    * ค่าคิดเงินแยกฝั่งจากวัน Pre-Mob/Mob (Final clearance) —
    * ถ้ามี ให้ใช้แทน eventType หลักตอนวางบิล / จ่ายเงินเดือน
    */

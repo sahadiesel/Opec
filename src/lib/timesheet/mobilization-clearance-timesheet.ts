@@ -21,6 +21,7 @@ import { eachYmdInRange, normalHoursFromPoLine } from '@/lib/timesheet/po-active
 import { addDaysToYmd, shouldAutoFillPrefixWorkDaysBeforeStandby, thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import { buildTimesheetFieldsFromMobCharges } from '@/lib/ops/mob-day-charge';
 import { resolvePriorCycleWorkStartFloorYmd } from '@/lib/constants/timesheet-ui';
+import { isPremobStandbyTimesheet } from '@/lib/timesheet/board-day-code';
 
 const CLEARANCE_REMARK_SNIPPET = 'Final clearance';
 /** แถวที่เติมอัตโนมัติต้นเดือนก่อน Standby — ใช้ระบุเพื่อลบเมื่อสร้างผิดช่วง */
@@ -255,6 +256,9 @@ export async function upsertMobClearanceDailyTimesheet(
     ),
     ...chargeFields,
   };
+  if (isPremobStandbyTimesheet(payload)) {
+    payload.mobBoardCode = 'PM';
+  }
 
   return service.bulkUpsertTimesheets([payload], user);
 }

@@ -117,7 +117,7 @@ export function buildWaveMonthTimesheetGridPrintHtml(params: {
     <tbody>${tableRows}</tbody>
   </table>
   <p class="wm-legend">
-    <strong>คีย์:</strong> W=ทำงาน · SB=สแตนด์บาย · T=เดินทาง · M1=Mob · D1=Demob · «-»=ยังไม่มีบันทึก · โอทีแสดงบรรทัดล่าง (เช่น W แล้ว +5)
+    <strong>คีย์:</strong> PM=Premob · BF=Brief · MO=Mob · DM=Demob · SB=Standby · W=ทำงาน · «-»=ยังไม่มีบันทึก · โอทีแสดงบรรทัดล่าง (เช่น W แล้ว +5)
   </p>
   <p class="wm-foot">OPEC OpsFlow — ตารางสรุปลงเวลารายเดือน</p>
 </div>`;

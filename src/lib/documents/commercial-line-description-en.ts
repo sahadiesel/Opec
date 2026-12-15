@@ -106,11 +106,14 @@ export function translateCommercialLineDescriptionToEn(text: string): string {
     /สแตน(?:ด์)?บาย\s*[-—–]?\s*โมบิ(?:ไลเซชัน|ลเซชั่น|ไลเซชั่น|ลเซชัน)/g,
     'Standby mobilization',
   );
-  s = s.replace(/สแตนด์บาย|สแตนบาย/g, 'Standby');
-  s = s.replace(/วันเดินทางกลับ\s*\(Demob\)/g, 'Demob day');
-  s = s.replace(/วันเดินทาง\s*\(Mob\)/g, 'Mob day');
-  s = s.replace(/วันเดินทางกลับ/g, 'Demob day');
-  s = s.replace(/วันเดินทาง/g, 'Mob day');
+  s = s.replace(/สแตนด์บาย|สแตนบาย/g, 'Standby (SB)');
+  s = s.replace(/วันเดินทางกลับ\s*\(Demob\)/g, 'Demob (DM)');
+  s = s.replace(/วันเดินทาง\s*\(Mob\)/g, 'Mob (MO)');
+  s = s.replace(/วันเดินทางกลับ/g, 'Demob (DM)');
+  s = s.replace(/วันเดินทาง/g, 'Mob (MO)');
+  s = s.replace(/วัน Brief/g, 'Brief (BF)');
+  s = s.replace(/\bDemob day\b/g, 'Demob (DM)');
+  s = s.replace(/\bMob day\b/g, 'Mob (MO)');
   s = s.replace(/ดีโมบิ(?:ไลเซชัน|ลเซชั่น|ไลเซชั่น|ลเซชัน)/g, 'Demobilization');
   s = s.replace(/โมบิ(?:ไลเซชัน|ลเซชั่น|ไลเซชั่น|ลเซชัน)/g, 'Mobilization');
   s = s.replace(/ส่วนลด\s*\/\s*ค่าเพิ่ม/g, 'Discount / surcharge');

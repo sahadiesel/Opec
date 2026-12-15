@@ -4,6 +4,7 @@
  * `travel_day` เก็บใน schema เพื่อข้อมูลเก่า แต่ไม่เสนอในตัวเลือกสร้างใหม่
  */
 import type { RateConditionEventType } from '@/lib/types';
+import { PREMOB_BOARD_EVENT } from '@/lib/timesheet/board-day-code';
 
 export const RATE_CONDITION_EVENT_LABELS: Record<RateConditionEventType, string> = {
   work_day: 'วันทำงานปกติ (Work Day)',
@@ -11,10 +12,10 @@ export const RATE_CONDITION_EVENT_LABELS: Record<RateConditionEventType, string>
   public_holiday_worked: 'ทำงานวันหยุดนักขัตฤกษ์',
   /** @deprecated ใช้ mobilization_day — แสดงชื่อเดียวกับ Mob */
   travel_day: 'วันเดินทาง (Mob)',
-  standby_day: 'วันแสตนบาย (Standby)',
-  mobilization_day: 'วันเดินทาง (Mob)',
-  demobilization_day: 'วันเดินทางกลับ (Demob)',
-  brief_day: 'วัน Brief',
+  standby_day: 'Standby (SB)',
+  mobilization_day: 'Mob (MO)',
+  demobilization_day: 'Demob (DM)',
+  brief_day: 'Brief (BF)',
   training_day: 'วันอบรม (Training)',
   sick_leave_paid: 'ลาป่วย (Paid Sick Leave)',
   vacation_paid: 'ลาพักร้อน (Paid Vacation)',
@@ -54,14 +55,16 @@ export function rateConditionEventSelectOptions(
   }));
 }
 
-/** ตัวเลือกลงเวลา Wave (ชุดสั้น) — ไม่มี Travel Day · Mob = วันเดินทาง (Mob) */
+/** ตัวเลือกลงเวลา Wave — รหัสเดียวกับตารางและใบแจ้งหนี้ */
 export const TIMESHEET_WAVE_EVENT_OPTIONS: {
   label: string;
-  value: RateConditionEventType;
+  value: RateConditionEventType | typeof PREMOB_BOARD_EVENT;
 }[] = [
-  { label: 'วันทำงาน (Work)', value: 'work_day' },
-  { label: 'สแตนด์บาย (Standby)', value: 'standby_day' },
-  { label: RATE_CONDITION_EVENT_LABELS.mobilization_day, value: 'mobilization_day' },
-  { label: RATE_CONDITION_EVENT_LABELS.demobilization_day, value: 'demobilization_day' },
+  { label: 'ทำงาน (W)', value: 'work_day' },
+  { label: 'Premob (PM)', value: PREMOB_BOARD_EVENT },
+  { label: 'Brief (BF)', value: 'brief_day' },
+  { label: 'Mob (MO)', value: 'mobilization_day' },
+  { label: 'Demob (DM)', value: 'demobilization_day' },
+  { label: 'Standby (SB)', value: 'standby_day' },
   { label: 'ไม่จ่ายค่าแรง (Unpaid)', value: 'unpaid_leave' },
 ];

@@ -135,6 +135,12 @@ import {
 import type { MobDayChargeSpec } from '@/lib/types';
 import { resolveMatrixCostRate } from '@/lib/commercial/position-rate-matrix';
 import { TIMESHEET_WAVE_EVENT_OPTIONS } from '@/lib/constants/rate-condition-event-labels';
+import {
+  PREMOB_BOARD_EVENT,
+  boardSelectionFromTimesheet,
+  isPremobStandbyTimesheet,
+  storedEventFromBoardSelection,
+} from '@/lib/timesheet/board-day-code';
 
 const EVENT_TYPE_OPTIONS = TIMESHEET_WAVE_EVENT_OPTIONS;
 
@@ -150,18 +156,18 @@ const PO_BOARD_HOURS_CELL_CLASS = 'px-2 py-2 text-center';
 /** คอลัมน์สถานะ — แสดงรหัสจากประเภทวันที่บันทึกแล้วเท่านั้น (ไม่แสดง DRAFT) */
 function waveBoardStatusCode(
   persisted: boolean,
-  eventType: RateConditionEventType | undefined,
+  row: { eventType?: RateConditionEventType; remark?: string; mobBoardCode?: 'PM' | 'SB' } | undefined,
 ): string {
   if (!persisted) return ' - ';
-  const et = eventType ?? 'work_day';
+  const et = row?.eventType ?? 'work_day';
   if (et === 'work_day') return 'W';
-  if (et === 'standby_day') return 'SB';
+  if (et === 'standby_day') return isPremobStandbyTimesheet(row) ? 'PM' : 'SB';
   const rest: Partial<Record<RateConditionEventType, string>> = {
     /** travel_day เลิกใช้ — แสดงรหัสเดียวกับ Mob */
     travel_day: 'MO',
     mobilization_day: 'MO',
-    /** Dmob คิดเงินแนวเดียวกับ working — แสดง DMOB ให้ตรงภาษา Ops */
-    demobilization_day: 'DMOB',
+    demobilization_day: 'DM',
+    brief_day: 'BF',
     unpaid_leave: 'NP',
   };
   return rest[et] ?? String(et).replace(/_/g, ' ').slice(0, 3).toUpperCase();
@@ -1756,7 +1762,7 @@ export function PoDailyBoardCard({
                     disabled={anyMonthLocked}
                     onClick={() => applyBulk('eventType', 'standby_day')}
                   >
-                    2. Standby
+                    2. Standby (SB)
                   </Button>
                   <Button
                     size="sm"
@@ -1765,7 +1771,7 @@ export function PoDailyBoardCard({
                     disabled={anyMonthLocked}
                     onClick={() => applyBulk('eventType', 'mobilization_day')}
                   >
-                    3. Mob
+                    3. Mob (MO)
                   </Button>
                   <Button
                     size="sm"
@@ -1774,7 +1780,7 @@ export function PoDailyBoardCard({
                     disabled={anyMonthLocked}
                     onClick={() => applyBulk('eventType', 'demobilization_day')}
                   >
-                    4. Dmob
+                    4. Demob (DM)
                   </Button>
                 </div>
                 <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5">
@@ -1986,7 +1992,7 @@ export function PoDailyBoardCard({
                     WAVE_TIMESHEET_DEPLOYMENT_STATUSES.includes(asgn.deploymentStatus as Assignment['deploymentStatus']);
                   const eventSelectValue = isEmptySlot
                     ? PO_DAILY_BOARD_EVENT_CLEAR
-                    : row.eventType;
+                    : boardSelectionFromTimesheet(row);
 
                   return (
                     <TableRow
@@ -2068,7 +2074,9 @@ export function PoDailyBoardCard({
                                   ot15Hours: 0,
                                   status: 'DRAFT' as DailyTimesheetStatus,
                                 };
-                                const eventType = v as RateConditionEventType;
+                                const eventType = storedEventFromBoardSelection(v) as RateConditionEventType;
+                                const mobBoardCode =
+                                  v === PREMOB_BOARD_EVENT ? ('PM' as const) : eventType === 'standby_day' ? ('SB' as const) : undefined;
                                 let nextHours = Number(cur.normalHours) || 0;
                                 let nextOt = cur.ot15Hours ?? 0;
                                 if (eventType === 'unpaid_leave') {
@@ -2077,7 +2085,8 @@ export function PoDailyBoardCard({
                                 } else if (
                                   eventType === 'mobilization_day' ||
                                   eventType === 'demobilization_day' ||
-                                  eventType === 'standby_day'
+                                  eventType === 'standby_day' ||
+                                  eventType === 'brief_day'
                                 ) {
                                   nextHours = nextHours > 0 ? nextHours : dft;
                                   nextOt = 0;
@@ -2110,6 +2119,7 @@ export function PoDailyBoardCard({
                                     eventType,
                                     normalHours: nextHours,
                                     ot15Hours: nextOt,
+                                    ...(mobBoardCode ? { mobBoardCode } : { mobBoardCode: undefined }),
                                     ...chargeFields,
                                   },
                                 };
@@ -2214,7 +2224,7 @@ export function PoDailyBoardCard({
                               ? '—'
                               : (afterMobEnd && !manualGapEdit) || isEmptySlot
                                 ? '—'
-                                : waveBoardStatusCode(persisted, row.eventType)}
+                                : waveBoardStatusCode(persisted, row)}
                           </span>
                         </div>
                       </TableCell>

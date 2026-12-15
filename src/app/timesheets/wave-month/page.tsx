@@ -59,6 +59,11 @@ import {
   waveRoundMonthLabel,
 } from '@/lib/constants/timesheet-ui';
 import { TIMESHEET_WAVE_EVENT_OPTIONS } from '@/lib/constants/rate-condition-event-labels';
+import {
+  PREMOB_BOARD_EVENT,
+  boardSelectionFromTimesheet,
+  storedEventFromBoardSelection,
+} from '@/lib/timesheet/board-day-code';
 import { compareAssignmentWorkerNamesTh } from '@/lib/ops/mobilization-worker-name';
 import { assignmentOverlapsYearMonthForPoDailyBoard } from '@/lib/ops/timesheet-hub-po-month';
 import { syncPoActiveAutoDailyForAssignment, purgeStalePoActiveAutoDailyForCalendarMonth } from '@/lib/timesheet/po-active-auto-daily-sync';
@@ -223,7 +228,10 @@ const EVENT_TYPE_OPTIONS = TIMESHEET_WAVE_EVENT_OPTIONS;
 /** ค่าใน dropdown — ล้างช่องวันนั้น (ลบ timesheet / แสดงเป็นว่าง) */
 const WAVE_MONTH_EVENT_CLEAR = '__wave_month_empty__';
 
-type WaveMonthEventSelectValue = RateConditionEventType | typeof WAVE_MONTH_EVENT_CLEAR;
+type WaveMonthEventSelectValue =
+  | RateConditionEventType
+  | typeof PREMOB_BOARD_EVENT
+  | typeof WAVE_MONTH_EVENT_CLEAR;
 
 type CellEditContext = {
   wave: Wave;
@@ -374,7 +382,9 @@ export default function WaveMonthTimesheetSummaryPage() {
     const ts = cellEdit.timesheet;
     const pkg = defaultPackageHoursForWorkMode(cellEdit.assignment?.workMode);
     setEditDate(ts?.date ?? cellEdit.cellDate);
-    setEditEvent((ts?.eventType as RateConditionEventType) ?? 'work_day');
+    setEditEvent(
+      (ts ? boardSelectionFromTimesheet(ts) : 'work_day') as WaveMonthEventSelectValue,
+    );
     const nh = typeof ts?.normalHours === 'number' ? ts.normalHours : pkg;
     const et = (ts?.eventType as RateConditionEventType) ?? 'work_day';
     const needsPkg =
@@ -439,7 +449,7 @@ export default function WaveMonthTimesheetSummaryPage() {
     if (!retroEdit) return;
     const ts = retroEdit.timesheet;
     const ev = (ts.eventType as RateConditionEventType) || 'work_day';
-    setRetroEvent(ev);
+    setRetroEvent(boardSelectionFromTimesheet(ts) as WaveMonthEventSelectValue);
     /** OT = ยอดรวมที่ต้องการบนตาราง — เติมค่าที่แสดงอยู่ตอนเปิดฟอร์ม */
     setRetroAddedOt(ev === 'work_day' ? Math.max(0, Number(retroEdit.displayOtHours) || 0) : 0);
     setRetroOtTier(retroEdit.pendingOtTier);
@@ -514,13 +524,14 @@ export default function WaveMonthTimesheetSummaryPage() {
     const t = window.setTimeout(() => {
       void (async () => {
         try {
-          const tsForPay: DailyTimesheet = { ...retroEdit.timesheet, eventType: retroEvent };
+          const retroStored = storedEventFromBoardSelection(retroEvent) as RateConditionEventType;
+          const tsForPay: DailyTimesheet = { ...retroEdit.timesheet, eventType: retroStored };
           const result = await computeRetroAdjustmentPayFromFirestore(firestore, tsForPay, {
-            ...retroOtHoursDeltaPayload(retroOtTier, retroEvent === 'work_day' ? ot : 0),
+            ...retroOtHoursDeltaPayload(retroOtTier, retroStored === 'work_day' ? ot : 0),
             addedStandbyHours:
-              retroEvent === 'mobilization_day' ||
-              retroEvent === 'demobilization_day' ||
-              retroEvent === 'standby_day'
+              retroStored === 'mobilization_day' ||
+              retroStored === 'demobilization_day' ||
+              retroStored === 'standby_day'
                 ? sb
                 : undefined,
             addedM1Trips: retroEvent === 'mobilization_day' ? m1 : undefined,
@@ -2572,12 +2583,17 @@ export default function WaveMonthTimesheetSummaryPage() {
       const nameSnap = worker
         ? `${worker.firstName || ''} ${worker.lastName || ''}`.trim() || workerName
         : workerName;
-      const isUnpaid = editEvent === 'unpaid_leave';
-      const isWorkDay = editEvent === 'work_day';
+      const isPremob = editEvent === PREMOB_BOARD_EVENT;
+      const storedEvent = (
+        editEvent === WAVE_MONTH_EVENT_CLEAR ? 'work_day' : storedEventFromBoardSelection(editEvent)
+      ) as RateConditionEventType;
+      const isUnpaid = storedEvent === 'unpaid_leave';
+      const isWorkDay = storedEvent === 'work_day';
       const isMobLike =
-        editEvent === 'mobilization_day' ||
-        editEvent === 'demobilization_day' ||
-        editEvent === 'standby_day';
+        isPremob ||
+        storedEvent === 'mobilization_day' ||
+        storedEvent === 'demobilization_day' ||
+        storedEvent === 'standby_day';
       const pkg = defaultPackageHoursForWorkMode(assignment.workMode);
       const billing = normalizeMobDayChargeSpec(editBillingCharge, pkg);
       const payroll = normalizeMobDayChargeSpec(editPayrollCharge, pkg);
@@ -2619,7 +2635,8 @@ export default function WaveMonthTimesheetSummaryPage() {
         workerId,
         assignmentId: assignment.id,
         date: editDate,
-        eventType: editEvent,
+        eventType: storedEvent,
+        mobBoardCode: isPremob ? 'PM' : storedEvent === 'standby_day' ? 'SB' : undefined,
         normalHours: nHours,
         ...otPayload,
         remark: nextRemark,
@@ -2631,7 +2648,7 @@ export default function WaveMonthTimesheetSummaryPage() {
         customerId: wave.customerId || '',
         positionId,
         workMode: assignment.workMode ?? 'OFFSHORE',
-        shiftType: editEvent === 'standby_day' || payroll.kind === 'STANDBY' ? 'STANDBY' : 'DAY',
+        shiftType: storedEvent === 'standby_day' || payroll.kind === 'STANDBY' ? 'STANDBY' : 'DAY',
         workerNameSnapshot: nameSnap,
         poActiveAutoDaily: false,
       };
@@ -2803,9 +2820,9 @@ export default function WaveMonthTimesheetSummaryPage() {
         return;
       }
 
-      const originalEv = (retroEdit.timesheet.eventType as RateConditionEventType) || 'work_day';
-      const ev = retroEvent;
-      const typeChanged = ev !== originalEv;
+      const originalEv = boardSelectionFromTimesheet(retroEdit.timesheet);
+      const ev = storedEventFromBoardSelection(retroEvent) as RateConditionEventType;
+      const typeChanged = retroEvent !== originalEv;
       const locked = isTimesheetPayrollLocked(retroEdit.timesheet);
       const service = new TimesheetService(firestore);
 
@@ -2815,7 +2832,11 @@ export default function WaveMonthTimesheetSummaryPage() {
         );
       }
 
-      let workingTs: DailyTimesheet = { ...retroEdit.timesheet, eventType: ev };
+      let workingTs: DailyTimesheet = {
+        ...retroEdit.timesheet,
+        eventType: ev,
+        mobBoardCode: retroEvent === PREMOB_BOARD_EVENT ? 'PM' : ev === 'standby_day' ? 'SB' : undefined,
+      };
       const pkg = defaultPackageHoursForWorkMode(workingTs.workMode);
       const isUnpaid = ev === 'unpaid_leave';
       const isWorkDay = ev === 'work_day';
@@ -3763,8 +3784,8 @@ export default function WaveMonthTimesheetSummaryPage() {
                     </Table>
                     <div className="border-t px-4 py-3 text-xs text-muted-foreground space-y-1">
                       <p>
-                        <strong>คีย์:</strong> ตัวอักษร = ประเภทวัน (W ทำงาน, SB สแตนด์บาย …) · <strong>W+5</strong> = ทำงาน + OT 5 ชม. ·{' '}
-                        <strong>M1 / D1 / SB</strong> = ไม่ติดชม.บนเซลล์ (คลิกดูรายละเอียด — บิล/จ่ายอาจคนละชม.) ·{' '}
+                        <strong>คีย์:</strong> PM Premob · BF Brief · MO Mob · DM Demob · SB Standby · W ทำงาน · <strong>W+5</strong> = ทำงาน + OT 5 ชม. ·{' '}
+                        <strong>PM / MO / DM / SB</strong> = ไม่ติดชม.บนเซลล์ (คลิกดูรายละเอียด — บิล/จ่ายอาจคนละชม.) ·{' '}
                         ฐานแพ็กสัญญา OFF 12 / ON 8 ·{' '}
                         <strong>†</strong> = มีแก้ไขย้อนหลัง (วงแหวนแดง) · <strong>W†</strong> = เพิ่มวันทำงานหลังปิด payroll (ชั่วโมงรวมของงวดเดิมไม่เปลี่ยน) ·{' '}
                         <strong>W†− / SB†−</strong> = หักคืนวันทำงานหรือ Standby ที่จ่ายแล้ว ในสลิปปกติงวดถัดไป · เซลล์ «-» = ยังไม่มีบันทึก —{' '}
@@ -3865,7 +3886,8 @@ export default function WaveMonthTimesheetSummaryPage() {
                 </Alert>
               ) : editEvent === 'mobilization_day' ||
               editEvent === 'demobilization_day' ||
-              editEvent === 'standby_day' ? (
+              editEvent === 'standby_day' ||
+              editEvent === PREMOB_BOARD_EVENT ? (
                 <div className="space-y-2 rounded-md border p-3">
                   <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between">
                     <p className="text-xs font-medium text-foreground">
@@ -4201,7 +4223,7 @@ export default function WaveMonthTimesheetSummaryPage() {
                     />
                   </div>
                 </div>
-              ) : retroEvent === 'standby_day' ? (
+              ) : retroEvent === 'standby_day' || retroEvent === PREMOB_BOARD_EVENT ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="retro-sb">Standby ชม. ที่เพิ่ม (0–24)</Label>
                   <Input

@@ -61,6 +61,7 @@ import {
   resolveTimesheetBillingCharge,
 } from '@/lib/ops/mob-day-charge';
 import { lastConsecutiveClusterStart } from '@/lib/commercial/trip-invoice-period';
+import { isPremobStandbyTimesheet } from '@/lib/timesheet/board-day-code';
 
 export interface GeneratedBillingLine {
   description: string;
@@ -1027,11 +1028,11 @@ function billingNonWorkDayFromPoAndContract(
     return;
   }
 
+  const premob = isPremobStandbyTimesheet(ts);
+  const billEvent = premob ? 'premob_day' : ts.eventType;
+  const rateEvent = (premob ? 'standby_day' : ts.eventType) as RateConditionEventType;
   const rateCtx = { poLine, workMode, contractRate };
-  const matrixDayRate = resolveBillingMatrixEventDayRate(
-    rateCtx,
-    ts.eventType as RateConditionEventType,
-  );
+  const matrixDayRate = resolveBillingMatrixEventDayRate(rateCtx, rateEvent);
   const sellRate =
     matrixDayRate ??
     resolveBillingSellWorkingDayRate(rateCtx);
@@ -1040,12 +1041,12 @@ function billingNonWorkDayFromPoAndContract(
   const pos = ts.positionId;
   const tid = [ts.id];
 
-  if (PO_FALLBACK_FLAT_DAILY_EVENTS.includes(ts.eventType as RateConditionEventType)) {
+  if (PO_FALLBACK_FLAT_DAILY_EVENTS.includes(rateEvent)) {
     const mult =
       matrixDayRate != null
         ? 1
-        : poFallbackSellDayMultiplier(mainContract, ts.eventType, otRules);
-    const fieldKey = sellFieldKeyForFlatEvent(ts.eventType);
+        : poFallbackSellDayMultiplier(mainContract, rateEvent, otRules);
+    const fieldKey = sellFieldKeyForFlatEvent(rateEvent);
     const fieldMode = fieldKey
       ? resolveContractFieldApplyMode(mainContract?.rateMultiplierPolicy, 'sell', fieldKey)
       : resolveRatePolicyApplyMode(mainContract?.rateMultiplierPolicy?.sellApplyMode);
@@ -1053,10 +1054,10 @@ function billingNonWorkDayFromPoAndContract(
       matrixDayRate != null
         ? sellRate
         : applyRatePolicyToAmount(sellRate, mult, fieldMode);
-    pushAcc(map, accKey(pos, ts.eventType, amt), {
+    pushAcc(map, accKey(pos, billEvent, amt), {
       workerId: wid,
       positionId: pos,
-      eventType: ts.eventType,
+      eventType: billEvent,
       timesheetIds: tid,
       amount: amt,
       quantity: 1,
@@ -1130,15 +1131,19 @@ function descriptionForLine(acc: LineAcc, positionTitle: string): string {
       return `${title} — OT3 (${qtyPhrase})`;
     case 'off_day_worked':
       return `${title} — ทำงานวันหยุด (${qtyPhrase})`;
+    case 'premob_day':
+      return `${title} — Premob (PM) (${qtyPhrase})`;
     case 'standby_day':
-      return `${title} — สแตนด์บาย (${qtyPhrase})`;
+      return `${title} — Standby (SB) (${qtyPhrase})`;
+    case 'brief_day':
+      return `${title} — Brief (BF) (${qtyPhrase})`;
     case 'travel_day':
     case 'mobilization_day':
-      return `${title} — วันเดินทาง (Mob) (${qtyPhrase})`;
+      return `${title} — Mob (MO) (${qtyPhrase})`;
     case 'public_holiday_worked':
       return `${title} — ทำงานวันหยุดนักขัตฤกษ์ (${qtyPhrase})`;
     case 'demobilization_day':
-      return `${title} — วันเดินทางกลับ (Demob) (${qtyPhrase})`;
+      return `${title} — Demob (DM) (${qtyPhrase})`;
     case 'sell_overflow_normal':
       return `${title} — ชม.ปกติเกินกรอบ 8 ชม. (ขาย) (${qtyPhrase})`;
     default:
