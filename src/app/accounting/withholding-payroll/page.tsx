@@ -191,13 +191,12 @@ function officePeriodYmForGroup(r: OfficeWhtRow): string {
   return '';
 }
 
-/** YYYY-MM สำหรับกรองเดือน — อิงวันที่จ่าย ถ้าไม่มีใช้ช่วงงวด/งวดออฟฟิศ */
+/**
+ * เดือนในรายการหัก ณ ที่จ่าย = เดือนที่จ่ายค่าจ้างจริง
+ * ยังไม่มีวันจ่าย ไม่ใส่ในเดือนงวด payroll — กันรายการเด้งจากเดือนงวดไปเดือนที่จ่ายทีหลัง
+ */
 function workerRowYm(r: WorkerWhtRow): string | null {
   if (r.paymentYmd && /^\d{4}-\d{2}-\d{2}$/.test(r.paymentYmd)) return r.paymentYmd.slice(0, 7);
-  const end = r.line.periodEndDate;
-  if (end && /^\d{4}-\d{2}/.test(String(end).trim())) return String(end).trim().slice(0, 7);
-  const start = r.line.periodStartDate;
-  if (start && /^\d{4}-\d{2}/.test(String(start).trim())) return String(start).trim().slice(0, 7);
   return null;
 }
 
@@ -696,36 +695,22 @@ export default function AccountingWithholdingPayrollHubPage() {
   }, [filteredCompanyWorker]);
 
   const lumpSumWhtDisplayRows = useMemo((): WorkerWhtDisplay[] => {
-    const base = filteredLumpSumWorker.map((r) => ({
-      ...r,
-      rowKey: workerRowKey(r.batch.id, r.line.id),
-      personId: r.line.workerId,
-      periodYm: workerPeriodYmForGroup(r),
-      paymentYmd: r.paymentYmd,
-      recencyMs: Number(r.batch.updatedAt) || 0,
-      lineAmount: r.pit,
-    }));
-    const annotated = annotatePersonMonthGroups(base, 'worker_wht', (members) =>
-      resolveSharedMonthlyWithholdSum(members),
-    );
-    const byKey = new Map(annotated.map((a) => [a.rowKey, a]));
-    return annotated.map((a) => {
-      const members = (a.memberRowKeys || []).map((k) => byKey.get(k)).filter(Boolean) as typeof annotated;
-      const allWagePaid = members.every((m) => isWorkerPayrollWagePaid(m.batch, m.line));
-      const allTaxPaid = members.every((m) => isWorkerPayrollWhtTaxPaid(m.line));
+    /** 50ทวิ หัก 3% ต่อชุดจ่าย — ไม่ยุบรวมทั้งเดือนแล้วซ่อนยอดของแถวที่เหลือ */
+    return filteredLumpSumWorker.map((r) => {
+      const rowKey = workerRowKey(r.batch.id, r.line.id);
       return {
-        batch: a.batch,
-        line: a.line,
-        pit: a.pit,
-        paid: a.paid,
-        paymentYmd: a.paymentYmd,
-        rowKey: a.rowKey,
-        isGroupLeader: a.isGroupLeader,
-        groupSize: a.groupSize,
-        sharedPit: a.isGroupLeader ? a.sharedAmount : 0,
-        memberRowKeys: a.memberRowKeys,
-        _allWagePaid: allWagePaid,
-        _allTaxPaid: allTaxPaid,
+        batch: r.batch,
+        line: r.line,
+        pit: r.pit,
+        paid: r.paid,
+        paymentYmd: r.paymentYmd,
+        rowKey,
+        isGroupLeader: true,
+        groupSize: 1,
+        sharedPit: r.pit,
+        memberRowKeys: [rowKey],
+        _allWagePaid: isWorkerPayrollWagePaid(r.batch, r.line),
+        _allTaxPaid: isWorkerPayrollWhtTaxPaid(r.line),
       };
     });
   }, [filteredLumpSumWorker]);

@@ -107,6 +107,10 @@ function safeNum(n: unknown): number {
   return Number.isFinite(x) ? x : 0;
 }
 
+function formatBaht(n: unknown): string {
+  return `฿${safeNum(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 export type PayrollBatchDetailShell = 'hr' | 'accounting';
 
 export function PayrollBatchDetailView({
@@ -461,8 +465,7 @@ export function PayrollBatchDetailView({
       return;
     }
 
-    const fmtBaht = (n: number) =>
-      `฿${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const fmtBaht = (n: number) => formatBaht(n);
 
     const sourceRows: WorkerPayrollBatchLinePrintRow[] = linesSorted.map((line) => {
       const financePaid = !!(line as PayrollBatchLine).financePayoutCashbookEntryId;
@@ -788,7 +791,7 @@ export function PayrollBatchDetailView({
               <CardTitle className="text-[10px] font-black uppercase text-muted-foreground leading-none">Gross Amount</CardTitle>
             </CardHeader>
             <CardContent className="px-4 py-2">
-              <div className="text-lg font-black text-primary tabular-nums leading-tight">฿{displayBatchTotals.gross.toLocaleString()}</div>
+              <div className="text-lg font-black text-primary tabular-nums leading-tight">{formatBaht(displayBatchTotals.gross)}</div>
             </CardContent>
           </Card>
           <Card className="border-l-4 border-l-red-500 shadow-sm">
@@ -796,7 +799,7 @@ export function PayrollBatchDetailView({
               <CardTitle className="text-[10px] font-black uppercase text-muted-foreground leading-none">Total Deductions</CardTitle>
             </CardHeader>
             <CardContent className="px-4 py-2">
-              <div className="text-lg font-black text-primary tabular-nums leading-tight">฿{displayBatchTotals.deductions.toLocaleString()}</div>
+              <div className="text-lg font-black text-primary tabular-nums leading-tight">{formatBaht(displayBatchTotals.deductions)}</div>
             </CardContent>
           </Card>
           <Card className="border-l-4 border-l-green-600 shadow-sm">
@@ -804,7 +807,7 @@ export function PayrollBatchDetailView({
               <CardTitle className="text-[10px] font-black uppercase text-muted-foreground leading-none">Net Payable</CardTitle>
             </CardHeader>
             <CardContent className="px-4 py-2">
-              <div className="text-lg font-black text-primary tabular-nums leading-tight">฿{displayBatchTotals.net.toLocaleString()}</div>
+              <div className="text-lg font-black text-primary tabular-nums leading-tight">{formatBaht(displayBatchTotals.net)}</div>
             </CardContent>
           </Card>
         </div>
@@ -1046,9 +1049,9 @@ export function PayrollBatchDetailView({
                   <p>
                     งวด <span className="font-mono font-semibold">{batch.id}</span> — ชุดที่เลือก{' '}
                     <span className="font-semibold">{confirmLineIds.size}</span> คน · ยอดสุทธิรวม{' '}
-                    <span className="font-semibold">฿{confirmSelectionNetTotal.toLocaleString()}</span> จะถูกลงรายจ่ายใน{' '}
+                    <span className="font-semibold">{formatBaht(confirmSelectionNetTotal)}</span> จะถูกลงรายจ่ายใน{' '}
                     <strong>cashbook</strong> และลดยอด <strong>current balance</strong> ของบัญชีที่เลือกทันที (ยอดรวมทั้งงวด{' '}
-                    ฿{safeNum(batch.netAmount).toLocaleString()})
+                    {formatBaht(batch.netAmount)})
                   </p>
                   {activeBanks.length === 0 ? (
                     <p className="text-destructive">ไม่พบบัญชีธนาคารสถานะ ACTIVE — ไปตั้งค่าเมนูบัญชี/ธนาคาร</p>
@@ -1062,8 +1065,8 @@ export function PayrollBatchDetailView({
                         <SelectContent className="max-w-[min(46rem,calc(100vw-3rem))]">
                           {activeBanks.map((b) => (
                             <SelectItem key={b.id} value={b.id} className="whitespace-normal">
-                              {b.accountName} — {b.bankName} (…{String(b.accountNumber || '').slice(-4)}) · ยอดคงเหลือ ฿
-                              {Number(b.currentBalance || 0).toLocaleString()} [รหัส {b.accountCode}]
+                              {b.accountName} — {b.bankName} (…{String(b.accountNumber || '').slice(-4)}) · ยอดคงเหลือ{' '}
+                              {formatBaht(b.currentBalance)} [รหัส {b.accountCode}]
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -1301,13 +1304,13 @@ export function PayrollBatchDetailView({
                           )}
                         </TableCell>
                         <TableCell className="text-right text-xs font-medium tabular-nums align-middle py-[0.6rem]">
-                          ฿{safeNum(slipModel?.grossTotal ?? line.grossAmount).toLocaleString()}
+                          {formatBaht(slipModel?.grossTotal ?? line.grossAmount)}
                         </TableCell>
                         <TableCell className="text-right text-xs text-red-600 tabular-nums align-middle py-[0.6rem]">
-                          ฿{safeNum(slipModel?.deductionsTotal ?? lineDeductionsTotal(line)).toLocaleString()}
+                          {formatBaht(slipModel?.deductionsTotal ?? lineDeductionsTotal(line))}
                         </TableCell>
                         <TableCell className="text-right font-black text-primary tabular-nums align-middle py-[0.6rem] text-sm">
-                          ฿{safeNum(slipModel?.netPay ?? line.netAmount).toLocaleString()}
+                          {formatBaht(slipModel?.netPay ?? line.netAmount)}
                         </TableCell>
                         <TableCell className="text-right align-middle py-[0.6rem] pr-3">
                           <div className="inline-flex items-center justify-end gap-0.5">
@@ -1419,13 +1422,13 @@ export function PayrollBatchDetailView({
                           )}
                         </TableCell>
                         <TableCell className="text-right text-xs font-medium tabular-nums align-middle py-[0.6rem]">
-                          ฿{safeNum(slipModel?.grossTotal ?? line.grossAmount).toLocaleString()}
+                          {formatBaht(slipModel?.grossTotal ?? line.grossAmount)}
                         </TableCell>
                         <TableCell className="text-right text-xs text-red-600 tabular-nums align-middle py-[0.6rem]">
-                          ฿{safeNum(slipModel?.deductionsTotal ?? lineDeductionsTotal(line)).toLocaleString()}
+                          {formatBaht(slipModel?.deductionsTotal ?? lineDeductionsTotal(line))}
                         </TableCell>
                         <TableCell className="text-right font-black text-primary tabular-nums align-middle py-[0.6rem] text-sm">
-                          ฿{safeNum(slipModel?.netPay ?? line.netAmount).toLocaleString()}
+                          {formatBaht(slipModel?.netPay ?? line.netAmount)}
                         </TableCell>
                         <TableCell className="text-right align-middle py-[0.6rem] pr-3">
                           <div className="inline-flex items-center justify-end gap-0.5">
