@@ -2894,6 +2894,7 @@ export async function regenerateCommercialDraftInvoiceFromTimesheets(
         billingReversalIncludeByWorkerId: options?.billingReversalIncludeByWorkerId,
         billingAddedDayIncludeByWorkerId: options?.billingAddedDayIncludeByWorkerId,
         extraPoIds: regenPoIds,
+        ignoreInvoiceId: invoiceId,
         ...(useUserRange ? { dateRanges: [{ startYmd: tripPeriodStart, endYmd: tripPeriodEnd }] } : {}),
       },
     );

@@ -188,8 +188,11 @@ async function loadCommercialInvoicesForPos(
 export async function loadActiveInvoiceCoverageForPos(
   db: Firestore,
   poIds: readonly string[],
+  ignoreInvoiceId?: string,
 ): Promise<TripInvoiceCoverage[]> {
-  return coverageFromInvoiceDocs(await loadCommercialInvoicesForPos(db, poIds));
+  const ignore = String(ignoreInvoiceId || '').trim();
+  const invoices = await loadCommercialInvoicesForPos(db, poIds);
+  return coverageFromInvoiceDocs(ignore ? invoices.filter((inv) => inv.id !== ignore) : invoices);
 }
 
 export async function previewTripInvoicePeriodForReadyWorkers(

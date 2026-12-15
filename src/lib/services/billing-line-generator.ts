@@ -120,6 +120,8 @@ export interface GenerateBillingLinesOptions {
    * (นอกเหนือจาก poId หลัก และ PO ที่ใบงาน / mob cycle ผูกไว้)
    */
   extraPoIds?: readonly string[] | null;
+  /** ดึงรายการใหม่ของใบนี้ — อย่านับวันที่อยู่ในใบใบนี้เองว่าวางบิลไปแล้ว */
+  ignoreInvoiceId?: string | null;
 }
 
 type BillingPoLineMaps = {
@@ -268,8 +270,9 @@ function isUnpaidLeaveEvent(eventType: string | undefined | null): boolean {
 
 /**
  * วางบิลตามประเภทวันบน timesheet / แก้ไขย้อนหลัง
- * — เซลล์ Mob (MO) = เก็บเงิน M1 · เซลล์ D1 = เก็บเงิน D1
- * — ไม่ใช้ mobBillingChargeKind ที่ค้างเป็น STANDBY ทับวัน M1
+ * — เซลล์ Mob (MO) = เก็บเงิน M1 · เซลล์ DMOB = เก็บเงิน D1
+ * — ไม่ใช้ mobBillingChargeKind ที่ค้างเป็น STANDBY ทับวัน M1 หรือ D1
+ *   (กระดานมักเปลี่ยนแค่ eventType — ถ้าเชื่อ SB ค้าง วัน Demob จะไปกองในบรรทัด Standby)
  * — payroll ยังใช้ resolveTimesheetPayrollCharge คนละทาง
  */
 function resolveCommercialInvoiceDayCharge(ts: DailyTimesheet) {
@@ -280,7 +283,7 @@ function resolveCommercialInvoiceDayCharge(ts: DailyTimesheet) {
     return { kind: 'M1' as const, hours: defaultPackageHoursForWorkMode(ts.workMode) };
   }
   if (et === 'demobilization_day') {
-    if (charge.kind === 'D1' || charge.kind === 'STANDBY') return charge;
+    if (charge.kind === 'D1') return charge;
     return { kind: 'D1' as const, hours: defaultPackageHoursForWorkMode(ts.workMode) };
   }
   return charge;
@@ -1630,7 +1633,11 @@ export async function generateBillingLines(
   }
 
   if (mobCycleFilter.length > 0 && timesheets.length > 0) {
-    const coverage = await loadActiveInvoiceCoverageForPos(db, [...relatedPoIds]);
+    const coverage = await loadActiveInvoiceCoverageForPos(
+      db,
+      [...relatedPoIds],
+      options?.ignoreInvoiceId || undefined,
+    );
     const before = timesheets.length;
     timesheets = timesheets.filter(
       (ts) =>
@@ -1865,6 +1872,7 @@ export async function generateBillingLinesForMobCycles(
     | 'billingAddedDayIncludeByWorkerId'
     | 'dateRanges'
     | 'extraPoIds'
+    | 'ignoreInvoiceId'
   >,
 ): Promise<BillingLineGenerationResult> {
   const ids = mobCycleIds.map((x) => String(x).trim()).filter(Boolean);
@@ -1883,6 +1891,7 @@ export async function generateBillingLinesForMobCycles(
     billingAddedDayIncludeByWorkerId: options?.billingAddedDayIncludeByWorkerId,
     ...(options?.dateRanges && options.dateRanges.length > 0 ? { dateRanges: options.dateRanges } : {}),
     ...(extraPoIds.length > 1 ? { extraPoIds } : {}),
+    ...(options?.ignoreInvoiceId ? { ignoreInvoiceId: options.ignoreInvoiceId } : {}),
   });
 
   const poSnap = await getDoc(doc(db, 'purchase_orders', poId));
