@@ -1395,7 +1395,7 @@ export default function DraftInvoicesPage() {
                 {tripPeriodConfirm?.messages.map((m) => (
                   <p key={m}>{m}</p>
                 ))}
-                <p>ระบบจะไม่ทับวันที่ออกบิลยืนยันแล้ว (สถานะยืนยันแล้ว)</p>
+                <p>กดยืนยันเพื่อวางบิลเฉพาะวันที่ยังไม่อยู่ในใบเหล่านี้</p>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1467,7 +1467,7 @@ export default function DraftInvoicesPage() {
               </Button>
             </DialogTrigger>
             <DialogContent
-              className="flex max-h-[90vh] max-w-lg flex-col gap-3 overflow-hidden"
+              className="flex max-h-[90vh] w-[min(96vw,52rem)] max-w-[52rem] flex-col gap-3 overflow-hidden"
               onInteractOutside={(e) => {
                 if (creating || tripMobPrompt != null || invoiceCreateLockRef.current) e.preventDefault();
               }}
@@ -1563,17 +1563,23 @@ export default function DraftInvoicesPage() {
                 </div>
                 {createSource === 'timesheet' ? (
                   <>
-                    <div className="space-y-2">
-                      <Label>เดือน</Label>
-                      <Input
-                        type="month"
-                        value={createYm}
-                        onChange={(e) => {
-                          setCreateYm(e.target.value);
-                          setSelectedWorkerKeys(new Set());
-                        }}
-                        className="h-10"
-                      />
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-2">
+                        <Label>เดือน</Label>
+                        <Input
+                          type="month"
+                          value={createYm}
+                          onChange={(e) => {
+                            setCreateYm(e.target.value);
+                            setSelectedWorkerKeys(new Set());
+                          }}
+                          className="h-10"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>วันที่เอกสาร</Label>
+                        <DatePickerThaiBE value={issueDateMs} onChange={setIssueDateMs} />
+                      </div>
                     </div>
                     <div className="space-y-2">
                       <div className="flex items-center justify-between">
@@ -1588,7 +1594,7 @@ export default function DraftInvoicesPage() {
                           เลือกทั้งหมด
                         </Button>
                       </div>
-                      <div className="max-h-52 overflow-y-auto rounded-md border">
+                      <div className="max-h-52 overflow-auto rounded-md border">
                         {invoiceWorkersLoading ? (
                           <p className="p-3 text-sm text-muted-foreground">กำลังตรวจคนพร้อมวางบิล…</p>
                         ) : !customerId ? (
@@ -1601,10 +1607,10 @@ export default function DraftInvoicesPage() {
                           </p>
                         ) : (
                           invoiceWorkers.map((w) => (
-                            <label key={w.key} className="flex cursor-pointer items-start gap-2 border-b px-3 py-2 last:border-b-0">
+                            <label key={w.key} className="flex cursor-pointer items-center gap-2 whitespace-nowrap border-b px-3 py-2 last:border-b-0">
                               <input
                                 type="checkbox"
-                                className="mt-1"
+                                className="mt-0.5"
                                 checked={selectedWorkerKeys.has(w.key)}
                                 onChange={(e) => {
                                   setSelectedWorkerKeys((prev) => {
@@ -1621,12 +1627,13 @@ export default function DraftInvoicesPage() {
                                   });
                                 }}
                               />
-                              <span className="min-w-0 text-sm">
+                              <span className="flex items-baseline gap-x-1.5 text-sm">
                                 <span className="font-medium">{w.workerName}</span>
+                                <span className="text-muted-foreground">· {w.poCode}</span>
                                 <span className="text-muted-foreground">
-                                  {' '}
-                                  · {w.poCode} · {w.detail}
-                                  {w.kind === 'trip' && !w.detail.startsWith('Trip') ? ' · Trip' : ''}
+                                  · {w.kind === 'trip' && w.tripStartYmd && w.tripEndYmd
+                                    ? `Trip ${formatStoredDateThaiBE(w.tripStartYmd)}–${formatStoredDateThaiBE(w.tripEndYmd)}`
+                                    : w.detail.replace(/\d{4}-\d{2}-\d{2}/g, (ymd) => formatStoredDateThaiBE(ymd, ymd))}
                                 </span>
                               </span>
                             </label>
@@ -1715,10 +1722,12 @@ export default function DraftInvoicesPage() {
                     </div>
                   </div>
                 )}
-                <div>
-                  <Label>วันที่เอกสาร</Label>
-                  <DatePickerThaiBE value={issueDateMs} onChange={setIssueDateMs} />
-                </div>
+                {createSource !== 'timesheet' ? (
+                  <div>
+                    <Label>วันที่เอกสาร</Label>
+                    <DatePickerThaiBE value={issueDateMs} onChange={setIssueDateMs} />
+                  </div>
+                ) : null}
               </div>
               )}
               </div>

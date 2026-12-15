@@ -20,6 +20,7 @@ import {
   type TripPeriodYmdRange,
 } from '@/lib/commercial/trip-invoice-period';
 import { loadTimesheetsForMobCycleBilling } from '@/lib/services/mob-cycle-billing-sync';
+import { coverageFromInvoiceDocs, type TripInvoiceCoverage } from '@/lib/timesheet/finished-trip-billing';
 
 type TripReadyWorkerRef = {
   kind: string;
@@ -143,22 +144,8 @@ export async function listTripPeriodOverlappingInvoices(
   const ignore = String(params.ignoreInvoiceId || '').trim();
   if (poIds.length === 0 || workerIds.length === 0 || !start || !end) return [];
 
-  const byId = new Map<string, CommercialInvoice>();
-  for (const poId of poIds) {
-    const snap = await getDocs(query(collection(db, 'commercial_invoices'), where('poId', '==', poId)));
-    for (const d of snap.docs) {
-      byId.set(d.id, { id: d.id, ...(d.data() as object) } as CommercialInvoice);
-    }
-    const srcSnap = await getDocs(
-      query(collection(db, 'commercial_invoices'), where('sourcePoIds', 'array-contains', poId)),
-    );
-    for (const d of srcSnap.docs) {
-      byId.set(d.id, { id: d.id, ...(d.data() as object) } as CommercialInvoice);
-    }
-  }
-
   const hits: TripPeriodOverlapHit[] = [];
-  for (const inv of byId.values()) {
+  for (const inv of await loadCommercialInvoicesForPos(db, poIds)) {
     if (inv.id === ignore) continue;
     if (inv.status === 'VOID' || inv.status === 'REVISED') continue;
     if (isCommercialInvoiceSuperseded(inv)) continue;
@@ -175,6 +162,34 @@ export async function listTripPeriodOverlappingInvoices(
     });
   }
   return hits;
+}
+
+async function loadCommercialInvoicesForPos(
+  db: Firestore,
+  poIds: readonly string[],
+): Promise<CommercialInvoice[]> {
+  const byId = new Map<string, CommercialInvoice>();
+  for (const poId of uniqueIds(poIds)) {
+    const snap = await getDocs(query(collection(db, 'commercial_invoices'), where('poId', '==', poId)));
+    for (const d of snap.docs) {
+      byId.set(d.id, { id: d.id, ...(d.data() as object) } as CommercialInvoice);
+    }
+    const srcSnap = await getDocs(
+      query(collection(db, 'commercial_invoices'), where('sourcePoIds', 'array-contains', poId)),
+    );
+    for (const d of srcSnap.docs) {
+      byId.set(d.id, { id: d.id, ...(d.data() as object) } as CommercialInvoice);
+    }
+  }
+  return [...byId.values()];
+}
+
+/** ใบที่ยังไม่ยกเลิกของ PO เหล่านี้ — ใช้ตัดวันที่วางบิลไปแล้วออกจากใบใหม่ */
+export async function loadActiveInvoiceCoverageForPos(
+  db: Firestore,
+  poIds: readonly string[],
+): Promise<TripInvoiceCoverage[]> {
+  return coverageFromInvoiceDocs(await loadCommercialInvoicesForPos(db, poIds));
 }
 
 export async function previewTripInvoicePeriodForReadyWorkers(

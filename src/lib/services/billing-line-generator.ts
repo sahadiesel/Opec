@@ -1,4 +1,6 @@
 import { normalizeWorkerIdSet } from '@/lib/commercial/partial-po-month-billing';
+import { loadActiveInvoiceCoverageForPos } from '@/lib/services/trip-invoice-period';
+import { timesheetAlreadyBilled } from '@/lib/timesheet/finished-trip-billing';
 
 import {
   Firestore,
@@ -1534,6 +1536,27 @@ export async function generateBillingLines(
     const dropped = before - timesheets.length;
     if (dropped > 0) {
       warnings.push(`จำกัดวันที่ตามช่วงที่ส่งออกบิล — ตัด ${dropped} แถว`);
+    }
+  }
+
+  if (mobCycleFilter.length > 0 && timesheets.length > 0) {
+    const coverage = await loadActiveInvoiceCoverageForPos(db, [...relatedPoIds]);
+    const before = timesheets.length;
+    timesheets = timesheets.filter(
+      (ts) =>
+        !timesheetAlreadyBilled(
+          {
+            id: ts.id,
+            workerId: String(ts.workerId || ''),
+            workerName: ts.workerNameSnapshot,
+            date: String(ts.date || '').slice(0, 10),
+          },
+          coverage,
+        ),
+    );
+    const dropped = before - timesheets.length;
+    if (dropped > 0) {
+      warnings.push(`ไม่รวม ${dropped} วันที่อยู่ในใบแจ้งหนี้แล้ว — ไม่วางบิลซ้ำ`);
     }
   }
 

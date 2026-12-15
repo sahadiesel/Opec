@@ -1,4 +1,4 @@
-import { coerceToGregorianYmd } from '@/lib/date-thai';
+import { coerceToGregorianYmd, formatStoredDateThaiBE } from '@/lib/date-thai';
 
 /** ช่วงงวด Trip ที่ผู้ใช้แก้ได้ — ค่าเริ่มต้น M1 กลุ่มท้ายถึง D1 */
 
@@ -13,7 +13,7 @@ export type TripPeriodOverlapHit = {
   status: string;
   periodStart: string;
   periodEnd: string;
-  /** ใบยืนยันแล้ว (ISSUED) = ถือว่าเก็บเงิน/ล็อกงวดแล้ว ห้ามทับ */
+  /** ใบยืนยันแล้ว (ISSUED) — วันที่อยู่ในใบนี้ไม่ถูกวางบิลซ้ำ แต่ไม่กันทั้งใบ */
   collected: boolean;
 };
 
@@ -251,21 +251,26 @@ export function evaluateTripPeriodSelection(input: {
     blockMessage = 'เลือกวันเริ่มต้นและวันสิ้นสุดของงวด Trip';
   } else if (startYmd > endYmd) {
     blockMessage = 'วันเริ่มต้นต้องไม่หลังวันสิ้นสุด';
-  } else if (collectedOverlaps.length > 0) {
-    const sample = collectedOverlaps
-      .slice(0, 3)
-      .map((o) => `${o.invoiceNo || o.invoiceId} (${o.periodStart}–${o.periodEnd})`)
-      .join(', ');
-    blockMessage = `ไม่สามารถทับช่วงวันที่ออกบิลยืนยันแล้วได้ — ${sample}`;
   }
 
-  if (!blockMessage && billedOverlaps.length > 0) {
-    const sample = billedOverlaps
+  const overlapSample = (rows: readonly TripPeriodOverlapHit[]) =>
+    rows
       .slice(0, 3)
-      .map((o) => `${o.invoiceNo || o.invoiceId} (${o.periodStart}–${o.periodEnd})`)
+      .map((o) => {
+        const start = formatStoredDateThaiBE(o.periodStart, o.periodStart);
+        const end = formatStoredDateThaiBE(o.periodEnd, o.periodEnd);
+        return `${o.invoiceNo || o.invoiceId} (${start}–${end})`;
+      })
       .join(', ');
+
+  if (!blockMessage && collectedOverlaps.length > 0) {
     confirmMessages.push(
-      `วันเริ่มต้น/ช่วงที่เลือกทับใบแจ้งหนี้ที่มีอยู่แล้ว (${sample}) — ยืนยันว่าจะวางบิลช่วงนี้`,
+      `ช่วงวันที่ทับใบที่ยืนยันแล้ว (${overlapSample(collectedOverlaps)}) — วันที่อยู่ในใบเหล่านั้นจะไม่ถูกวางบิลซ้ำ`,
+    );
+  }
+  if (!blockMessage && billedOverlaps.length > 0) {
+    confirmMessages.push(
+      `ช่วงวันที่ทับใบแจ้งหนี้ที่มีอยู่แล้ว (${overlapSample(billedOverlaps)}) — วันที่อยู่ในใบเหล่านั้นจะไม่ถูกวางบิลซ้ำ`,
     );
   }
   if (!blockMessage && endAfterD1) {

@@ -1075,7 +1075,11 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
       (canAct || canCreateTax),
   );
 
-  /** ปุ่มขออนุมัติลายเซ็นต์ — ISSUED แสดงในกล่องขั้นตอนบัญชี สถานะอื่นแสดงใต้ปุ่มพิมพ์ */
+  /** ปุ่มขออนุมัติลายเซ็นต์ — DRAFT/รอลูกค้าอยู่กับชุดปุ่มดำเนินการ · ISSUED อยู่ในกล่องขั้นตอนบัญชี */
+  const signatoryWithActionRow =
+    (invoice.status === 'DRAFT' || invoice.status === 'PENDING_CUSTOMER') &&
+    isLatestRevision &&
+    (canAct || canAdminVoid);
   const signatoryActions =
     invoice.status !== 'VOID' && currentUser ? (
       <AuthorizedSignatoryActions
@@ -1085,6 +1089,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
         documentLabel="ใบแจ้งหนี้"
         mark={invoice.authorizedSignatory}
         currentUser={currentUser}
+        layout={signatoryWithActionRow ? 'inline' : 'stack'}
       />
     ) : null;
 
@@ -1176,8 +1181,8 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
               </p>
             </PopoverContent>
           </Popover>
-          {/* ยืนยันเรียกเก็บแล้ว (ISSUED) — ปุ่มย้ายไปอยู่ในกล่องขั้นตอนบัญชีด้านล่าง */}
-          {invoice.status !== 'ISSUED' ? signatoryActions : null}
+          {/* ยืนยันเรียกเก็บแล้ว (ISSUED) อยู่ในกล่องขั้นตอนบัญชี · DRAFT/รอลูกค้าอยู่กับชุดปุ่มด้านล่าง */}
+          {invoice.status !== 'ISSUED' && !signatoryWithActionRow ? signatoryActions : null}
           </div>
         </div>
         <PrintMarksDialog
@@ -1456,6 +1461,13 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
           <div className="min-w-0 space-y-4">
         <Card>
           <CardContent className="grid gap-3 pt-6 sm:grid-cols-2 text-sm">
+            <div
+              className={`sm:col-span-2 grid gap-3 ${
+                invoice.coveredWorkerIds && invoice.coveredWorkerIds.length > 0
+                  ? 'sm:grid-cols-3'
+                  : 'sm:grid-cols-2'
+              }`}
+            >
             <div className="flex items-start gap-2">
               <Building2 className="h-4 w-4 mt-0.5 text-muted-foreground" />
               <div>
@@ -1467,36 +1479,35 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
               <div className="text-muted-foreground text-xs">{printT(docL, 'docDate')}</div>
               <div>{formatStoredDateThaiBE(invoice.issueDate)}</div>
             </div>
-            <div className="sm:col-span-2 space-y-1.5">
-              <div className="text-muted-foreground text-xs">ข้อกำหนดภาษี</div>
-              {invoice.status === 'DRAFT' && canAct && isLatestRevision ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select
-                    value={invoiceTaxTerms}
-                    disabled={taxTermsSaving}
-                    onValueChange={(v) => void handleSaveTaxTerms(v as QuotationTaxTerms)}
-                  >
-                    <SelectTrigger className="h-9 w-full max-w-md">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {taxTermsSaving ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
+            {invoice.coveredWorkerIds && invoice.coveredWorkerIds.length > 0 ? (
+              <div>
+                <div className="text-muted-foreground text-xs">
+                  {docEn ? 'Workers in this partial invoice' : 'คนงานในใบ partial'}
                 </div>
-              ) : (
-                <div className="font-medium">{quotationTaxTermsLabel(invoiceTaxTerms)}</div>
-              )}
-              {invoiceIsTaxExempt ? (
-                <p className="text-xs text-amber-800">
-                  ยกเว้นภาษี — ยืนยันใบแจ้งหนี้แล้วจะข้ามใบกำกับภาษี ไปออกใบเสร็จรับเงินได้หลังลูกค้าจ่าย
-                </p>
-              ) : null}
+                <div className="text-sm">
+                  {invoice.coveredWorkerIds.length} {docEn ? 'worker(s)' : 'คน'}
+                  {invoice.partialPoMonthBatchNo
+                    ? ` · ${docEn ? 'Batch' : 'รอบ'} ${invoice.partialPoMonthBatchNo}`
+                    : ''}
+                </div>
+              </div>
+            ) : null}
+            </div>
+            <div className="sm:col-span-2">
+              <div className="text-muted-foreground text-xs">Wave</div>
+              <div className="font-mono">
+                {invoice.waveId === QUOTATION_PO_WAVE_PLACEHOLDER ||
+                invoice.waveId === PO_MONTH_WAVE_PLACEHOLDER ? (
+                  <span>{waveDisplay}</span>
+                ) : (
+                  <>
+                    <span className="font-mono">{waveDisplay}</span>
+                    <span className="text-muted-foreground text-xs ml-2 font-mono">
+                      ({invoice.waveId.slice(0, 10)}…)
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
             <div className={isTripInvoice && canRegenerateFromTimesheets ? 'sm:col-span-2' : undefined}>
               <div className="text-muted-foreground text-xs">
@@ -1555,66 +1566,70 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                 </div>
               )}
             </div>
-            <div>
-              <div className="text-muted-foreground text-xs">Wave</div>
-              <div className="font-mono">
-                {invoice.waveId === QUOTATION_PO_WAVE_PLACEHOLDER ||
-                invoice.waveId === PO_MONTH_WAVE_PLACEHOLDER ? (
-                  <span>{waveDisplay}</span>
+            <div className="sm:col-span-2 grid gap-3 sm:grid-cols-3 sm:items-start">
+              <div>
+                <div className="text-muted-foreground text-xs">PO</div>
+                {invoice.equipmentRentalContractId ? (
+                  <Link
+                    className="text-primary underline font-mono"
+                    href={`/rent-contracts/${invoice.equipmentRentalContractId}`}
+                  >
+                    เปิดสัญญาเช่า
+                  </Link>
+                ) : invoice.poId?.startsWith('__') ? (
+                  <span className="text-muted-foreground text-sm">—</span>
                 ) : (
-                  <>
-                    <span className="font-mono">{waveDisplay}</span>
-                    <span className="text-muted-foreground text-xs ml-2 font-mono">
-                      ({invoice.waveId.slice(0, 10)}…)
-                    </span>
-                  </>
+                  <Link className="text-primary underline font-mono" href={`/purchase-orders/${invoice.poId}`}>
+                    เปิด PO
+                  </Link>
                 )}
               </div>
-            </div>
-            {invoice.coveredWorkerIds && invoice.coveredWorkerIds.length > 0 ? (
-              <div className="sm:col-span-2">
-                <div className="text-muted-foreground text-xs">
-                  {docEn ? 'Workers in this partial invoice' : 'คนงานในใบ partial'}
-                </div>
-                <div className="text-sm">
-                  {invoice.coveredWorkerIds.length} {docEn ? 'worker(s)' : 'คน'}
-                  {invoice.partialPoMonthBatchNo
-                    ? ` · ${docEn ? 'Batch' : 'รอบ'} ${invoice.partialPoMonthBatchNo}`
-                    : ''}
-                </div>
+              <div>
+                <div className="text-muted-foreground text-xs">{docEn ? 'Created by' : 'ผู้สร้าง'}</div>
+                <div>{invoice.createdByName}</div>
               </div>
-            ) : null}
-            <div>
-              <div className="text-muted-foreground text-xs">PO</div>
-              {invoice.equipmentRentalContractId ? (
-                <Link
-                  className="text-primary underline font-mono"
-                  href={`/rent-contracts/${invoice.equipmentRentalContractId}`}
-                >
-                  เปิดสัญญาเช่า
-                </Link>
-              ) : invoice.poId?.startsWith('__') ? (
-                <span className="text-muted-foreground text-sm">—</span>
-              ) : (
-                <Link className="text-primary underline font-mono" href={`/purchase-orders/${invoice.poId}`}>
-                  เปิด PO
-                </Link>
-              )}
-            </div>
-            <div>
-              <div className="text-muted-foreground text-xs">{docEn ? 'Created by' : 'ผู้สร้าง'}</div>
-              <div>{invoice.createdByName}</div>
+              <div className="space-y-1.5">
+                <div className="text-muted-foreground text-xs">ข้อกำหนดภาษี</div>
+                {invoice.status === 'DRAFT' && canAct && isLatestRevision ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select
+                      value={invoiceTaxTerms}
+                      disabled={taxTermsSaving}
+                      onValueChange={(v) => void handleSaveTaxTerms(v as QuotationTaxTerms)}
+                    >
+                      <SelectTrigger className="h-9 w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {QUOTATION_TAX_TERMS_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {taxTermsSaving ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
+                  </div>
+                ) : (
+                  <div className="font-medium">{quotationTaxTermsLabel(invoiceTaxTerms)}</div>
+                )}
+                {invoiceIsTaxExempt ? (
+                  <p className="text-xs text-amber-800">
+                    ยกเว้นภาษี — ยืนยันใบแจ้งหนี้แล้วจะข้ามใบกำกับภาษี ไปออกใบเสร็จรับเงินได้หลังลูกค้าจ่าย
+                  </p>
+                ) : null}
+              </div>
             </div>
           </CardContent>
         </Card>
 
         {canAct && invoice.status === 'DRAFT' && isLatestRevision && (
           <div className="print:hidden space-y-3">
-            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
               {!linesEditing ? (
                 <Button
                   type="button"
-                  className="gap-2 shrink-0"
+                  className="h-10 w-full justify-center gap-2 px-3"
                   onClick={() => setLinesEditing(true)}
                   disabled={actionBusy || saveBusy || regenerateBusy}
                 >
@@ -1626,7 +1641,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                   <Button
                     type="button"
                     variant="secondary"
-                    className="gap-2 shrink-0"
+                    className="h-10 w-full justify-center gap-2 px-3"
                     onClick={() => void handleSaveDraftLines()}
                     disabled={saveBusy}
                   >
@@ -1636,7 +1651,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                   <Button
                     type="button"
                     variant="outline"
-                    className="gap-2 shrink-0"
+                    className="h-10 w-full justify-center gap-2 px-3"
                     onClick={addManualAdjustmentLine}
                     disabled={saveBusy}
                   >
@@ -1646,7 +1661,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                   <Button
                     type="button"
                     variant="ghost"
-                    className="gap-2 shrink-0"
+                    className="h-10 w-full justify-center gap-2 px-3"
                     onClick={cancelLinesEditing}
                     disabled={saveBusy}
                   >
@@ -1659,7 +1674,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                   <Button
                     type="button"
                     variant="outline"
-                    className="gap-2 shrink-0 border-blue-300 text-blue-800 hover:bg-blue-50 dark:text-blue-200 dark:hover:bg-blue-950/40"
+                    className="h-10 w-full justify-center gap-2 border-blue-300 px-3 text-blue-800 hover:bg-blue-50 dark:text-blue-200 dark:hover:bg-blue-950/40"
                     disabled={regenerateBusy || saveBusy || actionBusy || linesEditing}
                     onClick={() => void beginRegenerate()}
                   >
@@ -1731,7 +1746,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
               )}
               {canAct && (
                 <Button
-                  className="gap-2 shrink-0"
+                  className="h-10 w-full justify-center gap-2 px-3"
                   onClick={() => void handleSendToCustomer()}
                   disabled={actionBusy || linesEditing || saveBusy}
                 >
@@ -1744,7 +1759,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
               {canAct && (
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
-                    <Button type="button" variant="destructive" className="gap-2 shrink-0" disabled={voidBusy}>
+                    <Button type="button" variant="destructive" className="h-10 w-full justify-center gap-2 px-3" disabled={voidBusy}>
                       {voidBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
                       ยกเลิกใบนี้
                     </Button>
@@ -1763,22 +1778,23 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                         className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                         onClick={() => void handleVoid()}
                       >
-                        ยืนยันยกเลิก
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
+                      ยืนยันยกเลิก
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
               )}
+              {signatoryActions}
             </div>
           </div>
         )}
 
         {invoice.status === 'DRAFT' && isLatestRevision && !canAct && canAdminVoid ? (
           <div className="print:hidden space-y-3">
-            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1">
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button type="button" variant="destructive" className="gap-2 shrink-0" disabled={voidBusy}>
+                  <Button type="button" variant="destructive" className="h-10 w-full justify-center gap-2 px-3" disabled={voidBusy}>
                     {voidBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
                     ยกเลิกใบนี้ (VOID)
                   </Button>
@@ -1796,11 +1812,12 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                       className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                       onClick={() => void handleVoid()}
                     >
-                      ยืนยันยกเลิก
-                    </AlertDialogAction>
+                    ยืนยันยกเลิก
+                  </AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
+              {signatoryActions}
             </div>
           </div>
         ) : null}
@@ -1817,9 +1834,9 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                 </span>
               )}
               {(canAct || canAdminVoid) && isLatestRevision && (
-                <div className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:thin]">
+                <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-3">
                   {canAct && (
-                    <Button className="gap-2 shrink-0" variant="default" onClick={() => void handleManagerConfirm()} disabled={actionBusy}>
+                    <Button className="h-10 w-full justify-center gap-2 px-3" variant="default" onClick={() => void handleManagerConfirm()} disabled={actionBusy}>
                       {actionBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                       ยืนยันยอดเรียกเก็บ (ฝั่ง OPEC)
                     </Button>
@@ -1827,7 +1844,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                   {canAct && (
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button type="button" variant="destructive" className="gap-2 shrink-0" disabled={voidBusy}>
+                        <Button type="button" variant="destructive" className="h-10 w-full justify-center gap-2 px-3" disabled={voidBusy}>
                           {voidBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
                           ยกเลิกใบนี้
                         </Button>
@@ -1851,6 +1868,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                       </AlertDialogContent>
                     </AlertDialog>
                   )}
+                  {signatoryActions}
                 </div>
               )}
             </AlertDescription>

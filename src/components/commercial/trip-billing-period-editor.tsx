@@ -31,10 +31,10 @@ export function TripBillingPeriodEditor(props: {
 
   return (
     <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50/60 p-3 dark:border-amber-900/50 dark:bg-amber-950/20">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <Label>งวด Trip</Label>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+          <Label className="shrink-0">งวด Trip</Label>
+          <p className="text-[11px] text-muted-foreground">
             ช่วงอัตโนมัติเริ่มที่ premob ของคนที่เริ่มก่อนสุด ถึง demob ของคนที่จบหลังสุด แก้วันเริ่มหรือวันสิ้นสุดได้เอง
           </p>
         </div>
@@ -123,14 +123,6 @@ export function TripBillingPeriodEditor(props: {
             ? `${formatStoredDateThaiBE(viewStart)} — ${formatStoredDateThaiBE(viewEnd)}`
             : 'ยังไม่มีช่วงวันที่จาก timesheet'}
         </div>
-      )}
-      {(props.suggestedStart || props.lastD1) && (
-        <p className="text-[11px] text-muted-foreground">
-          {props.suggestedStart && props.suggestedEnd
-            ? `ช่วงของคนที่เลือก ${formatStoredDateThaiBE(props.suggestedStart)} – ${formatStoredDateThaiBE(props.suggestedEnd)}`
-            : null}
-          {props.lastD1 ? ` · D1 ${formatStoredDateThaiBE(props.lastD1)}` : null}
-        </p>
       )}
     </div>
   );

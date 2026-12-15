@@ -60,7 +60,10 @@ function normalizePersonName(value: string | undefined): string {
 }
 
 /** วันนี้อยู่ในใบแจ้งหนี้ที่ยังไม่ยกเลิกแล้วหรือยัง — ไม่ใช้ธง readyForBilling เป็นตัวตัดสิน */
-function tripSheetAlreadyBilled(sheet: TripBillingSheet, invoices: readonly TripInvoiceCoverage[]): boolean {
+export function timesheetAlreadyBilled(
+  sheet: { id?: string; workerId?: string; workerName?: string; date: string },
+  invoices: readonly TripInvoiceCoverage[],
+): boolean {
   const sheetId = String(sheet.id || '').trim();
   const sheetName = normalizePersonName(sheet.workerName);
   if (sheetId) {
@@ -125,7 +128,7 @@ export function listFinishedTripCandidates(args: {
       const prevDemob = i > 0 ? demobs[i - 1]! : '';
       const tripRows = rows.filter((r) => r.date <= demobYmd && (!prevDemob || r.date > prevDemob));
       const tripStartYmd = tripRows[0]?.date || demobYmd;
-      const unbilledDates = tripRows.filter((r) => !tripSheetAlreadyBilled(r, args.invoices)).map((r) => r.date);
+      const unbilledDates = tripRows.filter((r) => !timesheetAlreadyBilled(r, args.invoices)).map((r) => r.date);
       if (unbilledDates.length === 0) continue;
       openCycles.push({ demobYmd, tripStartYmd, unbilledDates });
     }
@@ -135,7 +138,7 @@ export function listFinishedTripCandidates(args: {
     const unbilledDates = [...new Set(openCycles.flatMap((c) => c.unbilledDates))].sort();
     const billedDateCount = openCycles.reduce((sum, cycle) => {
       const tripRows = rows.filter((r) => r.date >= cycle.tripStartYmd && r.date <= cycle.demobYmd);
-      return sum + tripRows.filter((r) => tripSheetAlreadyBilled(r, args.invoices)).length;
+      return sum + tripRows.filter((r) => timesheetAlreadyBilled(r, args.invoices)).length;
     }, 0);
     const named = [...rows].reverse().find((r) => String(r.workerName || '').trim());
     out.push({

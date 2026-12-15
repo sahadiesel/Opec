@@ -31,6 +31,7 @@ export function AuthorizedSignatoryActions({
   mark,
   currentUser,
   tone = 'default',
+  layout = 'stack',
 }: {
   sourceCollection: DocumentSignatureSourceCollection;
   sourceId: string;
@@ -39,6 +40,7 @@ export function AuthorizedSignatoryActions({
   mark?: AuthorizedSignatoryMark | null;
   currentUser: User;
   tone?: 'default' | 'onDark';
+  layout?: 'stack' | 'inline';
 }) {
   const firestore = useFirestore();
   const { toast } = useToast();
@@ -88,7 +90,15 @@ export function AuthorizedSignatoryActions({
   };
 
   return (
-    <div className={tone === 'onDark' ? 'space-y-2' : 'flex flex-col items-stretch gap-1'}>
+    <div
+      className={
+        layout === 'inline'
+          ? 'flex min-w-0 flex-col justify-center gap-1'
+          : tone === 'onDark'
+            ? 'space-y-2'
+            : 'flex flex-col items-stretch gap-1'
+      }
+    >
       {ready ? (
         <p className={noteClass}>
           ผู้อนุมัติ{mark?.signerName ? `: ${mark.signerName}` : 'บันทึกแล้ว'}
@@ -99,7 +109,7 @@ export function AuthorizedSignatoryActions({
       <Button
         type="button"
         variant="outline"
-        className={btnClass}
+        className={layout === 'inline' ? 'h-10 w-full justify-center gap-2 px-3' : btnClass}
         disabled={busy || pending}
         onClick={() => setOpen(true)}
       >
