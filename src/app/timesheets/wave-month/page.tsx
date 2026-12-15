@@ -22,10 +22,9 @@ import {
   Trash2,
   Unlock,
   Waves,
-  Sparkles,
 } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase, useDoc } from '@/firebase';
-import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, setDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, where } from 'firebase/firestore';
 import type {
   Assignment,
   Customer,
@@ -144,7 +143,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { TimesheetService } from '@/lib/services/timesheet-service';
 import { cn } from '@/lib/utils';
@@ -733,9 +731,6 @@ export default function WaveMonthTimesheetSummaryPage() {
   );
   const { data: bundleForAutoSwitch } = useDoc<PoActiveBundle>(bundleRefForAuto as any);
   const bundleAutoDailyDisabled = bundleForAutoSwitch?.poActiveAutoDailyDisabled === true;
-  const showAutoMasterSwitch = Boolean(effectiveBundleId && !effectiveBundleId.startsWith('orphan:'));
-  const [autoMasterSaving, setAutoMasterSaving] = useState(false);
-  const [autoGenBusy, setAutoGenBusy] = useState(false);
 
   const waveQuery = useMemoFirebase(() => {
     if (!firestore || !canViewTs) return null;
@@ -979,7 +974,7 @@ export default function WaveMonthTimesheetSummaryPage() {
     );
   }, [retroEdit, monthYm, hasPayrollBatchForMonth, payrollMonthCommitted, retroOnlyPayrollMonth]);
 
-  /** คน ACTIVE ในชุดนี้ที่ยังแก้ตารางได้ — ใช้ทั้งซิงก์เงียบและปุ่ม Auto gen */
+  /** คน ACTIVE ในชุดนี้ที่ยังแก้ตารางได้ — ซิงก์เงียบตามสวิตช์บนกระดานลงรายวัน */
   const poActiveAutoDailyEligibleIds = useMemo(() => {
     const ids: string[] = [];
     for (const a of mobAssignments) {
@@ -1068,102 +1063,6 @@ export default function WaveMonthTimesheetSummaryPage() {
       window.removeEventListener('focus', onVis);
     };
   }, [canEditTs, firestore, runWaveMonthPoActiveAutoHeal]);
-
-  const handleBundleAutoDailyToggle = useCallback(
-    async (autoOn: boolean) => {
-      if (!firestore || !effectiveBundleId || effectiveBundleId.startsWith('orphan:')) return;
-      setAutoMasterSaving(true);
-      try {
-        await setDoc(
-          doc(firestore, 'po_active_bundles', effectiveBundleId),
-          {
-            poActiveAutoDailyDisabled: !autoOn,
-            updatedAt: Date.now(),
-          },
-          { merge: true },
-        );
-        toast({
-          title: autoOn ? 'เปิดลงเวลาอัตโนมัติแล้ว' : 'ปิดลงเวลาอัตโนมัติแล้ว',
-          description: autoOn
-            ? 'Scheduler จะลงวันนี้เป็นต้นไป — ช่องว่างเก่าในเดือนนี้กด Auto gen เพื่อเติมช่วงที่ยังอยู่ในรอบทำงาน'
-            : 'ต้องลงมือหรือกด Auto gen เพื่อเติมช่วงที่ขาด · ข้อมูลแถวเดิมไม่ถูกลบ',
-        });
-        if (autoOn) {
-          waveMonthPoAutoHealSucceededKeyRef.current = '';
-          void runWaveMonthPoActiveAutoHeal();
-        }
-      } catch (e: unknown) {
-        toast({
-          variant: 'destructive',
-          title: 'บันทึกไม่สำเร็จ',
-          description: e instanceof Error ? e.message : String(e),
-        });
-      } finally {
-        setAutoMasterSaving(false);
-      }
-    },
-    [firestore, effectiveBundleId, toast, runWaveMonthPoActiveAutoHeal],
-  );
-
-  const handleWaveMonthAutoGen = useCallback(async () => {
-    if (!firestore || !currentUser || !canEditTs) {
-      toast({ variant: 'destructive', title: 'ไม่พร้อม', description: 'ไม่มีสิทธิ์แก้ไข timesheet หรือไม่ได้เชื่อมต่อ' });
-      return;
-    }
-    if (poActiveAutoDailyEligibleIds.length === 0) {
-      toast({
-        title: 'ไม่มีแถว ACTIVE ที่เติมได้',
-        description:
-          'ลงเวลาอัตโนมัติเฉพาะคนสถานะปฏิบัติงาน (ACTIVE) ที่ผูก PO ครบ และยังไม่ปิดงวด — คนที่รอ Mob / ยังไม่กดเริ่มวันทำงานจะยังไม่มี W',
-      });
-      return;
-    }
-    setAutoGenBusy(true);
-    let created = 0;
-    let updated = 0;
-    let skipped = 0;
-    try {
-      for (const a of mobAssignments) {
-        if ((a.mobLocationEndDate || '').trim()) {
-          try {
-            await purgeStalePoActiveAutoDailyForCalendarMonth(firestore, a.id, monthYm);
-          } catch {
-            /* best-effort */
-          }
-        }
-      }
-      for (const aid of poActiveAutoDailyEligibleIds) {
-        const r = await syncPoActiveAutoDailyForAssignment(firestore, aid, currentUser, {
-          backfillCalendarMonthYm: monthYm,
-          ignoreBundleAutoDisabled: true,
-        });
-        created += r.created;
-        updated += r.updated;
-        skipped += r.skipped;
-      }
-      waveMonthPoAutoHealSucceededKeyRef.current = '';
-      toast({
-        title: 'Auto gen เสร็จแล้ว',
-        description: `สร้าง ${created} · อัปเดต ${updated} · ข้าม ${skipped} — ช่วงรอ remob / ยังไม่เริ่มวันทำงานจะไม่ถูกเติม W`,
-      });
-    } catch (e: unknown) {
-      toast({
-        variant: 'destructive',
-        title: 'Auto gen ไม่สำเร็จ',
-        description: e instanceof Error ? e.message : String(e),
-      });
-    } finally {
-      setAutoGenBusy(false);
-    }
-  }, [
-    firestore,
-    currentUser,
-    canEditTs,
-    poActiveAutoDailyEligibleIds,
-    mobAssignments,
-    monthYm,
-    toast,
-  ]);
 
   useEffect(() => {
     if (!firestore || !currentUser || !monthReviewRows?.length) return;
@@ -3058,6 +2957,7 @@ export default function WaveMonthTimesheetSummaryPage() {
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="mx-auto max-w-[100vw] space-y-6 px-2 pb-8 lg:max-w-[1800px] lg:px-4">
+        <div className="space-y-1">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <PayrollScopeTag scope="worker" showHint={false} />
@@ -3071,30 +2971,31 @@ export default function WaveMonthTimesheetSummaryPage() {
               <CalendarRange className="h-7 w-7 lg:h-8 lg:w-8" />
               เอกสาร timesheet รายเดือน
             </h1>
-            <p className="text-muted-foreground mt-1 max-w-3xl text-sm lg:text-base">
-              ตารางสรุปแยกตาม<strong className="text-foreground">ชุด PO Active (ลูกค้า + สัญญา)</strong> — ปิดงวด Payroll และแนบไฟล์<strong className="text-foreground">รวมทั้งชุด PO</strong> ในสัญญาเดียวกัน (ไม่รวมข้ามสัญญา)
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <PageGuidance
               compact
               title="คีย์การใช้งาน"
               tips={[
-                'ปิดงวดสร้าง Payroll (จ่ายค่าจ้าง) / ส่งอนุมัติ Timesheet เพื่อออกใบวางบิล / แนบรูป—PDF: การ์ดรวมต่อชุด PO Active ด้านบนตาราง — สถานะและไฟล์แนบไม่รวมข้ามสัญญา',
-                'เลือกลูกค้า/ชุด PO Active และเดือนที่ตัวกรองด้านขวา — แนบรูป/PDF คู่ชุด PO+เดือนนั้น (สูงสุด 4 ไฟล์ต่อ PO · รวมแสดงในการ์ดเดียว)',
+                'ปิดงวดจ่าย Payroll และส่งรอออกบิลอยู่ที่ตารางสรุปรายเดือน — ไม่ต้องรอผู้จัดการอนุมัติ timesheet · แนบรูป/PDF อยู่กล่องด้านขวา',
+                'เลือกลูกค้า/ชุด PO Active และเดือนที่กล่องด้านซ้าย — แนบรูป/PDF คู่ชุด PO+เดือนนั้น (สูงสุด 4 ไฟล์)',
                 'รหัสประเภทวัน: ดู tooltip; สี/ขอบตามสถานะ (ดูท้ายตาราง)',
                 'ตัวอักษรในเซลล์ = ประเภทวัน (W/SB/…) · « - » = ว่างหรือไม่จ่าย · คอลัมน์รวม = ชม.ทำงานสะสมในเดือน',
                 'เซลล์จับคู่กับบันทึกรายวัน — รวมข้อมูลจาก Wave Board ที่เก็บ waveId แบบ PO scope (`po_ts_scope_…`) ให้ตรงกับแถว wave จริง',
                 'จบงาน (ปิด mobilization / Demob): ใช้ปุ่ม «หยุด» แล้วเลือก «หยุดแบบจบงาน» บน Wave Board — ข้อมูลลงเวลาก่อนวันจบยังอยู่ในเดือนเดิมจนกว่าจะทำบิล · แก้ไขได้จนกว่าจะปิดงวด',
                 'คนที่จบงานแล้วรอ Mob รอบใหม่: ยังเห็นในเดือนที่มีลงเวลาจริง — แก้ไขวันก่อนวันจบไซต์ได้ หรือกด «ยกเลิกจบงาน» เพื่อกลับ ACTIVE',
                 'ช่วง Standby / เริ่มงาน: สรุปรายเดือนใช้ทั้งวัน Standby และวันเริ่มทำงานจาก Mobilization — คนสถานะ MOBILIZING ที่ความพร้อม READY ขึ้นตารางเมื่อช่วงมอบหมายทับเดือนนั้น (ยังไม่ ACTIVE จะยังไม่มี work_day อัตโนมัติ — ต้องผ่านขั้น Mobilization)',
-                'ลงเวลาอัตโนมัติ ACTIVE: สวิตช์ + ปุ่ม Auto gen อยู่บนตารางนี้และบน Wave Board · Scheduler เติมวันนี้ (~00:10 ไทย) · ช่วงรอ remob / คนที่ยังไม่กดเริ่มวันทำงานจะยังไม่มี W',
+                'ลงเวลาอัตโนมัติและ Auto gen อยู่ที่กระดานลงรายวัน (Wave Board) · Scheduler เติมวันนี้ (~00:10 ไทย) · ช่วงรอ remob / คนที่ยังไม่กดเริ่มวันทำงานจะยังไม่มี W',
               ]}
             />
             <Button variant="outline" size="sm" asChild>
               <Link href="/timesheets/wave-board">ไป Wave Board</Link>
             </Button>
           </div>
+        </div>
+        <p className="whitespace-nowrap text-sm text-muted-foreground">
+          ตารางสรุปแยกตาม<strong className="text-foreground">ชุด PO Active (ลูกค้า + สัญญา)</strong> — ปิดงวด Payroll และแนบไฟล์<strong className="text-foreground">รวมทั้งชุด PO</strong> ในสัญญาเดียวกัน (ไม่รวมข้ามสัญญา)
+        </p>
         </div>
 
         {!needsBundlePick ? (
@@ -3117,181 +3018,11 @@ export default function WaveMonthTimesheetSummaryPage() {
 
         <div className="print:hidden grid grid-cols-1 gap-4 lg:grid-cols-5 lg:items-stretch">
           <div className="lg:col-span-3 min-w-0 flex flex-col">
-            {!needsBundlePick ? (
-              <>
-                {displayToolbarSnapshots.length === 0 ? (
-                  <p className="text-sm text-muted-foreground text-center py-4 border border-dashed rounded-lg flex-1">
-                    {scopedPoIdsList.length > 0
-                      ? 'กำลังโหลด PO สำหรับปิดงวด / แนบไฟล์…'
-                      : 'ยังไม่มี PO ในงวดนี้สำหรับปิดงวด / แนบไฟล์'}
-                  </p>
-                ) : (
-                  displayToolbarSnapshots.map((snap) => (
-                    <Alert
-                      key={snap.poId}
-                      className="border-amber-200/80 bg-amber-50/50 dark:border-amber-900/50 dark:bg-amber-950/20 flex-1"
-                    >
-                      <div className="space-y-3">
-                        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between lg:gap-3">
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <AlertTitle className="flex flex-wrap items-center gap-2 text-sm">
-                              {snap.isBundle ? (
-                                <>
-                                  <span className="font-semibold">ชุด PO Active</span>
-                                  <span className="font-mono">{snap.poCodesLabel ?? snap.poCode}</span>
-                                </>
-                              ) : (
-                                <span className="font-mono">{snap.poCode}</span>
-                              )}
-                              <span className="text-xs font-normal text-muted-foreground">· งวด {monthYm}</span>
-                            </AlertTitle>
-                            {snap.projectName ? (
-                              <p className="text-sm text-muted-foreground">{snap.projectName}</p>
-                            ) : null}
-                            <p className="text-xs">
-                              สถานะ:{' '}
-                              <span className="font-semibold text-foreground">{snap.reviewStatusLabel}</span>
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap gap-2 shrink-0 justify-end">
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className="gap-1"
-                              disabled={snap.lockDisabled}
-                              onClick={() => poMonthPanelRef.current?.lockPeriod(snap.poId)}
-                            >
-                              <Lock className="h-3.5 w-3.5" />
-                              ปิดงวดสร้าง Payroll
-                            </Button>
-                            {!snap.sendHidden ? (
-                              <Button
-                                size="sm"
-                                className="gap-1"
-                                disabled={snap.sendDisabled}
-                                onClick={() => poMonthPanelRef.current?.openSubmitDialog(snap.poId)}
-                              >
-                                <Send className="h-3.5 w-3.5" />
-                                ส่งอนุมัติ Timesheet เพื่อออกใบวางบิล
-                              </Button>
-                            ) : null}
-                            {currentUser && isSystemAdmin(currentUser) && !snap.unlockHidden ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="gap-1 border-destructive/40 text-destructive hover:bg-destructive/10"
-                                disabled={snap.unlockDisabled}
-                                onClick={() => poMonthPanelRef.current?.openUnlockDialog(snap.poId)}
-                              >
-                                <Unlock className="h-3.5 w-3.5" />
-                                ปลดล็อก (Admin)
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="rounded-lg border-2 border-orange-400/80 bg-orange-50/50 dark:bg-orange-950/25 dark:border-orange-700/70 px-3 py-3 space-y-3">
-                          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-                            <div className="space-y-0.5 min-w-0">
-                              <p className="text-xs font-semibold text-orange-950 dark:text-orange-100">
-                                แนบไฟล์ timesheet
-                                {snap.isBundle ? (
-                                  <> — ชุด PO Active ({snap.poCodesLabel ?? snap.poCode})</>
-                                ) : (
-                                  <> — {snap.poCode}</>
-                                )}
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                งวด <span className="font-mono text-foreground">{monthYm}</span>
-                                {snap.isBundle ? ' · รวมทั้งชุด PO Active' : ' · ต่อ PO'}
-                              </p>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                className="gap-1 bg-background"
-                                disabled={snap.attachDisabled}
-                                onClick={() => poMonthPanelRef.current?.openAttachPicker(snap.poId)}
-                              >
-                                {snap.attachUploading ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <ImagePlus className="h-3.5 w-3.5" />
-                                )}
-                                แนบรูป / PDF
-                              </Button>
-                              <span className="text-xs text-muted-foreground">
-                                สูงสุด 4 ไฟล์
-                              </span>
-                            </div>
-                          </div>
-                          {snap.attachments.length > 0 ? (
-                            <div className="flex flex-wrap gap-2 pt-1 border-t border-orange-300/50 dark:border-orange-800/50">
-                              {snap.attachments.map((att) => (
-                                <div key={att.id} className="relative">
-                                  {isWaveMonthAttachmentPdf(att) ? (
-                                    <a
-                                      href={att.downloadUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="flex h-16 w-16 flex-col items-center justify-center rounded border bg-background text-[9px] hover:bg-muted"
-                                    >
-                                      <FileText className="h-6 w-6 text-primary" />
-                                      <span>PDF</span>
-                                    </a>
-                                  ) : (
-                                    <a href={att.downloadUrl} target="_blank" rel="noopener noreferrer" className="block">
-                                      <img
-                                        src={att.downloadUrl}
-                                        alt={att.fileName}
-                                        className="h-16 w-16 rounded border object-cover bg-background"
-                                      />
-                                    </a>
-                                  )}
-                                  {!snap.attachDisabled ? (
-                                    <button
-                                      type="button"
-                                      className="absolute -right-1 -top-1 rounded-full bg-destructive p-0.5 text-destructive-foreground shadow"
-                                      aria-label="ลบ"
-                                      disabled={snap.attachUploading}
-                                      onClick={() =>
-                                        poMonthPanelRef.current?.removePoAttachment(
-                                          snap.isBundle ? (att.sourcePoId ?? snap.anchorPoId ?? snap.poId) : snap.poId,
-                                          att.id,
-                                          att.storagePath,
-                                        )
-                                      }
-                                    >
-                                      <Trash2 className="h-3 w-3" />
-                                    </button>
-                                  ) : null}
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-xs text-muted-foreground border-t border-orange-300/40 pt-2 dark:border-orange-800/40">
-                              {snap.isBundle ? 'ยังไม่มีไฟล์แนบสำหรับชุด PO Active นี้' : 'ยังไม่มีไฟล์แนบสำหรับ PO นี้'}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </Alert>
-                  ))
-                )}
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground py-6 px-4 border border-dashed rounded-lg flex-1">
-                เลือก<strong className="text-foreground">ลูกค้า / ชุด PO Active</strong> จากตัวกรองด้านขวาเพื่อดูตารางสรุปและปิดงวด payroll
-              </p>
-            )}
-          </div>
-          <div className="lg:col-span-2 min-w-0 flex flex-col">
             <div className="rounded-lg border bg-muted/30 px-4 py-3 space-y-3 flex-1 flex flex-col justify-center">
               {bundleOptions.length > 0 ? (
                 <div className="space-y-1.5">
                   <Label className="text-xs font-semibold uppercase text-muted-foreground">
-                    ลูกค้า / ชุด PO Active
+                    ลูกค้า
                   </Label>
                   <Select
                     value={effectiveBundleId ?? ''}
@@ -3303,44 +3034,169 @@ export default function WaveMonthTimesheetSummaryPage() {
                     }}
                   >
                     <SelectTrigger className="h-10 bg-background">
-                      <SelectValue placeholder="เลือกลูกค้า / ชุดสัญญา…" />
+                      <SelectValue placeholder="เลือกลูกค้า…">
+                        {effectiveBundleId
+                          ? customerNameById.get(
+                              bundleOptions.find((b) => b.key === effectiveBundleId)?.customerId ?? '',
+                            ) ||
+                            bundleOptions.find((b) => b.key === effectiveBundleId)?.customerId ||
+                            undefined
+                          : undefined}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {bundleOptions.map((b) => {
                         const name = customerNameById.get(b.customerId) ?? b.customerId;
-                        const mode =
-                          b.workMode === 'ONSHORE' ? 'Onshore' : b.workMode === 'OFFSHORE' ? 'Offshore' : '';
                         return (
                           <SelectItem key={b.key} value={b.key}>
                             {name}
-                            {mode ? ` · ${mode}` : ''}
-                            {b.poCodes.length ? ` — PO ${b.poCodes.join(', ')}` : ''}
                           </SelectItem>
                         );
                       })}
                     </SelectContent>
                   </Select>
                 </div>
-              ) : null}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold uppercase text-muted-foreground">เดือน (ปี-เดือน)</Label>
-                <Input
-                  type="month"
-                  value={monthYm}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (!/^\d{4}-\d{2}$/.test(v)) return;
-                    replaceWaveMonthQuery((p) => {
-                      p.set('month', v);
-                      if (effectiveBundleId) {
-                        p.set('poActiveBundleId', effectiveBundleId);
-                      }
-                    });
-                  }}
-                  className="h-10 font-mono bg-background"
-                />
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  เลือก<strong className="text-foreground">ลูกค้า / ชุด PO Active</strong> เพื่อดูตารางสรุปและปิดงวด payroll
+                </p>
+              )}
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="space-y-1.5 w-56 max-w-full">
+                  <Label className="text-xs font-semibold uppercase text-muted-foreground">เดือน (ปี-เดือน)</Label>
+                  <Input
+                    type="month"
+                    value={monthYm}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (!/^\d{4}-\d{2}$/.test(v)) return;
+                      replaceWaveMonthQuery((p) => {
+                        p.set('month', v);
+                        if (effectiveBundleId) {
+                          p.set('poActiveBundleId', effectiveBundleId);
+                        }
+                      });
+                    }}
+                    className="h-10 font-mono bg-background"
+                  />
+                </div>
+                {(() => {
+                  const opt = bundleOptions.find((b) => b.key === effectiveBundleId);
+                  if (!opt) return null;
+                  const mode =
+                    opt.workMode === 'ONSHORE' ? 'Onshore' : opt.workMode === 'OFFSHORE' ? 'Offshore' : '';
+                  const poLabel = opt.poCodes.length ? `PO ${opt.poCodes.join(', ')}` : '';
+                  const detail = [mode, poLabel].filter(Boolean).join(' — ');
+                  if (!detail) return null;
+                  return <p className="pb-2 text-sm text-foreground">{detail}</p>;
+                })()}
               </div>
             </div>
+          </div>
+          <div className="lg:col-span-2 min-w-0 flex flex-col">
+            {!needsBundlePick ? (
+              displayToolbarSnapshots.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-4 border border-dashed rounded-lg flex-1">
+                  {scopedPoIdsList.length > 0
+                    ? 'กำลังโหลดไฟล์แนบ…'
+                    : 'ยังไม่มี PO ในงวดนี้สำหรับแนบไฟล์'}
+                </p>
+              ) : (
+                displayToolbarSnapshots.map((snap) => (
+                  <div
+                    key={snap.poId}
+                    className="rounded-lg border-2 border-orange-400/80 bg-orange-50/50 dark:bg-orange-950/25 dark:border-orange-700/70 px-3 py-3 space-y-3 flex-1"
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-semibold text-orange-950 dark:text-orange-100">
+                          แนบไฟล์ timesheet
+                          {snap.isBundle ? (
+                            <> — ชุด PO Active ({snap.poCodesLabel ?? snap.poCode})</>
+                          ) : (
+                            <> — {snap.poCode}</>
+                          )}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          งวด <span className="font-mono text-foreground">{monthYm}</span>
+                          {snap.isBundle ? ' · รวมทั้งชุด PO Active' : ' · ต่อ PO'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="gap-1 bg-background"
+                          disabled={snap.attachDisabled}
+                          onClick={() => poMonthPanelRef.current?.openAttachPicker(snap.poId)}
+                        >
+                          {snap.attachUploading ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ImagePlus className="h-3.5 w-3.5" />
+                          )}
+                          แนบรูป / PDF
+                        </Button>
+                        <span className="text-xs text-muted-foreground">สูงสุด 4 ไฟล์</span>
+                      </div>
+                    </div>
+                    {snap.attachments.length > 0 ? (
+                      <div className="flex flex-wrap gap-2 pt-1 border-t border-orange-300/50 dark:border-orange-800/50">
+                        {snap.attachments.map((att) => (
+                          <div key={att.id} className="relative">
+                            {isWaveMonthAttachmentPdf(att) ? (
+                              <a
+                                href={att.downloadUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex h-16 w-16 flex-col items-center justify-center rounded border bg-background text-[9px] hover:bg-muted"
+                              >
+                                <FileText className="h-6 w-6 text-primary" />
+                                <span>PDF</span>
+                              </a>
+                            ) : (
+                              <a href={att.downloadUrl} target="_blank" rel="noopener noreferrer" className="block">
+                                <img
+                                  src={att.downloadUrl}
+                                  alt={att.fileName}
+                                  className="h-16 w-16 rounded border object-cover bg-background"
+                                />
+                              </a>
+                            )}
+                            {!snap.attachDisabled ? (
+                              <button
+                                type="button"
+                                className="absolute -right-1 -top-1 rounded-full bg-destructive p-0.5 text-destructive-foreground shadow"
+                                aria-label="ลบ"
+                                disabled={snap.attachUploading}
+                                onClick={() =>
+                                  poMonthPanelRef.current?.removePoAttachment(
+                                    snap.isBundle ? (att.sourcePoId ?? snap.anchorPoId ?? snap.poId) : snap.poId,
+                                    att.id,
+                                    att.storagePath,
+                                  )
+                                }
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground border-t border-orange-300/40 pt-2 dark:border-orange-800/40">
+                        {snap.isBundle ? 'ยังไม่มีไฟล์แนบสำหรับชุด PO Active นี้' : 'ยังไม่มีไฟล์แนบสำหรับ PO นี้'}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )
+            ) : (
+              <p className="text-sm text-muted-foreground py-6 px-4 border border-dashed rounded-lg flex-1">
+                เลือกลูกค้าทางซ้ายก่อน แล้วแนบไฟล์ของงวดนี้ได้ที่นี่
+              </p>
+            )}
           </div>
         </div>
 
@@ -3355,32 +3211,37 @@ export default function WaveMonthTimesheetSummaryPage() {
                   <div className="min-w-0 flex-1 space-y-1">
                     <CardTitle className="text-base">สรุปลงเวลารายเดือน</CardTitle>
                     <CardDescription className="space-y-2">
-                      {activeBundleLabel ? (
-                        <p className="font-medium text-foreground">{activeBundleLabel}</p>
-                      ) : null}
-                      {canEditTs && bundleAutoDailyDisabled ? (
-                        <p className="text-amber-800 dark:text-amber-200">
-                          ลงเวลาอัตโนมัติปิดอยู่ — วันนี้จะไม่ขึ้น W จนกว่าจะเปิดสวิตช์ หรือกด Auto gen
-                        </p>
-                      ) : null}
-                      <p>
-                        พบ {sortedWaves.length} Wave สถานะเปิด · แสดงในตาราง {displayWaves.length} Wave
-                        {pos != null ? ` · ${scopedPoIdSet.size} PO ในชุดนี้` : ''}
-                        · ปิดงวด/แนบไฟล์รวมชุด PO Active ด้านบน
-                      </p>
-                      <p>
-                        แถวต่อพนักงาน — เฉพาะคนที่ช่วงมอบหมายทับเดือนนี้ ·{' '}
-                        <strong>รวมชม.</strong> = ชม.ทำงาน (W) · Standby (SB/M1/D1 ตามชม.ฝั่งจ่ายในใบงาน) · OT แยกคอลัมน์ — เซลล์ M1/D1 ไม่โชว์ชม. (คลิกดู) · สัมพันธ์สัญญา · หน้า Mob · รายวัน · วางบิล/payroll
-                      </p>
-                      {canEditTs && dedupedTableRows.length > 0 ? (
+                      {dedupedTableRows.length > 0 ? (
                         <div className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 space-y-2">
-                          <p className="text-xs font-medium text-foreground">
-                            ปิดงวดบางส่วน (Phase 1):{' '}
-                            {workerClosureLoading
-                              ? 'กำลังโหลดสถานะรายคน…'
-                              : workerMonthClosureSummaryText(workerClosureRows, dedupedTableRows.length)}
-                          </p>
-                          <div className="flex flex-wrap gap-2">
+                          {canEditTs ? (
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <p className="text-xs font-medium text-foreground">
+                                ปิดงวดบางส่วน (Phase 1):{' '}
+                                {workerClosureLoading
+                                  ? 'กำลังโหลดสถานะรายคน…'
+                                  : workerMonthClosureSummaryText(workerClosureRows, dedupedTableRows.length)}
+                              </p>
+                              <p className="text-[10px] text-muted-foreground">
+                                {payrollMonthCommitted ? (
+                                  <>
+                                    งวด payroll นี้ส่งจ่ายแล้ว — ปิดงวดจ่ายซ้ำไม่ได้ การเพิ่มวัน ลดวัน หรือแก้ OT ที่ตารางไปงวดถัดไป
+                                    {' · '}
+                                  </>
+                                ) : (
+                                  <>
+                                    กดปุ่มแล้วเลือกใน popup ว่าจะปิดงวดใคร / ส่งบิลใคร — คนที่ยังไม่เลือกมาทำภายหลังได้
+                                    {' · '}
+                                  </>
+                                )}
+                                <strong className="text-foreground">ปิดงวด</strong> = จ่ายค่าจ้าง ·{' '}
+                                <strong className="text-foreground">ส่งรอออกบิล</strong> = วางบิลลูกค้า คนละเส้นทาง
+                              </p>
+                            </div>
+                          ) : null}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap gap-2">
+                            {canEditTs ? (
+                            <>
                             <Button
                               type="button"
                               size="sm"
@@ -3415,22 +3276,43 @@ export default function WaveMonthTimesheetSummaryPage() {
                                 </Link>
                               </Button>
                             ) : null}
-                          </div>
-                          <p className="text-[10px] text-muted-foreground">
-                            {payrollMonthCommitted ? (
-                              <>
-                                งวด payroll นี้ส่งจ่ายแล้ว — ปิดงวดจ่ายซ้ำไม่ได้ การเพิ่มวัน ลดวัน หรือแก้ OT ที่ตารางไปงวดถัดไป
-                                {' · '}
-                              </>
-                            ) : (
-                              <>
-                                กดปุ่มแล้วเลือกใน popup ว่าจะปิดงวดใคร / ส่งบิลใคร — คนที่ยังไม่เลือกมาทำภายหลังได้
-                                {' · '}
-                              </>
+                            </>
+                            ) : null}
+                            </div>
+                            <div className="ml-auto flex flex-wrap justify-end gap-2">
+                            {displayToolbarSnapshots.map((snap) =>
+                              currentUser && isSystemAdmin(currentUser) && !snap.unlockHidden ? (
+                                <Button
+                                  key={snap.poId}
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 gap-1 border-destructive/40 text-destructive hover:bg-destructive/10"
+                                  disabled={snap.unlockDisabled}
+                                  onClick={() => poMonthPanelRef.current?.openUnlockDialog(snap.poId)}
+                                >
+                                  <Unlock className="h-3.5 w-3.5" />
+                                  ปลดล็อก (Admin)
+                                </Button>
+                              ) : null,
                             )}
-                            <strong className="text-foreground">ปิดงวด</strong> = จ่ายค่าจ้าง ·{' '}
-                            <strong className="text-foreground">ส่งรอออกบิล</strong> = วางบิลลูกค้า คนละเส้นทาง
-                          </p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-8 gap-1"
+                              disabled={gridPrintBusy}
+                              onClick={() => void handlePrintGridTable()}
+                            >
+                              {gridPrintBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Printer className="h-3.5 w-3.5" />
+                              )}
+                              พิมพ์ตาราง
+                            </Button>
+                            </div>
+                          </div>
                           {overdueDeferredClosures.length > 0 ? (
                             <Alert variant="destructive" className="py-2">
                               <AlertTitle className="text-sm">
@@ -3457,62 +3339,6 @@ export default function WaveMonthTimesheetSummaryPage() {
                       ) : null}
                     </CardDescription>
                   </div>
-                  <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
-                    {canEditTs && showAutoMasterSwitch ? (
-                      <div className="flex items-center gap-2 rounded-md border border-muted bg-background/90 px-2.5 py-1.5">
-                        <Switch
-                          id="wave-month-auto-daily-master"
-                          checked={!bundleAutoDailyDisabled}
-                          disabled={autoMasterSaving}
-                          onCheckedChange={(on) => void handleBundleAutoDailyToggle(on)}
-                          aria-label="เปิดหรือปิดการลงเวลารายวันอัตโนมัติ"
-                        />
-                        <Label
-                          htmlFor="wave-month-auto-daily-master"
-                          className="text-[10px] font-bold leading-tight cursor-pointer select-none max-w-[9.5rem]"
-                        >
-                          ลงเวลาอัตโนมัติ
-                          <span className="block font-normal text-muted-foreground font-mono text-[9px]">
-                            PO Active · Scheduler
-                          </span>
-                        </Label>
-                      </div>
-                    ) : null}
-                    {canEditTs ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-10 gap-1.5 border-dashed border-primary/25"
-                        disabled={autoGenBusy || poActiveAutoDailyEligibleIds.length === 0}
-                        onClick={() => void handleWaveMonthAutoGen()}
-                        title="เติม W/SB ที่ขาดในช่วงทำงานของคน ACTIVE — ไม่ทับแถวแก้มือ และไม่เติมช่วงรอ remob"
-                      >
-                        {autoGenBusy ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
-                        )}
-                        Auto gen
-                      </Button>
-                    ) : null}
-                    {dedupedTableRows.length > 0 ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-10 shrink-0 gap-2"
-                        disabled={gridPrintBusy}
-                        onClick={() => void handlePrintGridTable()}
-                      >
-                        {gridPrintBusy ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Printer className="h-4 w-4" />
-                        )}
-                        พิมพ์ตาราง
-                      </Button>
-                    ) : null}
-                  </div>
                 </div>
               </CardHeader>
               <CardContent className="p-0 overflow-x-auto">
@@ -3526,7 +3352,7 @@ export default function WaveMonthTimesheetSummaryPage() {
                   </p>
                 ) : (
                   <>
-                    <Table className="min-w-max text-xs [&_th]:h-auto [&_th]:min-h-0 [&_th]:py-1.5 [&_th]:px-1.5 [&_tbody_td]:py-1.5 [&_tbody_td]:align-middle">
+                    <Table className="min-w-max text-xs [&_th]:h-auto [&_th]:min-h-0 [&_th]:py-1 [&_th]:px-1 [&_tbody_td]:py-1.5 [&_tbody_td]:align-middle">
                       <TableHeader>
                         <TableRow className="bg-muted/50">
                           <TableHead className="sticky left-0 z-20 w-[11rem] min-w-[9.5rem] max-w-[13rem] bg-muted/95 font-bold shadow-[2px_0_4px_rgba(0,0,0,0.06)] px-2">
@@ -3597,7 +3423,7 @@ export default function WaveMonthTimesheetSummaryPage() {
                                 className="sticky left-0 z-10 bg-background shadow-[2px_0_4px_rgba(0,0,0,0.06)] max-w-[13rem] px-2 py-1.5"
                                 title={`${rw.name} · ${wave.waveCode?.trim() || wave.id}`}
                               >
-                                <div className="flex min-w-0 flex-col gap-0.5">
+                                <div className="flex min-w-0 flex-col">
                                   <span className="truncate text-xs font-medium leading-tight">{rw.name}</span>
                                   <span
                                     className="truncate text-[10px] leading-tight text-foreground/80"
@@ -3669,10 +3495,10 @@ export default function WaveMonthTimesheetSummaryPage() {
                                   canEditTs &&
                                   (tsLocked || retroOnlyPayrollMonth || rowClosed || editableGrid);
                                 return (
-                                  <TableCell key={d} className="px-0.5 text-center text-[11px] leading-none">
+                                  <TableCell key={d} className="px-0.5 py-1.5 text-center text-[11px] leading-none">
                                     {!ts && !inMobWindow ? (
                                       <span
-                                        className="inline-flex min-h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-sm py-0.5 text-[11px] font-medium text-muted-foreground/40"
+                                        className="inline-flex min-h-[1.2rem] min-w-[1.125rem] items-center justify-center rounded-sm py-0.5 text-[11px] font-medium text-muted-foreground/40"
                                         title="นอกช่วง mobilization ตามฟิลด์บนเอกสาร — ยังไม่มีบันทึกรายวันที่จับคู่ได้"
                                       >
                                         {' - '}
@@ -3742,7 +3568,7 @@ export default function WaveMonthTimesheetSummaryPage() {
                                           openCellEdit(wave, po, monthReview, rw, d, undefined, waveMobs)
                                         }
                                         className={cn(
-                                          'inline-flex min-h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-sm py-0.5 font-medium text-[11px] leading-none',
+                                          'inline-flex min-h-[1.2rem] min-w-[1.125rem] items-center justify-center rounded-sm py-0.5 font-medium text-[11px] leading-none',
                                           (retroOnlyPayrollMonth || rowClosed || editableGrid) &&
                                             canEditTs &&
                                             'cursor-pointer hover:bg-muted/60 text-muted-foreground/80',

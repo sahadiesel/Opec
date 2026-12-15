@@ -30,7 +30,7 @@ function statusBadgeVariant(status: WorkerMonthClosureStatus | undefined): 'defa
   }
 }
 
-/** สถานะปิดงวดรายคนใต้ชื่อ — ไม่มีติ๊กเลือกในตาราง (เลือกตอนกดปุ่มปิดงวด / ส่งรอออกบิล) */
+/** สถานะปิดงวดรายคนใต้ชื่อเมื่อไม่ใช่ «เปิด» — ปิดงวด / ส่งบิลเลือกจากปุ่มด้านบนตาราง */
 export function WorkerMonthClosureCell(props: {
   closure: WorkerMonthTimesheetClosure | undefined;
   canEdit: boolean;
@@ -49,6 +49,12 @@ export function WorkerMonthClosureCell(props: {
     busy,
   } = props;
   const status = closure?.status;
+  /**
+   * สถานะเริ่มต้น «เปิด» ไม่ต้องมีปุ่มใต้ชื่อ — ปิดงวด / ส่งบิลเลือกจากปุ่มด้านบนตาราง
+   * แสดงเฉพาะสถานะที่เปลี่ยนแล้ว (รอ timesheet, ปิดงวด, รอผู้จัดการ, อนุมัติ, ปฏิเสธ)
+   */
+  if (!status || status === 'open') return null;
+
   const locked = isWorkerMonthClosureGridLocked(status);
   const canReopen = canEdit && !!onReopenClosure && canReopenWorkerMonthClosureForEdit(status);
   const showMenu = canEdit && (!locked || canReopen || status === 'deferred');
