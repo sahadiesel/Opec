@@ -364,6 +364,9 @@ export function computeCurrentPanelDrugMobReady(
   }
 
   if (anyPositiveOnPanel) return false;
+  const latestOverallForGate = getLatestDrugTestRecord(tests);
+  if (latestOverallForGate?.conclusion === 'fail') return false;
+  if (latestOverallForGate?.prohibitedResults?.some((r) => r.pass === false)) return false;
   if (allStrictOk) return true;
   // ตรวจใหม่ Valid อย่างน้อยหนึ่งแถวที่จับคู่แผง → อนุญาต mob (ชุดรวมครอบคลุมแถวอื่นที่หมดอายุ/ยังไม่ครบ)
   if (anyValidOnPanel) return true;

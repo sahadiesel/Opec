@@ -8,10 +8,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useFirestore, useDoc, useMemoFirebase, useUser } from '@/firebase';
 import { doc, setDoc } from 'firebase/firestore';
-import { User, DrugTestPanelConfig, DrugTestPanelSubstance } from '@/lib/types';
-import { isSystemAdmin } from '@/lib/permissions';
+import { User, DrugTestPanelConfig, DrugTestPanelSubstance, SafetyProhibitedItem } from '@/lib/types';
+import { canEditSafetyPanelSubstances, canUseSafetyWork } from '@/lib/safety/access';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Plus, Trash2, FlaskConical, Save } from 'lucide-react';
+import { SafetyBackButton } from '@/components/safety/safety-back-button';
 import {
   DRUG_TEST_PANEL_DOC_PATH,
   DRUG_TEST_VALIDITY_DAYS,
@@ -27,6 +28,7 @@ export default function DrugTestPanelSettingsPage() {
   const { isUserLoading } = useUser();
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [rows, setRows] = useState<DrugTestPanelSubstance[]>([]);
+  const [prohibitedRows, setProhibitedRows] = useState<SafetyProhibitedItem[]>([]);
   const [validityDaysInput, setValidityDaysInput] = useState(String(DRUG_TEST_VALIDITY_DAYS));
   const [isSaving, setIsSaving] = useState(false);
 
@@ -54,9 +56,11 @@ export default function DrugTestPanelSettingsPage() {
       setRows([]);
     }
     setValidityDaysInput(String(resolveDrugTestValidityDays(panelDoc?.validityDays)));
+    setProhibitedRows(Array.isArray(panelDoc?.prohibitedItems) ? panelDoc.prohibitedItems : []);
   }, [panelDoc]);
 
-  const isAdmin = useMemo(() => isSystemAdmin(currentUser), [currentUser]);
+  const canOpen = useMemo(() => canUseSafetyWork(currentUser), [currentUser]);
+  const canEditSubstances = useMemo(() => canEditSafetyPanelSubstances(currentUser), [currentUser]);
 
   const addRow = () => {
     const id =
@@ -73,8 +77,11 @@ export default function DrugTestPanelSettingsPage() {
     const cleaned = rows
       .map((x) => ({ id: x.id, label: x.label.trim() }))
       .filter((x) => x.label.length > 0);
+    const prohibitedItems = prohibitedRows
+      .map((x) => ({ id: x.id, label: x.label.trim() }))
+      .filter((x) => x.label.length > 0);
     const validityDays = Number(validityDaysInput.trim());
-    if (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > DRUG_TEST_VALIDITY_DAYS_MAX) {
+    if (canEditSubstances && (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > DRUG_TEST_VALIDITY_DAYS_MAX)) {
       toast({
         variant: 'destructive',
         title: 'จำนวนวันไม่ถูกต้อง',
@@ -87,14 +94,15 @@ export default function DrugTestPanelSettingsPage() {
       await setDoc(
         doc(firestore, DRUG_TEST_PANEL_DOC_PATH[0], PANEL_DOC_ID),
         {
-          substances: cleaned,
-          validityDays,
+          substances: canEditSubstances ? cleaned : (panelDoc?.substances ?? cleaned),
+          prohibitedItems,
+          validityDays: canEditSubstances ? validityDays : resolveDrugTestValidityDays(panelDoc?.validityDays),
           updatedAt: Date.now(),
           updatedBy: currentUser.displayName || currentUser.email,
         } as DrugTestPanelConfig,
         { merge: true }
       );
-      toast({ title: 'บันทึกแล้ว', description: 'รายการสารและระยะหมดอายุผลตรวจถูกอัปเดต' });
+      toast({ title: 'บันทึกแล้ว', description: 'แผงงานเซฟตี้ถูกอัปเดต' });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'บันทึกไม่สำเร็จ';
       toast({ variant: 'destructive', title: 'Error', description: msg });
@@ -105,10 +113,10 @@ export default function DrugTestPanelSettingsPage() {
 
   if (isUserLoading || !currentUser) return null;
 
-  if (!isAdmin) {
+  if (!canOpen) {
     return (
       <AppShell user={currentUser} onLogout={() => {}}>
-        <div className="p-8 text-center text-muted-foreground">จำกัดเฉพาะผู้ดูแลระบบ</div>
+        <div className="p-8 text-center text-muted-foreground">หน้านี้ใช้ได้สำหรับงานเซฟตี้และผู้ดูแลระบบ</div>
       </AppShell>
     );
   }
@@ -117,12 +125,13 @@ export default function DrugTestPanelSettingsPage() {
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="max-w-3xl mx-auto space-y-6">
         <div>
+          <SafetyBackButton href="/safety" />
           <h1 className="text-2xl font-bold text-primary flex items-center gap-2">
             <FlaskConical className="h-7 w-7" />
-            ตั้งค่าแผงตรวจสารเสพติด
+            ตั้งแผงงานเซฟตี้
           </h1>
           <p className="text-muted-foreground mt-1">
-            กำหนดรายการสารที่ต้องตรวจและจำนวนวันก่อนผลตรวจหมดอายุ — หน้าบันทึกผลคนงานและเงื่อนไข mob ใช้ค่านี้
+            กำหนดรายการสารที่ต้องตรวจ ระยะหมดอายุผลตรวจ และรายการสิ่งของต้องห้ามก่อนขึ้นเรือ
           </p>
         </div>
 
@@ -148,20 +157,21 @@ export default function DrugTestPanelSettingsPage() {
                         <Label className="text-xs text-muted-foreground">ชื่อสาร #{idx + 1}</Label>
                         <Input
                           value={row.label}
+                          disabled={!canEditSubstances}
                           onChange={(e) =>
                             setRows((r) => r.map((x) => (x.id === row.id ? { ...x, label: e.target.value } : x)))
                           }
                           placeholder="เช่น Amphetamine, Cannabis, ฯลฯ"
                         />
                       </div>
-                      <Button type="button" variant="outline" size="icon" onClick={() => removeRow(row.id)} className="shrink-0">
+                      <Button type="button" variant="outline" size="icon" disabled={!canEditSubstances} onClick={() => removeRow(row.id)} className="shrink-0">
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     </div>
                   ))}
                 </div>
                 <div className="flex flex-wrap gap-2 pt-2">
-                  <Button type="button" variant="outline" onClick={addRow} className="gap-2">
+                  <Button type="button" variant="outline" onClick={addRow} disabled={!canEditSubstances} className="gap-2">
                     <Plus className="h-4 w-4" /> เพิ่มสาร
                   </Button>
                   <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
@@ -192,6 +202,7 @@ export default function DrugTestPanelSettingsPage() {
                 max={DRUG_TEST_VALIDITY_DAYS_MAX}
                 step={1}
                 value={validityDaysInput}
+                disabled={!canEditSubstances}
                 onChange={(e) => setValidityDaysInput(e.target.value)}
               />
             </div>
@@ -199,6 +210,63 @@ export default function DrugTestPanelSettingsPage() {
               {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
               บันทึกการตั้งค่า
             </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>รายการสิ่งของต้องห้าม</CardTitle>
+            <CardDescription>ใช้เป็นเช็คลิสตอนตรวจก่อนขึ้นเรือ เพิ่มหรือลบรายการได้</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-3">
+              {prohibitedRows.length === 0 && (
+                <p className="text-sm text-muted-foreground italic">ยังไม่มีรายการ — กดเพิ่มสิ่งของต้องห้าม</p>
+              )}
+              {prohibitedRows.map((row, idx) => (
+                <div key={row.id} className="flex gap-2 items-end">
+                  <div className="flex-1 space-y-1">
+                    <Label className="text-xs text-muted-foreground">รายการ #{idx + 1}</Label>
+                    <Input
+                      value={row.label}
+                      onChange={(e) =>
+                        setProhibitedRows((r) => r.map((x) => (x.id === row.id ? { ...x, label: e.target.value } : x)))
+                      }
+                      placeholder="เช่น มีด ไฟแช็ก แอลกอฮอล์"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={() => setProhibitedRows((r) => r.filter((x) => x.id !== row.id))}
+                    className="shrink-0"
+                  >
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="gap-2"
+                onClick={() => {
+                  const id =
+                    typeof crypto !== 'undefined' && crypto.randomUUID
+                      ? crypto.randomUUID()
+                      : `ban_${Date.now()}`;
+                  setProhibitedRows((r) => [...r, { id, label: '' }]);
+                }}
+              >
+                <Plus className="h-4 w-4" /> เพิ่มสิ่งของต้องห้าม
+              </Button>
+              <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                บันทึกการตั้งค่า
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>

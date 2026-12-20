@@ -125,6 +125,7 @@ import { isPoTimesheetScopeId, poTimesheetScopeId } from '@/lib/constants/timesh
 import { buildMobCycleDocId } from '@/lib/ops/mob-cycle-ids';
 import { isActiveWorkerForSelection } from '@/lib/hr/worker-active';
 import { isWorkerDispatchReady } from '@/lib/worker-readiness';
+import { workerEmploymentBlocksNewAssignment } from '@/lib/hr/employment-tenure';
 
 /** คีย์รวมใน dialog: poId + lineId — ใช้ U+001F หลีกเลี่ยงชนกับรหัส PO ที่มี "###" */
 const DIALOG_LINE_KEY_SEP = '\u001f';
@@ -493,6 +494,7 @@ function AssignmentsPageContent() {
     return (allWorkers || []).filter((w) => {
       if (!isActiveWorkerForSelection(w)) return false;
       if (!isWorkerDispatchReady(w)) return false;
+      if (workerEmploymentBlocksNewAssignment(w)) return false;
       if ((w.currentPositionId || '').trim() !== targetPositionIdForDialogLine) return false;
       const { hasOverlap } = checkWorkerAssignmentOverlap(assignments || [], w.id);
       return !hasOverlap;
@@ -632,6 +634,15 @@ function AssignmentsPageContent() {
     }
 
     // 2. Readiness Compliance Check
+    const employmentBlock = workerEmploymentBlocksNewAssignment(worker);
+    if (employmentBlock) {
+      toast({
+        variant: 'destructive',
+        title: 'ไม่สามารถมอบหมายได้',
+        description: employmentBlock,
+      });
+      return;
+    }
     if (!isWorkerDispatchReady(worker)) {
       const policyHint = worker.readinessManualHold
         ? 'ไม่พร้อมทำงาน (Not Ready to Work) — HR ปิดสถานะพร้อมทำงาน · เปิดสวิตช์ «พร้อมทำงาน» ที่แท็บข้อมูลส่วนตัว'

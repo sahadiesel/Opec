@@ -21,6 +21,7 @@ import {
   isExecutiveViewer,
   isHrManager,
   isOperationManager,
+  isOperationsOfficer,
   isPayrollOfficer,
   getPrimaryLegacyRole,
   isTimekeeper,
@@ -309,6 +310,19 @@ export function userMayAccessPath(user: User, profile: PermissionProfile | null,
 
   if (p.startsWith('/users') || p.startsWith('/system-admin')) {
     return false;
+  }
+
+  if (p === '/safety' || p.startsWith('/safety/')) {
+    if (p === '/safety/approvals' || p.startsWith('/safety/approvals/')) {
+      return isSystemAdmin(user) || isSimpleAdmin(user) || isHrManager(user) || isOperationManager(user);
+    }
+    return (
+      isSystemAdmin(user) ||
+      isSimpleAdmin(user) ||
+      isOperationsOfficer(user) ||
+      isOperationManager(user) ||
+      isHrManager(user)
+    );
   }
 
   /**

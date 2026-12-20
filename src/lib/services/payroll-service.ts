@@ -156,6 +156,7 @@ import {
   loadAssignmentsForTimesheets,
   loadWorkerTimesheetsForPayrollLine,
 } from '@/lib/payroll/filter-timesheets-for-worker-payroll';
+import { workerTimesheetDatePayable } from '@/lib/hr/employment-tenure';
 import {
   applyRemobWorkerPositionToTimesheetsForPayroll,
   ensureLaborCostEpochAfterMobFinish,
@@ -871,6 +872,13 @@ export class PayrollService {
      */
 
     const { workerById, posById } = await loadWorkersAndPositionsForPayroll(this.db, monthTimesheets);
+    timesheets = timesheets.filter((ts) => workerTimesheetDatePayable(workerById.get(ts.workerId), ts.date));
+    monthTimesheets = monthTimesheets.filter((ts) =>
+      workerTimesheetDatePayable(workerById.get(ts.workerId), ts.date),
+    );
+    if (timesheets.length === 0) {
+      throw new Error('ไม่พบใบงานที่ยังอยู่ในช่วงจ้างของลูกจ้างบริษัท — วันหลังสิ้นสุดการทำงานไม่ถูกนำมาคำนวณหรือจ่าย');
+    }
 
     const [workerGlobalLabor, lumpSumLabor, lumpSumWhtRate, officeOnshoreCtx] = await Promise.all([
       fetchWorkerGlobalLaborContextFromFirestore(this.db),
@@ -2798,7 +2806,11 @@ export class PayrollService {
       workerTs,
       workerById,
     );
-    const workerTsForCalc = remobApplied.timesheets;
+    const workerTsForCalc = snapshotBackfill
+      ? remobApplied.timesheets
+      : remobApplied.timesheets.filter((ts) =>
+          workerTimesheetDatePayable(workerById.get(workerId), ts.date),
+        );
     const assignmentById = remobApplied.assignmentById;
     if (!snapshotBackfill) {
       await Promise.all(

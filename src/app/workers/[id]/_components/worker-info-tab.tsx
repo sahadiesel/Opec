@@ -8,7 +8,6 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { CreditCard, HeartPulse, User, History, AlertTriangle, Wallet, Mail, CheckCircle2, Settings2, Save } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -20,14 +19,13 @@ import type { AssignedContractLaborQuote } from '@/lib/payroll/timesheet-labor-b
 import { deriveOtHourlyRatesFromDailyPackage } from '@/lib/commercial/package-hourly-rate';
 import { useActiveBankNameCatalog, useActiveSsoHospitalCatalog } from '@/hooks/use-hrm-name-catalogs';
 import { NameTitleSelect, NameTitleEnSelect, type EnNameTitle } from '@/components/hr/name-title-select';
-import { EmploymentTenureFields } from '@/components/hr/employment-tenure-fields';
-import type { EmploymentEndReason } from '@/lib/hr/employment-tenure';
+import {
+  WorkerEmploymentPanel,
+  type CloseEmploymentInput,
+  type NewEmploymentInput,
+} from '@/components/hr/worker-employment-panel';
 import { displayWorkerRegistryJobStatus, workerRegistryJobStatusBadgeProps } from '@/lib/ops/worker-effective-job-status';
 import { workerEmploymentContractStatus } from '@/lib/hr/worker-employment-contract-status';
-import {
-  LUMP_SUM_ENGAGEMENT_MID_CYCLE_HINT,
-  workerPayrollEngagementMidCycle,
-} from '@/lib/payroll/lump-sum-worker';
 
 interface WorkerInfoTabProps {
   worker: Worker;
@@ -57,6 +55,9 @@ interface WorkerInfoTabProps {
   onBeginEditSettings?: () => void;
   onCancelEditSettings?: () => void;
   onSaveSettings?: () => void;
+  onAddEmployment?: (input: NewEmploymentInput) => boolean;
+  onCloseEmployment?: (input: CloseEmploymentInput) => boolean;
+  onSetEmploymentReady?: (readyToWork: boolean) => void;
 }
 
 function numIn(v: number | undefined) {
@@ -96,14 +97,15 @@ export function WorkerInfoTab({
   onBeginEditSettings,
   onCancelEditSettings,
   onSaveSettings,
+  onAddEmployment,
+  onCloseEmployment,
+  onSetEmploymentReady,
 }: WorkerInfoTabProps) {
   const activeBankCatalog = useActiveBankNameCatalog();
   const activeHospitalCatalog = useActiveSsoHospitalCatalog();
 
   const displayJobStatus = displayWorkerRegistryJobStatus(worker, openMobilizations ?? undefined);
   const jobBadge = workerRegistryJobStatusBadgeProps(displayJobStatus);
-  const engagementMidCycle = workerPayrollEngagementMidCycle(worker, openMobilizations);
-
   const positionsSorted = useMemo(
     () => sortPositionsByDisplayName(allPositions ?? []),
     [allPositions]
@@ -119,11 +121,8 @@ export function WorkerInfoTab({
   const hospitalValue =
     (isEditingProfile ? editedWorker.socialSecurityHospital : worker.socialSecurityHospital) ?? '';
   const hospitalInCatalog = activeHospitalCatalog.some((h) => h.nameTh === hospitalValue);
-  const engagementKind = wEff.payrollEngagementKind === 'LUMP_SUM' ? 'LUMP_SUM' : 'COMPANY';
-  const isLumpSum = engagementKind === 'LUMP_SUM';
   const contractStatus = workerEmploymentContractStatus(wEff);
   const assignedNow = displayJobStatus === 'ASSIGNED' || displayJobStatus === 'ON_SITE';
-  const pastContractWhileWorking = contractStatus.pastEndDate && assignedNow;
   const contractReady = contractStatus.inContract;
   const onshoreEff = canViewLaborCost
     ? resolveWorkerLaborBaseRate(
@@ -279,7 +278,7 @@ export function WorkerInfoTab({
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 {contractStatus.beforeStart
                   ? 'ยังไม่ถึงวันเริ่มงานตามทะเบียน'
-                  : 'เลยช่วงสัญญา / สิ้นสุดการจ้างแล้ว — แก้วันที่ในกล่องตั้งค่าลูกจ้างด้านล่าง'}
+                  : 'เลยช่วงสัญญา / สิ้นสุดการจ้างแล้ว — ดูรายการจ้างงานด้านล่าง'}
               </p>
             )}
           </CardHeader>
@@ -603,7 +602,7 @@ export function WorkerInfoTab({
                   <Settings2 className="h-5 w-5" /> ตั้งค่าลูกจ้าง
                 </CardTitle>
                 <p className="text-xs text-amber-900/80 leading-snug">
-                  ประเภทจ้าง · วันเริ่ม–สิ้นสุด · สถานะจากสัญญา · ราคาที่ใช้คำนวณค่าจ้าง
+                  รายการจ้างงาน · ราคาที่ใช้คำนวณค่าจ้าง
                 </p>
               </div>
               {canEditWorker ? (
@@ -648,126 +647,15 @@ export function WorkerInfoTab({
             </div>
           </CardHeader>
           <CardContent className="pt-6 space-y-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2 rounded-md border border-amber-200/70 bg-background/80 p-3">
-                <Label className="font-bold">ประเภทลูกจ้าง</Label>
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <span
-                    className={cn(
-                      'text-xs font-semibold whitespace-nowrap',
-                      !isLumpSum ? 'text-primary' : 'text-muted-foreground',
-                    )}
-                  >
-                    ลูกจ้างบริษัท
-                  </span>
-                  <Switch
-                    checked={isLumpSum}
-                    disabled={settingsLocked}
-                    aria-label="ประเภทลูกจ้าง บริษัท หรือแบบเหมา"
-                    onCheckedChange={(on) => {
-                      setEditedWorker({
-                        ...editedWorker,
-                        payrollEngagementKind: on ? 'LUMP_SUM' : 'COMPANY',
-                      });
-                    }}
-                  />
-                  <span
-                    className={cn(
-                      'text-xs font-semibold whitespace-nowrap',
-                      isLumpSum ? 'text-amber-800' : 'text-muted-foreground',
-                    )}
-                  >
-                    ลูกจ้างแบบเหมา
-                  </span>
-                </div>
-                {engagementMidCycle ? (
-                  <p className="text-[11px] text-amber-800 leading-snug">{LUMP_SUM_ENGAGEMENT_MID_CYCLE_HINT}</p>
-                ) : (
-                  <p className="text-[11px] text-muted-foreground leading-snug">
-                    กด「แก้ไข」แล้วเปลี่ยนได้ · ตอนคำนวณสิ้นเดือนใช้ตารางตัวคูณและเงื่อนไขตามสัญญาที่ลูกจ้างทำงาน
-                    (เงินเดือน / แบบเหมาค่าแรง) · สลิปและใบหัก ณ ที่จ่ายตามประเภทที่เลือก
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-2 rounded-md border border-amber-200/70 bg-background/80 p-3">
-                <Label className="font-bold">สถานะพร้อมทำงาน (จากสัญญา)</Label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    className={cn(
-                      'text-[11px]',
-                      contractReady
-                        ? 'bg-green-700 hover:bg-green-700 text-white'
-                        : 'bg-amber-800 hover:bg-amber-800 text-white',
-                    )}
-                  >
-                    {contractReady ? 'พร้อมทำงาน' : 'ไม่พร้อมทำงาน'}
-                  </Badge>
-                  <span className="text-[11px] text-muted-foreground">
-                    {contractStatus.beforeStart
-                      ? 'ยังไม่ถึงวันเริ่มงาน'
-                      : contractStatus.pastEndDate
-                        ? 'เลยวันสิ้นสุดสัญญาแล้ว'
-                        : contractStatus.endYmd
-                          ? 'ยังอยู่ในช่วงเริ่ม–สิ้นสุด'
-                          : 'ยังไม่มีวันสิ้นสุด — ถือว่าอยู่ในสัญญา'}
-                  </span>
-                </div>
-                {pastContractWhileWorking ? (
-                  <p className="text-xs flex items-start gap-1.5 text-destructive bg-destructive/5 border border-destructive/20 rounded-md px-2 py-1.5">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>เลยกำหนดสัญญา</strong> แต่ยังถูกมอบหมายงานอยู่ — ให้ฝ่ายบุคคลแก้วันสิ้นสุด
-                      หรือ Unassign ออกจากงาน
-                    </span>
-                  </p>
-                ) : null}
-                {!contractStatus.startYmd ? (
-                  <p className="text-[11px] text-amber-900">ยังไม่ได้ระบุวันเริ่มงาน</p>
-                ) : null}
-                {isLumpSum && !contractStatus.endYmd ? (
-                  <p className="text-[11px] text-amber-900">ลูกจ้างแบบเหมาต้องระบุวันสิ้นสุดตามสัญญา</p>
-                ) : null}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label className="font-bold">วันเริ่มงาน / สิ้นสุดงาน</Label>
-              <EmploymentTenureFields
-                requireEndDate={isLumpSum}
-                endDateHint={
-                  isLumpSum
-                    ? 'ตามสัญญา — แก้ให้หมดก่อนหรือหลังกำหนดได้'
-                    : 'เมื่อสิ้นสุดงานระบุวันพร้อมเหตุผล (ลาออก / ให้ออก / ป่วย·อุบัติเหตุ)'
-                }
-                startDate={(isEditingSettings ? editedWorker.startDate : worker.startDate) || ''}
-                endDate={(isEditingSettings ? editedWorker.employmentEndDate : worker.employmentEndDate) || ''}
-                endReason={
-                  ((isEditingSettings ? editedWorker.employmentEndReason : worker.employmentEndReason) ||
-                    '') as EmploymentEndReason | ''
-                }
-                endReasonNote={
-                  (isEditingSettings ? editedWorker.employmentEndReasonNote : worker.employmentEndReasonNote) || ''
-                }
-                tenures={
-                  isEditingSettings
-                    ? editedWorker.employmentTenures ?? worker.employmentTenures
-                    : worker.employmentTenures
-                }
-                legacyStart={worker.startDate}
-                legacyEnd={worker.employmentEndDate}
-                disabled={settingsLocked}
-                onChange={(patch) =>
-                  setEditedWorker({
-                    ...editedWorker,
-                    startDate: patch.startDate,
-                    employmentEndDate: patch.endDate,
-                    employmentEndReason: patch.endReason,
-                    employmentEndReasonNote: patch.endReasonNote,
-                  })
-                }
-              />
-            </div>
+            <WorkerEmploymentPanel
+              worker={worker}
+              canEdit={canEditWorker}
+              saving={sectionSaving}
+              assignedNow={assignedNow}
+              onAdd={(input) => onAddEmployment?.(input) === true}
+              onCloseEmployment={(input) => onCloseEmployment?.(input) === true}
+              onSetReady={(ready) => onSetEmploymentReady?.(ready)}
+            />
 
             {canViewLaborCost ? (
               <div className="space-y-4 border-t border-amber-200/70 pt-4">

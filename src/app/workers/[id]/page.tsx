@@ -75,7 +75,15 @@ import {
 } from '@/lib/drug-test-panel';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import { effectiveWorkerJobStatus } from '@/lib/ops/worker-effective-job-status';
-import { commitEmploymentTenure, employmentEndReasonLabelTh } from '@/lib/hr/employment-tenure';
+import {
+  EMPLOYMENT_STILL_OPEN_MESSAGE,
+  employmentTenuresForWorker,
+  latestEmploymentStillOpen,
+  type EmploymentEndReason,
+  type EmploymentKind,
+  type EmploymentTenure,
+} from '@/lib/hr/employment-tenure';
+import type { CloseEmploymentInput, NewEmploymentInput } from '@/components/hr/worker-employment-panel';
 import { normalizeStaffDateYmd } from '@/lib/payroll/office-staff-date-ymd';
 import {
   normalHoursCountedAsWork,
@@ -452,12 +460,6 @@ function WorkerDetailContent({ id }: { id: string }) {
   ] as const;
 
   const WORKER_SETTINGS_KEYS = [
-    'payrollEngagementKind',
-    'startDate',
-    'employmentEndDate',
-    'employmentEndReason',
-    'employmentEndReasonNote',
-    'employmentTenures',
     'laborCostUsePositionDefault',
     'laborCostCustomOnshore',
     'laborCostCustomOffshore',
@@ -558,100 +560,6 @@ function WorkerDetailContent({ id }: { id: string }) {
       return;
     }
     if (!workerRef || !worker || !currentUser) return;
-    const beforeKind = worker.payrollEngagementKind === 'LUMP_SUM' ? 'LUMP_SUM' : 'COMPANY';
-    const editedKind = editedWorker.payrollEngagementKind;
-    const afterKind =
-      editedKind === 'LUMP_SUM' ? 'LUMP_SUM' : editedKind === 'COMPANY' ? 'COMPANY' : beforeKind;
-    const draftStart = normalizeStaffDateYmd(editedWorker.startDate ?? worker.startDate);
-    const draftEnd = normalizeStaffDateYmd(editedWorker.employmentEndDate ?? worker.employmentEndDate);
-    const draftEndReason = editedWorker.employmentEndReason ?? worker.employmentEndReason;
-    if (!draftStart) {
-      toast({
-        variant: 'destructive',
-        title: 'ข้อมูลไม่ครบ',
-        description: 'กรุณาระบุวันที่เริ่มงานในกล่องตั้งค่าลูกจ้าง',
-      });
-      return;
-    }
-    if (afterKind === 'LUMP_SUM' && !draftEnd) {
-      toast({
-        variant: 'destructive',
-        title: 'ข้อมูลไม่ครบ',
-        description: 'ลูกจ้างแบบเหมาต้องระบุวันสิ้นสุดงานตามสัญญา',
-      });
-      return;
-    }
-    if (draftEnd && !draftEndReason) {
-      toast({
-        variant: 'destructive',
-        title: 'ระบุเหตุผลสิ้นสุดงาน',
-        description: 'เมื่อมีวันสิ้นสุดงาน ให้เลือกเหตุผล เช่น ลาออก / ให้ออก / ป่วย·อุบัติเหตุ',
-      });
-      return;
-    }
-    const tenure = commitEmploymentTenure({
-      existingTenures: editedWorker.employmentTenures ?? worker.employmentTenures,
-      legacyStart: worker.startDate,
-      legacyEnd: worker.employmentEndDate,
-      startDate: editedWorker.startDate ?? worker.startDate,
-      endDate: editedWorker.employmentEndDate ?? worker.employmentEndDate,
-      endReason: editedWorker.employmentEndReason ?? worker.employmentEndReason,
-      endReasonNote: editedWorker.employmentEndReasonNote ?? worker.employmentEndReasonNote,
-      actor: {
-        uid: currentUser.id,
-        name: currentUser.displayName || currentUser.email || currentUser.id,
-      },
-      now: Date.now(),
-    });
-    if (!tenure.ok) {
-      toast({ variant: 'destructive', title: 'ช่วงการจ้างไม่ถูกต้อง', description: tenure.error });
-      return;
-    }
-    const tenurePatch: Partial<Worker> = {};
-    if (!tenure.skipped) {
-      const job = effectiveWorkerJobStatus(worker, workerMobilizations ?? []);
-      const endYmd = normalizeStaffDateYmd(tenure.employmentEndDate);
-      const todayYmd = thailandTodayYmd();
-      const pastContractEnd = Boolean(endYmd && endYmd < todayYmd);
-      if (pastContractEnd && (job === 'ASSIGNED' || job === 'ON_SITE')) {
-        toast({
-          variant: 'destructive',
-          title: 'เลยกำหนดสัญญาแล้วยังมอบหมายงานอยู่',
-          description: 'ต้อง Unassign ออกจากงานก่อน หรือขยายวันสิ้นสุดสัญญา แล้วค่อยบันทึก',
-        });
-        return;
-      }
-      tenurePatch.startDate = tenure.startDate;
-      tenurePatch.employmentEndDate = tenure.employmentEndDate;
-      tenurePatch.employmentEndReason = tenure.endReason;
-      tenurePatch.employmentEndReasonNote = tenure.endReasonNote;
-      tenurePatch.employmentTenures = tenure.tenures;
-      if (pastContractEnd) {
-        tenurePatch.readinessManualHold = true;
-        tenurePatch.readinessManualHoldReason =
-          tenure.endReason === 'RESIGNED'
-            ? 'RESIGNED'
-            : tenure.endReason === 'MEDICAL_UNABLE'
-              ? 'SICK'
-              : 'OTHER';
-        tenurePatch.readinessManualHoldReasonNote =
-          tenure.endReason === 'DISMISSED_DISCIPLINE' || tenure.endReason === 'MEDICAL_UNABLE'
-            ? employmentEndReasonLabelTh(tenure.endReason) || tenure.endReasonNote || ''
-            : tenure.endReasonNote || '';
-        tenurePatch.readinessManualHoldReasonAt = Date.now();
-        tenurePatch.readinessManualHoldReasonByUserId = currentUser.id;
-        if (worker.workerStatus === 'AVAILABLE' || worker.workerStatus === 'INACTIVE' || worker.workerStatus === 'ON_LEAVE') {
-          tenurePatch.workerStatus = 'INACTIVE';
-        }
-      } else {
-        tenurePatch.readinessManualHold = false;
-        tenurePatch.readinessManualHoldReason = deleteField() as unknown as Worker['readinessManualHoldReason'];
-        tenurePatch.readinessManualHoldReasonNote = deleteField() as unknown as string;
-        tenurePatch.readinessManualHoldReasonAt = deleteField() as unknown as number;
-        tenurePatch.readinessManualHoldReasonByUserId = deleteField() as unknown as string;
-        if (worker.workerStatus === 'INACTIVE') tenurePatch.workerStatus = 'AVAILABLE';
-      }
-    }
     const openAssignmentCount = (workerMobilizations ?? []).filter((a) => {
       const s = a.deploymentStatus;
       return s !== 'DEMOBILIZED' && s !== 'CLOSED';
@@ -661,13 +569,189 @@ function WorkerDetailContent({ id }: { id: string }) {
       after: editedWorker,
       openAssignmentCount,
     });
-    const settingsPatch = pickWorkerPatch(WORKER_SETTINGS_KEYS, tenurePatch);
+    const settingsPatch = pickWorkerPatch(WORKER_SETTINGS_KEYS);
     tenurePatchRef.current = settingsPatch;
     if (notice) {
       setRateEditNotice(notice);
       return;
     }
     persistWorkerMaster(settingsPatch, 'บันทึกตั้งค่าลูกจ้างแล้ว');
+  };
+
+  const employmentActor = () => ({
+    uid: currentUser?.id || '',
+    name: currentUser?.displayName || currentUser?.email || currentUser?.id || '—',
+  });
+
+  const snapshotFromTenures = (
+    tenures: EmploymentTenure[],
+    assignedNow: boolean,
+  ): Partial<Worker> => {
+    const latest = tenures[tenures.length - 1];
+    const kind: EmploymentKind = latest?.payrollEngagementKind === 'LUMP_SUM' ? 'LUMP_SUM' : 'COMPANY';
+    const endYmd = normalizeStaffDateYmd(latest?.endDate);
+    const todayYmd = thailandTodayYmd();
+    const pastEnd = Boolean(endYmd && endYmd < todayYmd);
+    const ready = latest?.readyToWork !== false && !pastEnd;
+    const patch: Partial<Worker> = {
+      employmentTenures: tenures,
+      startDate: latest?.startDate || '',
+      employmentEndDate: latest?.endDate || '',
+      employmentEndReason: latest?.endReason || '',
+      employmentEndReasonNote: latest?.endReasonNote || '',
+      payrollEngagementKind: kind,
+    };
+    if (!ready) {
+      patch.readinessManualHold = true;
+      patch.readinessManualHoldReason = latest?.endReason === 'RESIGNED' ? 'RESIGNED' : 'OTHER';
+      patch.readinessManualHoldReasonNote = pastEnd ? 'หมดสัญญาหรือสิ้นสุดการทำงาน' : 'ไม่พร้อมทำงาน';
+      patch.readinessManualHoldReasonAt = Date.now();
+      patch.readinessManualHoldReasonByUserId = currentUser?.id || '';
+      if (
+        pastEnd &&
+        !assignedNow &&
+        (worker?.workerStatus === 'AVAILABLE' || worker?.workerStatus === 'INACTIVE' || worker?.workerStatus === 'ON_LEAVE')
+      ) {
+        patch.workerStatus = 'INACTIVE';
+      }
+    } else {
+      patch.readinessManualHold = false;
+      patch.readinessManualHoldReason = deleteField() as unknown as Worker['readinessManualHoldReason'];
+      patch.readinessManualHoldReasonNote = deleteField() as unknown as string;
+      patch.readinessManualHoldReasonAt = deleteField() as unknown as number;
+      patch.readinessManualHoldReasonByUserId = deleteField() as unknown as string;
+      if (worker?.workerStatus === 'INACTIVE') patch.workerStatus = 'AVAILABLE';
+    }
+    return patch;
+  };
+
+  const workerAssignedNow = () => {
+    const job = worker ? effectiveWorkerJobStatus(worker, workerMobilizations ?? []) : null;
+    return job === 'ASSIGNED' || job === 'ON_SITE';
+  };
+
+  const handleAddEmployment = (input: NewEmploymentInput): boolean => {
+    if (!canEditWorker || !worker || !currentUser) return false;
+    if (latestEmploymentStillOpen(worker)) {
+      toast({
+        variant: 'destructive',
+        title: 'ยังเพิ่มการจ้างงานไม่ได้',
+        description: EMPLOYMENT_STILL_OPEN_MESSAGE,
+      });
+      return false;
+    }
+    const startDate = normalizeStaffDateYmd(input.startDate);
+    const endDate = normalizeStaffDateYmd(input.endDate);
+    if (!startDate) {
+      toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'กรุณาระบุวันเริ่มงาน' });
+      return false;
+    }
+    if (input.kind === 'LUMP_SUM' && !endDate) {
+      toast({
+        variant: 'destructive',
+        title: 'ข้อมูลไม่ครบ',
+        description: 'ลูกจ้างเหมาต้องระบุวันเริ่มงานและวันสิ้นสุดงานตามสัญญา',
+      });
+      return false;
+    }
+    if (endDate && endDate < startDate) {
+      toast({
+        variant: 'destructive',
+        title: 'วันที่ไม่ถูกต้อง',
+        description: 'วันสิ้นสุดงานต้องไม่ก่อนวันเริ่มงาน',
+      });
+      return false;
+    }
+    const prior = employmentTenuresForWorker(worker);
+    const previousEnd = normalizeStaffDateYmd(prior[prior.length - 1]?.endDate);
+    if (previousEnd && startDate <= previousEnd) {
+      toast({
+        variant: 'destructive',
+        title: 'วันเริ่มงานไม่ถูกต้อง',
+        description: 'วันเริ่มรอบใหม่ต้องอยู่หลังวันสิ้นสุดของสัญญาเดิม',
+      });
+      return false;
+    }
+    const actor = employmentActor();
+    const next: EmploymentTenure = {
+      id: `tenure-${Date.now()}`,
+      startDate,
+      payrollEngagementKind: input.kind,
+      readyToWork: input.readyToWork,
+      recordedByUid: actor.uid,
+      recordedByName: actor.name,
+      recordedAt: Date.now(),
+      ...(input.kind === 'LUMP_SUM' && endDate
+        ? { endDate, endReason: 'CONTRACT_ENDED' as EmploymentEndReason }
+        : {}),
+    };
+    persistWorkerMaster(snapshotFromTenures([...prior, next], workerAssignedNow()), 'บันทึกการจ้างงานแล้ว');
+    return true;
+  };
+
+  const handleCloseEmployment = (input: CloseEmploymentInput): boolean => {
+    if (!canEditWorker || !worker || !currentUser) return false;
+    const prior = employmentTenuresForWorker(worker);
+    const latest = prior[prior.length - 1];
+    if (!latest || latest.payrollEngagementKind === 'LUMP_SUM') {
+      toast({
+        variant: 'destructive',
+        title: 'สิ้นสุดการทำงานไม่ได้',
+        description: 'วันสิ้นสุดของลูกจ้างเหมาถูกกำหนดไว้ตอนเพิ่มการจ้างงาน',
+      });
+      return false;
+    }
+    const endDate = normalizeStaffDateYmd(input.endDate);
+    if (!endDate) {
+      toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'กรุณาระบุวันสิ้นสุดการทำงาน' });
+      return false;
+    }
+    if (endDate < latest.startDate) {
+      toast({
+        variant: 'destructive',
+        title: 'วันที่ไม่ถูกต้อง',
+        description: 'วันสิ้นสุดการทำงานต้องไม่ก่อนวันเริ่มงาน',
+      });
+      return false;
+    }
+    if (input.endReason === 'OTHER' && !input.endReasonNote.trim()) {
+      toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'กรุณาระบุรายละเอียดเหตุผล เมื่อเลือก อื่นๆ' });
+      return false;
+    }
+    const actor = employmentActor();
+    const closed: EmploymentTenure = {
+      ...latest,
+      endDate,
+      endReason: input.endReason,
+      endReasonNote: input.endReasonNote.trim() || undefined,
+      recordedByUid: actor.uid,
+      recordedByName: actor.name,
+      recordedAt: Date.now(),
+    };
+    persistWorkerMaster(
+      snapshotFromTenures([...prior.slice(0, -1), closed], workerAssignedNow()),
+      'บันทึกวันสิ้นสุดการทำงานแล้ว',
+    );
+    return true;
+  };
+
+  const handleSetEmploymentReady = (readyToWork: boolean) => {
+    if (!canEditWorker || !worker || !currentUser) return;
+    const prior = employmentTenuresForWorker(worker);
+    const latest = prior[prior.length - 1];
+    if (!latest) return;
+    const actor = employmentActor();
+    const updated: EmploymentTenure = {
+      ...latest,
+      readyToWork,
+      recordedByUid: actor.uid,
+      recordedByName: actor.name,
+      recordedAt: Date.now(),
+    };
+    persistWorkerMaster(
+      snapshotFromTenures([...prior.slice(0, -1), updated], workerAssignedNow()),
+      readyToWork ? 'ตั้งเป็นพร้อมทำงานแล้ว' : 'ตั้งเป็นไม่พร้อมทำงานแล้ว',
+    );
   };
 
   // --- Business logic: readiness calculation (unchanged) ---
@@ -1016,6 +1100,9 @@ function WorkerDetailContent({ id }: { id: string }) {
               onBeginEditSettings={() => beginEditSection('settings')}
               onCancelEditSettings={cancelEditSection}
               onSaveSettings={handleSaveSettings}
+              onAddEmployment={handleAddEmployment}
+              onCloseEmployment={handleCloseEmployment}
+              onSetEmploymentReady={handleSetEmploymentReady}
             />
           </TabsContent>
 
@@ -1065,10 +1152,12 @@ function WorkerDetailContent({ id }: { id: string }) {
           <TabsContent value="drug" className="mt-6">
             <WorkerDrugTab
               workerId={id}
+              workerName={worker ? `${worker.firstName || ''} ${worker.lastName || ''}`.trim() : ''}
               firestore={firestore}
               drugTests={drugTests}
               drugTestsQuery={drugTestsQuery as any}
               panelSubstances={panelSubstances}
+              prohibitedItems={drugPanelConfig?.prohibitedItems ?? []}
               validityDays={drugValidityDays}
               canEdit={canMutateWorkerRecords}
               currentUser={currentUser}

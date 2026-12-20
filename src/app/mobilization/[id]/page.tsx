@@ -1910,7 +1910,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                         <TableRow>
                           <TableCell>{getChecklistIcon(drugTestChecklistStatus)}</TableCell>
                           <TableCell className="font-medium text-sm">
-                            ผลตรวจสารเสพติด (Drug test)
+                            ตรวจความพร้อม สารเสพติดและอื่นๆ ก่อนเดินทาง
                             <span className="block text-[10px] font-normal text-muted-foreground">
                               ผลตรวจใหม่ต้อง NEGATIVE และยังไม่ถึงวันหมดอายุ ({drugValidityDays} วันนับจากวันตรวจ) — ตรวจซ้ำผ่านแล้วสามารถ mob ได้
                             </span>
@@ -1925,8 +1925,8 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                   : drugTestChecklistStatus}
                           </TableCell>
                           <TableCell className="text-right p-2">
-                            <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดทะเบียน — สารเสพติด">
-                              <Link href={workerManageHref('drug')}>
+                            <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดหน้าตรวจความพร้อมก่อนเดินทาง">
+                              <Link href={`/safety/boarding?assignment=${assignment.id}`}>
                                 <ChevronRight className="h-4 w-4" />
                               </Link>
                             </Button>

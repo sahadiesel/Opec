@@ -55,10 +55,12 @@ import type {
 
 interface WorkerDrugTabProps {
   workerId: string;
+  workerName?: string;
   firestore: Firestore | null;
   drugTests: WorkerDrugTest[] | null;
   drugTestsQuery: CollectionReference | null;
   panelSubstances: DrugTestPanelSubstance[];
+  prohibitedItems?: Array<{ id: string; label: string }>;
   /** จำนวนวันก่อนหมดอายุจากตั้งค่าระบบ — วันตรวจ + จำนวนนี้ = วันหมดอายุ */
   validityDays?: number;
   canEdit?: boolean;
@@ -94,10 +96,12 @@ function parseOptionalNumber(raw: string): number | null {
 
 export function WorkerDrugTab({
   workerId,
+  workerName = '',
   firestore,
   drugTests,
   drugTestsQuery,
   panelSubstances,
+  prohibitedItems = [],
   validityDays = DRUG_TEST_VALIDITY_DAYS,
   canEdit = false,
   currentUser = null,
@@ -120,6 +124,7 @@ export function WorkerDrugTab({
   const [alcohol, setAlcohol] = useState('');
   const [conclusion, setConclusion] = useState<DrugTestScreeningConclusion | ''>('');
   const [note, setNote] = useState('');
+  const [itemPass, setItemPass] = useState<Record<string, boolean>>({});
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [pendingPreviewUrls, setPendingPreviewUrls] = useState<string[]>([]);
   const [existingAttachments, setExistingAttachments] = useState<WaveMonthTimesheetPhotoAttachment[]>([]);
@@ -178,6 +183,7 @@ export function WorkerDrugTab({
     setAlcohol('');
     setConclusion('');
     setNote('');
+    setItemPass({});
     setExistingAttachments([]);
     setRemovedAttachmentIds(new Set());
     setRecordMeta(null);
@@ -211,6 +217,9 @@ export function WorkerDrugTab({
     setAlcohol(row.alcoholMgPercent != null && Number.isFinite(row.alcoholMgPercent) ? String(row.alcoholMgPercent) : '');
     setConclusion(row.conclusion === 'pass' || row.conclusion === 'fail' ? row.conclusion : '');
     setNote(row.note || '');
+    const nextPass: Record<string, boolean> = {};
+    for (const item of row.prohibitedResults ?? []) nextPass[item.itemId] = item.pass;
+    setItemPass(nextPass);
     setExistingAttachments(listWorkerDrugTestAttachments(row));
     setRemovedAttachmentIds(new Set());
     const at = row.recordedAt || row.createdAt;
@@ -333,6 +342,10 @@ export function WorkerDrugTab({
     const sys = parseOptionalNumber(bpSys);
     const dia = parseOptionalNumber(bpDia);
     const alc = parseOptionalNumber(alcohol);
+    if (!editingDrugId && keptExistingAttachments.length + pendingFiles.length === 0) {
+      toast({ variant: 'destructive', title: 'ยังไม่มีรูป', description: 'แนบรูปการตรวจอย่างน้อย 1 รูป' });
+      return;
+    }
     if (temp == null || sys == null || dia == null || alc == null) {
       toast({
         variant: 'destructive',
@@ -375,9 +388,16 @@ export function WorkerDrugTab({
         bloodPressureSystolic: sys,
         bloodPressureDiastolic: dia,
         alcoholMgPercent: alc,
-        conclusion,
         note: note.trim(),
         attachments,
+        workerId,
+        workerName: workerName.trim(),
+        prohibitedResults: prohibitedItems.map((item) => ({
+          itemId: item.id,
+          label: item.label,
+          pass: itemPass[item.id] !== false,
+        })),
+        conclusion: prohibitedItems.some((item) => itemPass[item.id] === false) ? 'fail' : conclusion,
       };
 
       if (attachments[0]) {
@@ -500,6 +520,12 @@ export function WorkerDrugTab({
                       <div>อุณหภูมิ {row.bodyTemperatureC != null ? `${row.bodyTemperatureC} °C` : '—'}</div>
                       <div>ความดัน {formatDrugTestBloodPressure(row)}</div>
                       <div>แอลกอฮอล์ {row.alcoholMgPercent != null ? `${row.alcoholMgPercent} mg%` : '—'}</div>
+                      {(row.prohibitedResults ?? []).length > 0 ? (
+                        <div>
+                          สิ่งของต้องห้าม{' '}
+                          {row.prohibitedResults!.every((r) => r.pass) ? 'ไม่พบ' : 'พบรายการไม่ผ่าน'}
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       {row.conclusion === 'pass' ? (
@@ -536,7 +562,7 @@ export function WorkerDrugTab({
                     <TableCell className="text-center">
                       {thumbs.length ? (
                         <div className="inline-flex flex-wrap justify-center gap-1 max-w-[10rem]">
-                          {thumbs.slice(0, 5).map((att) => (
+                          {thumbs.slice(0, 6).map((att) => (
                             <WorkerCredentialAttachmentThumb key={att.id} attachment={att} />
                           ))}
                         </div>
@@ -702,6 +728,24 @@ export function WorkerDrugTab({
                   })}
                 </div>
               </div>
+
+              {prohibitedItems.length > 0 ? (
+                <div className="space-y-2">
+                  <Label>สิ่งของต้องห้าม — ติ๊กเมื่อไม่พบ</Label>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                    {prohibitedItems.map((item) => (
+                      <label key={item.id} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={itemPass[item.id] !== false}
+                          disabled={formReadOnly}
+                          onCheckedChange={(v) => setItemPass((prev) => ({ ...prev, [item.id]: v === true }))}
+                        />
+                        {item.label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
 
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="space-y-2">

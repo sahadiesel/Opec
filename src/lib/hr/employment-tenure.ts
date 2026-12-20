@@ -5,10 +5,17 @@ export const EMPLOYMENT_END_REASONS = [
   { code: 'RESIGNED', labelTh: 'ลาออก' },
   { code: 'DISMISSED_DISCIPLINE', labelTh: 'ให้ออก' },
   { code: 'MEDICAL_UNABLE', labelTh: 'ป่วย/อุบัติเหตุไม่สามารถทำงานได้' },
+  { code: 'CONTRACT_ENDED', labelTh: 'สิ้นสุดตามสัญญา' },
   { code: 'OTHER', labelTh: 'อื่นๆ' },
 ] as const;
 
+export const COMPANY_EMPLOYMENT_END_REASONS = EMPLOYMENT_END_REASONS.filter(
+  (o) => o.code !== 'CONTRACT_ENDED',
+);
+
 export type EmploymentEndReason = (typeof EMPLOYMENT_END_REASONS)[number]['code'];
+
+export type EmploymentKind = 'COMPANY' | 'LUMP_SUM';
 
 /** หนึ่งรอบเริ่มงาน–สิ้นสุดงาน เก็บไว้ไม่ให้รอบถัดไปเขียนทับ */
 export interface EmploymentTenure {
@@ -17,6 +24,10 @@ export interface EmploymentTenure {
   endDate?: string;
   endReason?: EmploymentEndReason;
   endReasonNote?: string;
+  /** ประเภทของรอบนี้ — ลูกจ้างบริษัท หรือลูกจ้างเหมา */
+  payrollEngagementKind?: EmploymentKind;
+  /** พร้อมทำงาน / ไม่พร้อมทำงาน ของรอบนี้ */
+  readyToWork?: boolean;
   recordedByUid: string;
   recordedByName: string;
   recordedAt: number;
@@ -27,6 +38,7 @@ export function isEmploymentEndReason(v: unknown): v is EmploymentEndReason {
     v === 'RESIGNED' ||
     v === 'DISMISSED_DISCIPLINE' ||
     v === 'MEDICAL_UNABLE' ||
+    v === 'CONTRACT_ENDED' ||
     v === 'OTHER'
   );
 }
@@ -275,4 +287,100 @@ export function officeStatusForEmploymentTenure(
   if (endDate >= todayYmd) return 'ACTIVE';
   if (endReason === 'RESIGNED') return 'RESIGNED';
   return 'INACTIVE';
+}
+
+export function employmentKindLabelTh(kind: EmploymentKind | string | undefined | null): string {
+  return kind === 'LUMP_SUM' ? 'ลูกจ้างเหมา' : 'ลูกจ้างบริษัท';
+}
+
+export function employmentTenuresForWorker(worker: {
+  startDate?: unknown;
+  employmentEndDate?: unknown;
+  employmentEndReason?: EmploymentEndReason | '' | null;
+  employmentEndReasonNote?: string | null;
+  employmentTenures?: EmploymentTenure[] | null;
+  payrollEngagementKind?: EmploymentKind | null;
+  readinessManualHold?: boolean;
+}): EmploymentTenure[] {
+  const seeded = seedEmploymentTenures(worker.employmentTenures, worker.startDate, worker.employmentEndDate);
+  return seeded.map((row, index) => {
+    const isLatest = index === seeded.length - 1;
+    return {
+      ...row,
+      endReason: row.endReason || (isLatest && worker.employmentEndReason ? worker.employmentEndReason : undefined),
+      endReasonNote: row.endReasonNote || (isLatest ? worker.employmentEndReasonNote || undefined : undefined),
+      payrollEngagementKind:
+        row.payrollEngagementKind === 'LUMP_SUM' || row.payrollEngagementKind === 'COMPANY'
+          ? row.payrollEngagementKind
+          : isLatest
+            ? worker.payrollEngagementKind === 'LUMP_SUM'
+              ? 'LUMP_SUM'
+              : 'COMPANY'
+            : undefined,
+      readyToWork:
+        typeof row.readyToWork === 'boolean'
+          ? row.readyToWork
+          : isLatest
+            ? worker.readinessManualHold !== true
+            : undefined,
+    };
+  });
+}
+
+/** รอบล่าสุดยังไม่หมดสัญญา — วันสิ้นสุดเองยังนับว่าอยู่ในสัญญา */
+export function latestEmploymentStillOpen(
+  worker: Parameters<typeof employmentTenuresForWorker>[0],
+  todayYmd = thailandTodayYmd(),
+): boolean {
+  const rows = employmentTenuresForWorker(worker);
+  const latest = rows[rows.length - 1];
+  if (!latest) return false;
+  const end = ymd(latest.endDate);
+  if (!end) return true;
+  return end >= todayYmd;
+}
+
+export const EMPLOYMENT_STILL_OPEN_MESSAGE =
+  'ลูกจ้างยังอยู่ในสัญญาเดิมยังสร้างใหม่ไม่ได้ ลูกจ้างรายนี้ต้องหมดสัญญาก่อน';
+
+export function workerEmploymentBlocksNewAssignment(
+  worker: Parameters<typeof employmentTenuresForWorker>[0],
+  todayYmd = thailandTodayYmd(),
+): string | null {
+  const rows = employmentTenuresForWorker(worker);
+  const latest = rows[rows.length - 1];
+  if (!latest) return null;
+  const start = ymd(latest.startDate);
+  if (start && start > todayYmd) return 'ยังไม่ถึงวันเริ่มงานตามการจ้าง';
+  const end = ymd(latest.endDate);
+  if (end && end < todayYmd) return 'ลูกจ้างหมดสัญญาแล้ว ไม่สามารถมอบหมายงานใหม่ได้';
+  if (latest.readyToWork === false) return 'ลูกจ้างไม่พร้อมทำงานตามการจ้างรอบล่าสุด';
+  return null;
+}
+
+/**
+ * วันลงเวลาที่ยังคำนวณและจ่ายได้
+ * ลูกจ้างบริษัท: เฉพาะวันในช่วงเริ่ม–สิ้นสุด
+ * ลูกจ้างเหมา: หลังวันสิ้นสุดสัญญายังจ่ายได้จนกว่างานและค่าแรงจะปิด
+ */
+export function workerTimesheetDatePayable(
+  worker: Parameters<typeof employmentTenuresForWorker>[0] | null | undefined,
+  dateYmd: string,
+): boolean {
+  if (!worker) return true;
+  const day = ymd(dateYmd);
+  if (!day) return true;
+  const rows = employmentTenuresForWorker(worker);
+  if (rows.length === 0) return true;
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const start = ymd(row.startDate);
+    const end = ymd(row.endDate);
+    if (!start || day < start) continue;
+    if (!end || day <= end) return true;
+    const kind = row.payrollEngagementKind === 'LUMP_SUM' ? 'LUMP_SUM' : 'COMPANY';
+    const nextStart = ymd(rows[i + 1]?.startDate);
+    if (kind === 'LUMP_SUM' && (!nextStart || day < nextStart)) return true;
+  }
+  return false;
 }

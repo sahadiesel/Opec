@@ -48,6 +48,8 @@ import { canSeeHrPillarUi } from '@/lib/permissions';
 import { getEffectiveAccessLevel, isOperationsOfficer, isPayrollOfficer, isSystemAdmin } from '@/lib/permission-core';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PayrollScopeTag } from '@/components/hr/payroll-scope-tag';
+import { employmentCycleHasEnded } from '@/lib/hr/registry-operable';
+import { employmentTenuresForWorker } from '@/lib/hr/employment-tenure';
 
 export default function HRDashboardPage() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -211,6 +213,28 @@ export default function HRDashboardPage() {
           status: 'PENDING',
           link: `/workers/${w.id}?tab=info`,
           priority: 'medium',
+          icon: AlertTriangle,
+        });
+      });
+
+    // 5c. ลูกจ้างเหมาหมดสัญญา แต่ยังมอบหมายหรือลงทำงาน — ยังลงเวลาได้จนกว่า demob และจ่ายค่าแรง
+    (workers || [])
+      .filter((w) => {
+        if (!employmentCycleHasEnded(w)) return false;
+        if (w.workerStatus !== 'ASSIGNED' && w.workerStatus !== 'ON_SITE') return false;
+        const latest = employmentTenuresForWorker(w).at(-1);
+        const kind = latest?.payrollEngagementKind || w.payrollEngagementKind;
+        return kind === 'LUMP_SUM';
+      })
+      .forEach((w) => {
+        tasks.push({
+          id: `worker-contract-ended-${w.id}`,
+          type: 'Contract Ended',
+          label: `${w.firstName} ${w.lastName}`,
+          sub: 'ลูกจ้างหมดสัญญา แต่ยังลงเวลาได้จนกว่าจะจบงาน demob และจ่ายค่าแรงเสร็จสิ้น',
+          status: 'WARNING',
+          link: `/workers/${w.id}?tab=info`,
+          priority: 'high',
           icon: AlertTriangle,
         });
       });

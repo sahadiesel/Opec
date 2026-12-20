@@ -80,6 +80,7 @@ import {
   canManageEquipmentRentalContracts,
 } from '@/lib/permissions';
 import { isSystemAdmin, isExecutiveViewer } from '@/lib/permission-core';
+import { canApproveSafetyIncident, canUseSafetyWork } from '@/lib/safety/access';
 import { isSimpleAccounting, isSimpleAdmin, isSimpleInternalEligible } from '@/lib/simple-tier-model';
 import { UI_LABELS } from '@/lib/constants/labels';
 import { HR_NAV_SUBSECTIONS } from '@/lib/navigation/hr-nav-items';
@@ -339,6 +340,11 @@ const navGroups: NavGroup[] = [
       },
       { key: 'assignments', title: UI_LABELS.ASSIGNMENTS, href: '/assignments', icon: UserPlus },
       { key: 'mobilization', title: UI_LABELS.MOBILIZATION, href: '/mobilization', icon: Truck },
+      { key: 'mobilization', title: 'แดชบอร์ดเซฟตี้', href: '/safety', icon: ShieldAlert },
+      { key: 'mobilization', title: 'ตรวจก่อนขึ้นเรือ', href: '/safety/boarding', icon: HardHat },
+      { key: 'mobilization', title: 'รายงานอุบัติเหตุ', href: '/safety/incidents', icon: ShieldAlert },
+      { key: 'mobilization', title: 'อนุมัติอุบัติเหตุ', href: '/safety/approvals', icon: ShieldCheck },
+      { key: 'mobilization', title: 'ตั้งแผงงานเซฟตี้', href: '/safety/panel', icon: FlaskConical },
       { key: 'vendors', title: UI_LABELS.VENDORS, href: '/vendors', icon: Store },
       {
         key: 'store_inventory',
@@ -389,7 +395,7 @@ const navGroups: NavGroup[] = [
       { key: 'system_admin', title: 'ตรวจสอบความปลอดภัย (Security)', href: '/system-admin/security-check', icon: ShieldAlert },
       { key: 'document_numbering', title: 'เลขที่เอกสาร (Numbering)', href: '/system-admin/numbering', icon: Hash },
       { key: 'system_admin', title: 'หัวเอกสารบริษัท (Document Header)', href: '/system-admin/document-profile', icon: Building2 },
-      { key: 'system_admin', title: 'ตั้งค่าแผงตรวจสารเสพติด', href: '/system-admin/drug-test-panel', icon: FlaskConical },
+      { key: 'system_admin', title: 'ตั้งแผงงานเซฟตี้', href: '/system-admin/drug-test-panel', icon: FlaskConical },
       { key: 'audit_logs', title: 'ประวัติกิจกรรม (Audit Logs)', href: '/system-admin/audit-logs', icon: History },
       {
         key: 'system_admin',
@@ -895,6 +901,10 @@ export function SidebarNav({
           const visibleItems = group.items.filter((item) => {
             if (fullMenuAccess) return true;
             const basePath = item.href.split('?')[0];
+            if (basePath === '/safety' || basePath.startsWith('/safety/')) {
+              if (basePath === '/safety/approvals') return canApproveSafetyIncident(user);
+              return canUseSafetyWork(user);
+            }
             if (isPayrollOfficer(user) && OPS_WAREHOUSE_SUB_PATHS.some((p) => p === basePath)) {
               return false;
             }

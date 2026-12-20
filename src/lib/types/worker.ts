@@ -38,6 +38,8 @@ export interface DrugTestPanelConfig {
   substances: DrugTestPanelSubstance[];
   /** จำนวนวันนับจากวันตรวจจนถึงวันหมดอายุ — ตรวจวันที่ 1 ตั้ง 3 วัน = หมดอายุวันที่ 4 */
   validityDays?: number;
+  /** รายการสิ่งของต้องห้ามก่อนขึ้นเรือ — ตั้งที่แผงงานเซฟตี้ */
+  prohibitedItems?: Array<{ id: string; label: string }>;
   updatedAt: number;
   updatedBy?: string;
 }
@@ -343,8 +345,17 @@ export interface WorkerDrugTest {
   laboratory?: string;
   /** รูปถ่าย/แนบผลตรวจ (thumbnail ในตาราง) — รายการเก่าไฟล์เดียว */
   attachment?: WaveMonthTimesheetPhotoAttachment;
-  /** รูป/ไฟล์แนบรอบนี้ สูงสุด 5 */
+  /** รูป/ไฟล์แนบรอบนี้ สูงสุด 6 — ชุดเดียวกับหน้าตรวจความพร้อมก่อนเดินทาง */
   attachments?: WaveMonthTimesheetPhotoAttachment[];
+  workerId?: string;
+  workerName?: string;
+  assignmentId?: string;
+  mobCycleNumber?: number;
+  contractId?: string;
+  projectName?: string;
+  customerId?: string;
+  /** เช็คลิสสิ่งของต้องห้ามของรอบตรวจนี้ */
+  prohibitedResults?: Array<{ itemId: string; label: string; pass: boolean }>;
   /** เวลาบันทึกเอกสาร — ใช้เรียงลำดับล่าสุด */
   createdAt?: number;
   _path?: string;

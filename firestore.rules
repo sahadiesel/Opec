@@ -1010,7 +1010,30 @@ service cloud.firestore {
     }
     match /system/drug_test_panel {
       allow read: if isInternalUser();
-      allow write: if isAdmin();
+      allow write: if isAdmin() || (
+        isInternalUser()
+        && userRole() in ['operations_officer', 'operations_manager', 'hr_manager']
+      );
+    }
+    match /safety_boarding_checks/{id} {
+      allow read: if isInternalUser();
+      allow create, update: if internalWriteOk()
+        && userRole() in ['system_admin', 'operations_officer', 'operations_manager', 'hr_manager'];
+      allow delete: if isAdmin();
+    }
+    match /safety_incidents/{id} {
+      allow read: if isInternalUser();
+      allow create: if internalWriteOk()
+        && userRole() in ['system_admin', 'operations_officer', 'operations_manager', 'hr_manager'];
+      allow update: if internalWriteOk()
+        && userRole() in ['system_admin', 'operations_manager', 'hr_manager'];
+      allow delete: if isAdmin();
+    }
+    match /safety_hour_resets/{id} {
+      allow read: if isInternalUser();
+      allow create: if internalWriteOk()
+        && userRole() in ['system_admin', 'operations_manager', 'hr_manager'];
+      allow update, delete: if isAdmin();
     }
     // My Profile — พนักงานทุก role อ่านปฏิทินวันหยุด/นโยบาย + index สลิปของตนเอง
     match /payroll_policies/{id} {
