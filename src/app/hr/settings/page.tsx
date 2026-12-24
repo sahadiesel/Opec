@@ -1316,37 +1316,37 @@ export default function HrSettingsPage() {
               <p>
                 รายได้รวม/ปี (เดือน × 12, ก่อน ปสง.):{' '}
                 <span className="font-mono text-foreground">
-                  {pitDemoCalc.annualGrossFromWage.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท
+                  {pitDemoCalc.annualGrossFromWage.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
                 </span>
               </p>
               <p>
                 ประกันสังคม ต่อเดือน:{' '}
                 <span className="font-mono text-foreground">
-                  {pitDemoCalc.monthlySSO.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท
+                  {pitDemoCalc.monthlySSO.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
                 </span>
               </p>
               <p>
                 ฐาน ภงด.1 ต่อเดือน (รายได้ − ปสง.):{' '}
                 <span className="font-mono text-foreground">
-                  {pitDemoCalc.monthlyPitBase.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท
+                  {pitDemoCalc.monthlyPitBase.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
                 </span>
               </p>
               <p>
                 ฐานภาษีรวม/ปี (ฐาน ภงด./เดือน × 12):{' '}
                 <span className="font-mono text-foreground">
-                  {pitDemoCalc.annualPitGross.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท
+                  {pitDemoCalc.annualPitGross.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
                 </span>
               </p>
               <p>
                 เงินได้สุทธิรายปี (หลังลดหย่อน):{' '}
                 <span className="font-mono text-foreground">
-                  {pitDemoCalc.netAnnual.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท
+                  {pitDemoCalc.netAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
                 </span>
               </p>
               <p>
                 ภาษีรายปี (รวมจากขั้นบันได):{' '}
                 <span className="font-mono text-foreground">
-                  {pitDemoCalc.annualTax.toLocaleString('th-TH', { maximumFractionDigits: 2 })} บาท
+                  {pitDemoCalc.annualTax.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
                 </span>
               </p>
             </div>

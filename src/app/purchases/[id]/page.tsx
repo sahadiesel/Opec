@@ -720,9 +720,9 @@ export default function PurchaseDetailPage({ params }: { params: Promise<{ id: s
     const rows = `<tr>
       <td style="padding:6px;border:1px solid #ccc">1</td>
       <td style="padding:6px;border:1px solid #ccc">${escapeHtml('ยอดตามใบสั่งซื้อ (รวมภาษีมูลค่าเพิ่ม)')}</td>
-      <td style="padding:6px;border:1px solid #ccc;text-align:right">${grossPo.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-      <td style="padding:6px;border:1px solid #ccc;text-align:right">${wht.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-      <td style="padding:6px;border:1px solid #ccc;text-align:right;font-weight:bold">${net.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+      <td style="padding:6px;border:1px solid #ccc;text-align:right">${grossPo.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td style="padding:6px;border:1px solid #ccc;text-align:right">${wht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td style="padding:6px;border:1px solid #ccc;text-align:right;font-weight:bold">${net.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
     </tr>`;
     const totalBase = grossPo;
     const totalWht = wht;
@@ -741,9 +741,9 @@ export default function PurchaseDetailPage({ params }: { params: Promise<{ id: s
     <tbody>${rows}
     <tr style="font-weight:bold;background:#fafafa">
       <td colspan="2" style="padding:8px;border:1px solid #ccc">รวม</td>
-      <td style="padding:8px;border:1px solid #ccc;text-align:right">${totalBase.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-      <td style="padding:8px;border:1px solid #ccc;text-align:right">${totalWht.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
-      <td style="padding:8px;border:1px solid #ccc;text-align:right">${totalNet.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>
+      <td style="padding:8px;border:1px solid #ccc;text-align:right">${totalBase.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td style="padding:8px;border:1px solid #ccc;text-align:right">${totalWht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+      <td style="padding:8px;border:1px solid #ccc;text-align:right">${totalNet.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
     </tr>
     </tbody>
   </table>
@@ -1038,9 +1038,9 @@ export default function PurchaseDetailPage({ params }: { params: Promise<{ id: s
                           )}
                         </TableCell>
                         <TableCell className="text-right">{line.quantity.toLocaleString()}</TableCell>
-                        <TableCell className="text-right">{line.unitPrice.toLocaleString()}</TableCell>
+                        <TableCell className="text-right">{line.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                         <TableCell className="text-right font-bold text-primary">
-                          ฿ {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ฿ {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="text-right print:hidden">
                           {linesEditable && canDeletePurchases ? (
@@ -1118,7 +1118,7 @@ export default function PurchaseDetailPage({ params }: { params: Promise<{ id: s
                   <div className="flex justify-between items-center text-sm border-b pb-2">
                     <span className="text-muted-foreground">รวมบรรทัด</span>
                     <span className="font-mono font-semibold">
-                      ฿ {lineSumGross.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ฿ {lineSumGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                 )}
@@ -1126,26 +1126,26 @@ export default function PurchaseDetailPage({ params }: { params: Promise<{ id: s
                   <div className="flex justify-between items-center text-sm border-b pb-2 text-amber-900 dark:text-amber-200">
                     <span>ส่วนลด</span>
                     <span className="font-mono font-semibold">
-                      − ฿ {(purchase.discountAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      − ฿ {(purchase.discountAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                 )}
                 <div className="flex justify-between items-center text-sm border-b pb-2">
                   <span className="text-muted-foreground">ยอดรวมก่อนภาษี</span>
                   <span className="font-bold">
-                    ฿ {purchase.amountBeforeTax.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿ {purchase.amountBeforeTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-sm border-b pb-2">
                   <span className="text-muted-foreground">ภาษีมูลค่าเพิ่ม (7%)</span>
                   <span className="font-bold">
-                    ฿ {purchase.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿ {purchase.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-lg pt-2">
                   <span className="font-black text-primary uppercase">ยอดสุทธิ</span>
                   <span className="font-black text-2xl text-primary">
-                    ฿ {purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿ {purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               </CardContent>

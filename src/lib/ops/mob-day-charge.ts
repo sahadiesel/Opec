@@ -165,7 +165,7 @@ export function formatMobDayChargeSummary(spec: MobDayChargeSpec | null | undefi
     const hrs = n.hours ?? DEFAULT_NORMAL_WORK_HOURS_OFFSHORE;
     const label = n.kind === 'D1' ? 'D1' : 'M1';
     if (n.m1AmountOverride != null && n.m1AmountOverride > 0) {
-      return `${label} · ${hrs} ชม. · ${n.m1AmountOverride.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท`;
+      return `${label} · ${hrs} ชม. · ${n.m1AmountOverride.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`;
     }
     return `${label} · ${hrs} ชม. (ตามตารางสัญญา)`;
   }

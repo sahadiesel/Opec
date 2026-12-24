@@ -523,7 +523,7 @@ export default function TaxInvoicesPage() {
                       {availableCommercialInvoices.map((c) => (
                         <SelectItem key={c.id} value={c.id}>
                           {c.invoiceNo} | {customers?.find((x) => x.id === c.customerId)?.name ?? c.customerId} |{' '}
-                          {c.currency ?? 'THB'} {c.totalAmount.toLocaleString()}
+                          {c.currency ?? 'THB'} {c.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </SelectItem>
                       ))}
                       {availableCommercialInvoices.length === 0 && (

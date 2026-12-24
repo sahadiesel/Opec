@@ -922,7 +922,7 @@ export function PoActiveBundleLinesPanel({
                         return (
                           <>
                             <span className="text-green-700 font-bold text-sm">
-                              ฿{Number(sellUnit).toLocaleString()}
+                              ฿{Number(sellUnit).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                             <span className="block text-[10px] text-muted-foreground uppercase">
                               {line.billingUnitSnapshot}

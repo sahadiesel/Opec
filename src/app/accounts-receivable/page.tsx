@@ -73,11 +73,13 @@ import {
 } from '@/lib/accounts-receivable/ar-list-display';
 import {
   filterArForSalesOfficerByTaxInvoice,
+  salesOfficerCanAccessDocument,
   shouldRestrictSalesOfficerOwnDocuments,
 } from '@/lib/documents/own-created-list';
+import { isCommercialInvoiceSuperseded } from '@/lib/commercial/commercial-invoice-revision';
 
 function formatArMoney(amount: number): string {
-  return `฿ ${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `฿ ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function arStatusPrintLabel(status: ARStatus): string {
@@ -133,7 +135,8 @@ export default function AccountsReceivablePage() {
     () => (firestore && isAuthorized ? collection(firestore, 'commercial_invoices') : null),
     [firestore, isAuthorized],
   );
-  const { data: commercialInvoices } = useCollection<CommercialInvoice>(commercialQuery as any);
+  const { data: commercialInvoices, isLoading: commercialInvoicesLoading } =
+    useCollection<CommercialInvoice>(commercialQuery as any);
 
   const refundPurchasesQuery = useMemoFirebase(() => {
     if (!firestore || !isAuthorized || !showPoRefunds) return null;
@@ -189,7 +192,25 @@ export default function AccountsReceivablePage() {
   }, [arItems, supersededCommercialIds, currentUser, taxInvoices]);
 
   const listLoading =
-    isLoading || (shouldRestrictSalesOfficerOwnDocuments(currentUser) && taxInvoicesLoading);
+    isLoading ||
+    commercialInvoicesLoading ||
+    (shouldRestrictSalesOfficerOwnDocuments(currentUser) && taxInvoicesLoading);
+
+  /** ใบแจ้งหนี้ที่ยังตรวจภายในหรือรอลูกค้า — ยังไม่ตั้งลูกหนี้จนกว่าจะออกใบกำกับ */
+  const pendingReviewInvoices = useMemo(() => {
+    const arCommercialIds = new Set(
+      (arItems ?? [])
+        .filter((item) => item.referenceType === 'COMMERCIAL_INVOICE')
+        .map((item) => String(item.referenceId || '').trim())
+        .filter(Boolean),
+    );
+    return (commercialInvoices ?? []).filter((inv) => {
+      if (inv.status !== 'DRAFT' && inv.status !== 'PENDING_CUSTOMER') return false;
+      if (isCommercialInvoiceSuperseded(inv)) return false;
+      if (arCommercialIds.has(inv.id)) return false;
+      return salesOfficerCanAccessDocument(currentUser, inv);
+    });
+  }, [arItems, commercialInvoices, currentUser]);
 
   const yearOptionsCe = useMemo(() => {
     const set = new Set<string>();
@@ -197,8 +218,12 @@ export default function AccountsReceivablePage() {
       const ym = String(item.issueDate || '').slice(0, 7);
       if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
     }
+    for (const inv of pendingReviewInvoices) {
+      const ym = String(inv.issueDate || '').slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+    }
     return buildYearCeOptions(set);
-  }, [visibleArItems]);
+  }, [visibleArItems, pendingReviewInvoices]);
 
   const periodLabel = useMemo(
     () => describeYearMonthScopeFilter(yearFilterCe, monthScope),
@@ -236,6 +261,29 @@ export default function AccountsReceivablePage() {
       return haystack.includes(q);
     });
   }, [monthFilteredItems, searchQuery, statusFilter, customerById, asOfYmd]);
+
+  const monthPendingReviewInvoices = useMemo(
+    () =>
+      pendingReviewInvoices.filter((inv) =>
+        ymMatchesYearMonthScope(inv.issueDate, yearFilterCe, monthScope),
+      ),
+    [pendingReviewInvoices, yearFilterCe, monthScope],
+  );
+
+  const filteredPendingReviewInvoices = useMemo(() => {
+    if (statusFilter === 'paid') return [];
+    const q = searchQuery.trim().toLowerCase();
+    return monthPendingReviewInvoices.filter((inv) => {
+      if (!q) return true;
+      const customerName = customerById.get(inv.customerId)?.name || '';
+      const statusLabel = inv.status === 'DRAFT' ? 'ตรวจภายใน' : 'รอลูกค้า';
+      return [inv.invoiceNo, customerName, statusLabel, 'รอตรวจสอบ']
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [monthPendingReviewInvoices, statusFilter, searchQuery, customerById]);
 
   const vendorNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -292,8 +340,17 @@ export default function AccountsReceivablePage() {
         .filter((item) => resolveArEffectiveStatus(item, asOfYmd) === 'OVERDUE')
         .reduce((sum, item) => sum + item.outstandingAmount, 0),
       collected: monthFilteredItems.reduce((sum, item) => sum + item.creditAmount, 0),
+      pendingReview: monthPendingReviewInvoices.reduce((sum, inv) => sum + (Number(inv.totalAmount) || 0), 0),
+      pendingReviewCount: monthPendingReviewInvoices.length,
     };
-  }, [visibleArItems, monthFilteredItems, refundReceivables, monthRefundReceivables, asOfYmd]);
+  }, [
+    visibleArItems,
+    monthFilteredItems,
+    refundReceivables,
+    monthRefundReceivables,
+    asOfYmd,
+    monthPendingReviewInvoices,
+  ]);
 
   const printFilterSummary = useMemo(
     () => ({ searchTerm: searchQuery, yearCe: yearFilterCe, monthScope, statusFilter }),
@@ -301,8 +358,21 @@ export default function AccountsReceivablePage() {
   );
 
   const buildPrintRows = useCallback(
-    (list: AccountsReceivable[]): AccountsReceivableListPrintRow[] =>
-      list.map((item) => {
+    (list: AccountsReceivable[], pending: CommercialInvoice[]): AccountsReceivableListPrintRow[] => [
+      ...pending.map((inv) => {
+        const amount = Number(inv.totalAmount) || 0;
+        return {
+          customerName: customerById.get(inv.customerId)?.name || 'N/A',
+          documentNo: inv.invoiceNo || '—',
+          issueDateLabel: formatStoredDateThaiBE(inv.issueDate),
+          dueDate: '—',
+          debitLabel: formatArMoney(amount),
+          creditLabel: formatArMoney(0),
+          outstandingLabel: formatArMoney(amount),
+          status: inv.status === 'DRAFT' ? 'ตรวจภายใน' : 'รอลูกค้า',
+        };
+      }),
+      ...list.map((item) => {
         const customer = customerById.get(item.customerId);
         return {
           customerName: customer?.name || 'N/A',
@@ -315,13 +385,16 @@ export default function AccountsReceivablePage() {
           status: arStatusPrintLabel(resolveArEffectiveStatus(item, asOfYmd)),
         };
       }),
+    ],
     [customerById, asOfYmd],
   );
 
   const runAccountsReceivableListPrint = useCallback(
     async (scope: 'filtered' | 'all') => {
       const source = scope === 'filtered' ? filteredItems : visibleArItems;
-      if (source.length === 0) {
+      const pendingSource =
+        scope === 'filtered' ? filteredPendingReviewInvoices : pendingReviewInvoices;
+      if (source.length === 0 && pendingSource.length === 0) {
         toast({
           variant: 'destructive',
           title: 'ไม่มีรายการให้พิมพ์',
@@ -335,7 +408,9 @@ export default function AccountsReceivablePage() {
 
       setPrintBusy(true);
       try {
-        const { rows, truncated } = capAccountsReceivableListPrintRows(buildPrintRows(source));
+        const { rows, truncated } = capAccountsReceivableListPrintRows(
+          buildPrintRows(source, pendingSource),
+        );
         const generatedAt = new Date().toLocaleString('th-TH', {
           dateStyle: 'medium',
           timeStyle: 'short',
@@ -374,7 +449,16 @@ export default function AccountsReceivablePage() {
         setPrintBusy(false);
       }
     },
-    [filteredItems, visibleArItems, buildPrintRows, printFilterSummary, currentUser?.displayName, toast],
+    [
+      filteredItems,
+      visibleArItems,
+      filteredPendingReviewInvoices,
+      pendingReviewInvoices,
+      buildPrintRows,
+      printFilterSummary,
+      currentUser?.displayName,
+      toast,
+    ],
   );
 
   const handleConfirmDeleteAr = async () => {
@@ -428,74 +512,88 @@ export default function AccountsReceivablePage() {
     setDeleteDialogOpen(true);
   };
 
-  const getStatusBadge = (status: ARStatus) => <StatusBadge {...arStatusBadge(status)} />;
+  const getStatusBadge = (status: ARStatus) => (
+    <StatusBadge {...arStatusBadge(status)} className="whitespace-nowrap" />
+  );
 
   if (isUserLoading || userLoading || !currentUser) return null;
 
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="space-y-6 max-w-[1600px] mx-auto">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-bold tracking-tight text-primary flex items-center gap-3">
-            <ArrowUpRight className="h-8 w-8" /> ลูกหนี้การค้า (Accounts Receivable)
-          </h1>
-          <p className="text-muted-foreground text-lg">
-            ติดตามยอดค้างชำระจากลูกค้า แยกตามรายใบกำกับภาษีและวันครบกำหนด
-          </p>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h1 className="text-3xl font-bold tracking-tight text-primary flex items-center gap-3">
+              <ArrowUpRight className="h-8 w-8" /> ลูกหนี้การค้า (Accounts Receivable)
+            </h1>
+            <p className="text-muted-foreground text-lg">
+              ติดตามยอดค้างชำระจากลูกค้า แยกตามรายใบกำกับภาษีและวันครบกำหนด
+            </p>
+          </div>
+          <Alert className="bg-primary/5 border-primary/20 shadow-sm py-2.5 lg:max-w-xl lg:shrink-0">
+            <Info className="h-4 w-4 text-primary" />
+            <AlertTitle className="mb-0.5 text-sm font-bold">Aging Report Policy</AlertTitle>
+            <AlertDescription className="text-xs leading-snug">
+              ระบบจะคำนวณสถานะ OVERDUE อัตโนมัติเมื่อพ้นกำหนดชำระ (Due Date) — บันทึกการรับชำระและปิดลูกหนี้ผ่านบัญชี (Cashbook / ปรับสถานะ AR) ตามนโยบายบริษัท
+            </AlertDescription>
+          </Alert>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <Card className="border-l-8 border-l-blue-600">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ยอดลูกหนี้ค้างชำระทั้งหมด</CardTitle>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+          <Card className="border-l-4 border-l-blue-600">
+            <CardHeader className="px-3 py-2 pb-1">
+              <CardTitle className="text-[11px] font-bold uppercase text-muted-foreground leading-tight">ยอดลูกหนี้ค้างชำระทั้งหมด</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-black text-primary">฿ {stats.globalOutstanding.toLocaleString()}</div>
-              <p className="text-[10px] text-muted-foreground mt-1">ทุกรายการในระบบ — ไม่กรองตามเดือน</p>
+            <CardContent className="px-3 pb-2.5 pt-0">
+              <div className="text-xl font-black text-primary tabular-nums">{formatArMoney(stats.globalOutstanding)}</div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">ทุกรายการในระบบ — ไม่กรองตามเดือน</p>
             </CardContent>
           </Card>
-          <Card className="border-l-8 border-l-indigo-600">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ยอดค้างชำระตามเดือน</CardTitle>
+          <Card className="border-l-4 border-l-indigo-600">
+            <CardHeader className="px-3 py-2 pb-1">
+              <CardTitle className="text-[11px] font-bold uppercase text-muted-foreground leading-tight">ยอดค้างชำระตามเดือน</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-black text-indigo-700">฿ {stats.monthOutstanding.toLocaleString()}</div>
-              <p className="text-[10px] text-muted-foreground mt-1">
+            <CardContent className="px-3 pb-2.5 pt-0">
+              <div className="text-xl font-black text-indigo-700 tabular-nums">{formatArMoney(stats.monthOutstanding)}</div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">
                 งวด {periodLabel} · จากใบในเดือนที่เลือก
               </p>
             </CardContent>
           </Card>
-          <Card className="border-l-8 border-l-red-600">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ลูกหนี้เกินกำหนด (Overdue)</CardTitle>
+          <Card className="border-l-4 border-l-amber-500">
+            <CardHeader className="px-3 py-2 pb-1">
+              <CardTitle className="text-[11px] font-bold uppercase text-muted-foreground leading-tight">ตรวจสอบภายใน/รอลูกค้า</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-black text-red-600">฿ {stats.overdue.toLocaleString()}</div>
-              <p className="text-[10px] text-muted-foreground mt-1">
+            <CardContent className="px-3 pb-2.5 pt-0">
+              <div className="text-xl font-black text-amber-700 tabular-nums">{formatArMoney(stats.pendingReview)}</div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">
+                งวด {periodLabel} · {stats.pendingReviewCount} รายการที่ยังไม่ตั้งลูกหนี้
+              </p>
+            </CardContent>
+          </Card>
+          <Card className="border-l-4 border-l-red-600">
+            <CardHeader className="px-3 py-2 pb-1">
+              <CardTitle className="text-[11px] font-bold uppercase text-muted-foreground leading-tight">ลูกหนี้เกินกำหนด (Overdue)</CardTitle>
+            </CardHeader>
+            <CardContent className="px-3 pb-2.5 pt-0">
+              <div className="text-xl font-black text-red-600 tabular-nums">{formatArMoney(stats.overdue)}</div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">
                 งวด {periodLabel} · หนี้เกินกำหนดในเดือนที่เลือก
               </p>
             </CardContent>
           </Card>
-          <Card className="border-l-8 border-l-green-600">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ยอดเรียกเก็บได้แล้ว (MTD)</CardTitle>
+          <Card className="border-l-4 border-l-green-600">
+            <CardHeader className="px-3 py-2 pb-1">
+              <CardTitle className="text-[11px] font-bold uppercase text-muted-foreground leading-tight">ยอดเรียกเก็บได้แล้ว (MTD)</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-black text-green-700">฿ {stats.collected.toLocaleString()}</div>
-              <p className="text-[10px] text-muted-foreground mt-1">
+            <CardContent className="px-3 pb-2.5 pt-0">
+              <div className="text-xl font-black text-green-700 tabular-nums">{formatArMoney(stats.collected)}</div>
+              <p className="text-[10px] text-muted-foreground mt-0.5">
                 งวด {periodLabel} · ยอดรับแล้วในเดือนที่เลือก
               </p>
             </CardContent>
           </Card>
         </div>
-
-        <Alert className="bg-primary/5 border-primary/20 shadow-sm">
-          <Info className="h-5 w-5 text-primary" />
-          <AlertTitle className="font-bold text-lg">Aging Report Policy</AlertTitle>
-          <AlertDescription className="text-sm">
-            ระบบจะคำนวณสถานะ OVERDUE อัตโนมัติเมื่อพ้นกำหนดชำระ (Due Date) — บันทึกการรับชำระและปิดลูกหนี้ผ่านบัญชี (Cashbook / ปรับสถานะ AR) ตามนโยบายบริษัท
-          </AlertDescription>
-        </Alert>
 
         <AlertDialog
           open={deleteDialogOpen}
@@ -576,29 +674,33 @@ export default function AccountsReceivablePage() {
                     <li key={line}>{line}</li>
                   ))}
                 </ul>
-                <p className="text-xs font-medium pt-1">จะพิมพ์ {filteredItems.length} รายการ</p>
+                <p className="text-xs font-medium pt-1">
+                  จะพิมพ์ {filteredItems.length + filteredPendingReviewInvoices.length} รายการ
+                </p>
               </div>
-              <p className="text-xs text-muted-foreground">ข้อมูลทั้งหมดในระบบ: {visibleArItems.length} รายการ</p>
+              <p className="text-xs text-muted-foreground">
+                ข้อมูลทั้งหมดในระบบ: {visibleArItems.length + pendingReviewInvoices.length} รายการ
+              </p>
             </div>
             <DialogFooter className="flex-col sm:flex-row gap-2">
               <Button
                 type="button"
                 variant="outline"
                 className="w-full sm:w-auto"
-                disabled={printBusy || filteredItems.length === 0}
+                disabled={printBusy || (filteredItems.length === 0 && filteredPendingReviewInvoices.length === 0)}
                 onClick={() => void runAccountsReceivableListPrint('filtered')}
               >
                 <Printer className="h-4 w-4 mr-2" />
-                พิมพ์ตามตัวกรอง ({filteredItems.length})
+                พิมพ์ตามตัวกรอง ({filteredItems.length + filteredPendingReviewInvoices.length})
               </Button>
               <Button
                 type="button"
                 className="w-full sm:w-auto"
-                disabled={printBusy || visibleArItems.length === 0}
+                disabled={printBusy || (visibleArItems.length === 0 && pendingReviewInvoices.length === 0)}
                 onClick={() => void runAccountsReceivableListPrint('all')}
               >
                 <Printer className="h-4 w-4 mr-2" />
-                พิมพ์ทั้งหมด ({visibleArItems.length})
+                พิมพ์ทั้งหมด ({visibleArItems.length + pendingReviewInvoices.length})
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -609,17 +711,17 @@ export default function AccountsReceivablePage() {
             {listLoading ? (
               <div className="py-20 text-center text-muted-foreground italic animate-pulse">กำลังโหลดข้อมูลลูกหนี้...</div>
             ) : (
-              <Table>
+              <Table className="table-fixed">
                 <TableHeader className="bg-muted/50">
                   <TableRow>
-                    <TableHead className="font-bold py-4 pl-6">ลูกค้า (Customer)</TableHead>
-                    <TableHead className="font-bold">เอกสารอ้างอิง</TableHead>
-                    <TableHead className="font-bold">วันที่ออก / ครบกำหนด</TableHead>
-                    <TableHead className="font-bold text-right">ยอดขาย (Debit)</TableHead>
-                    <TableHead className="font-bold text-right">รับแล้ว (Credit)</TableHead>
-                    <TableHead className="font-bold text-right">คงเหลือ</TableHead>
-                    <TableHead className="font-bold">สถานะ</TableHead>
-                    <TableHead className="text-right pr-6 font-bold">จัดการ</TableHead>
+                    <TableHead className="font-bold py-4 pl-6 w-[31%]">ลูกค้า (Customer)</TableHead>
+                    <TableHead className="font-bold w-[12%] px-2 whitespace-nowrap">เอกสารอ้างอิง</TableHead>
+                    <TableHead className="font-bold w-[10%] px-2">วันที่ออก / ครบกำหนด</TableHead>
+                    <TableHead className="font-bold text-right w-[11%] whitespace-nowrap">ยอดขาย (Debit)</TableHead>
+                    <TableHead className="font-bold text-right w-[10%] whitespace-nowrap">รับแล้ว (Credit)</TableHead>
+                    <TableHead className="font-bold text-right w-[12%] whitespace-nowrap">คงเหลือ</TableHead>
+                    <TableHead className="font-bold w-[8%] px-2 whitespace-nowrap">สถานะ</TableHead>
+                    <TableHead className="text-right pr-6 font-bold w-[12%] whitespace-nowrap">จัดการ</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -628,21 +730,21 @@ export default function AccountsReceivablePage() {
                     return (
                       <TableRow key={`bill-adj-refund-${bill.id}`} className="hover:bg-muted/20 bg-sky-50/50">
                         <TableCell className="py-4 pl-6">
-                          <div className="flex items-center gap-2 text-sm font-bold text-primary">
-                            <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                            {vendorNameById.get(bill.vendorId) || 'คู่ค้า'}
+                          <div className="flex items-start gap-2 text-sm font-bold text-primary">
+                            <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="leading-snug break-words">{vendorNameById.get(bill.vendorId) || 'คู่ค้า'}</span>
                           </div>
                           <p className="text-[10px] text-muted-foreground mt-1">
                             รับคืนหลังปรับ{bill.postPaymentAdjustment?.kind === 'WHT_RATE' ? 'อัตราหัก ณ ที่จ่าย' : 'ยอดจ่าย'} — ไม่ออกใบเสร็จ
                           </p>
                         </TableCell>
-                        <TableCell className="font-mono text-xs font-bold text-primary">
+                        <TableCell className="font-mono text-xs font-bold text-primary px-2 whitespace-nowrap">
                           {bill.receiptNo}
                           {bill.purchaseNo ? (
                             <span className="block text-[10px] text-muted-foreground font-medium">{bill.purchaseNo}</span>
                           ) : null}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="px-2 whitespace-nowrap">
                           <div className="flex flex-col text-[10px]">
                             <span className="flex items-center gap-1 text-muted-foreground">
                               <Calendar className="h-2.5 w-2.5" /> {formatStoredDateThaiBE(bill.billingReceivedDate)}
@@ -651,14 +753,14 @@ export default function AccountsReceivablePage() {
                           </div>
                         </TableCell>
                         <TableCell className="text-right text-sm tabular-nums">
-                          ฿ {amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {formatArMoney(amt)}
                         </TableCell>
-                        <TableCell className="text-right text-sm text-green-600 tabular-nums">฿ 0.00</TableCell>
-                        <TableCell className="text-right font-black text-primary tabular-nums">
-                          ฿ {amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        <TableCell className="text-right text-sm text-green-600 tabular-nums">{formatArMoney(0)}</TableCell>
+                        <TableCell className="text-right font-black text-primary tabular-nums whitespace-nowrap">
+                          {formatArMoney(amt)}
                         </TableCell>
-                        <TableCell>
-                          <StatusBadge {...arStatusBadge('OPEN')} />
+                        <TableCell className="px-2 whitespace-nowrap">
+                          <StatusBadge {...arStatusBadge('OPEN')} className="whitespace-nowrap" />
                         </TableCell>
                         <TableCell className="text-right pr-6">
                           <Button type="button" size="sm" className="h-8" asChild>
@@ -671,14 +773,14 @@ export default function AccountsReceivablePage() {
                   {visibleRefundReceivables.map((purchase) => (
                     <TableRow key={`po-refund-${purchase.id}`} className="hover:bg-muted/20 bg-amber-50/40">
                       <TableCell className="py-4 pl-6">
-                        <div className="flex items-center gap-2 text-sm font-bold text-primary">
-                          <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                          {vendorNameById.get(purchase.vendorId) || 'คู่ค้า'}
+                        <div className="flex items-start gap-2 text-sm font-bold text-primary">
+                          <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                          <span className="leading-snug break-words">{vendorNameById.get(purchase.vendorId) || 'คู่ค้า'}</span>
                         </div>
                         <p className="text-[10px] text-muted-foreground mt-1">รับเงินคืนยกเลิกใบสั่งซื้อ — ไม่ออกใบเสร็จ</p>
                       </TableCell>
-                      <TableCell className="font-mono text-xs font-bold text-primary">{purchase.purchaseNo}</TableCell>
-                      <TableCell>
+                      <TableCell className="font-mono text-xs font-bold text-primary px-2 whitespace-nowrap">{purchase.purchaseNo}</TableCell>
+                      <TableCell className="px-2 whitespace-nowrap">
                         <div className="flex flex-col text-[10px]">
                           <span className="flex items-center gap-1 text-muted-foreground">
                             <Calendar className="h-2.5 w-2.5" /> {formatStoredDateThaiBE(purchase.purchaseDate)}
@@ -687,14 +789,14 @@ export default function AccountsReceivablePage() {
                         </div>
                       </TableCell>
                       <TableCell className="text-right text-sm tabular-nums">
-                        ฿ {purchase.totalAmount.toLocaleString()}
+                        {formatArMoney(purchase.totalAmount)}
                       </TableCell>
-                      <TableCell className="text-right text-sm text-green-600 tabular-nums">฿ 0</TableCell>
-                      <TableCell className="text-right font-black text-primary tabular-nums">
-                        ฿ {purchase.totalAmount.toLocaleString()}
+                      <TableCell className="text-right text-sm text-green-600 tabular-nums">{formatArMoney(0)}</TableCell>
+                      <TableCell className="text-right font-black text-primary tabular-nums whitespace-nowrap">
+                        {formatArMoney(purchase.totalAmount)}
                       </TableCell>
-                      <TableCell>
-                        <StatusBadge {...arStatusBadge('OPEN')} />
+                      <TableCell className="px-2 whitespace-nowrap">
+                        <StatusBadge {...arStatusBadge('OPEN')} className="whitespace-nowrap" />
                       </TableCell>
                       <TableCell className="text-right pr-6">
                         {canRecordRefund ? (
@@ -716,6 +818,50 @@ export default function AccountsReceivablePage() {
                       </TableCell>
                     </TableRow>
                   ))}
+                  {filteredPendingReviewInvoices.map((inv) => {
+                    const customer = customerById.get(inv.customerId);
+                    const amount = Number(inv.totalAmount) || 0;
+                    const statusLabel = inv.status === 'DRAFT' ? 'ตรวจภายใน' : 'รอลูกค้า';
+                    return (
+                      <TableRow key={`pending-review-${inv.id}`} className="hover:bg-muted/20 bg-amber-50/40">
+                        <TableCell className="py-4 pl-6">
+                          <div className="flex items-start gap-2 text-sm font-bold text-primary">
+                            <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="leading-snug break-words">{customer?.name || 'N/A'}</span>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground mt-1">ใบแจ้งหนี้ · ยังไม่ตั้งลูกหนี้</p>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs font-bold text-primary px-2 whitespace-nowrap">
+                          <Link href={`/draft-invoices/${inv.id}`} className="hover:underline">
+                            {inv.invoiceNo || '—'}
+                          </Link>
+                        </TableCell>
+                        <TableCell className="px-2 whitespace-nowrap">
+                          <div className="flex flex-col text-[10px]">
+                            <span className="flex items-center gap-1 text-muted-foreground">
+                              <Calendar className="h-2.5 w-2.5" /> {formatStoredDateThaiBE(inv.issueDate)}
+                            </span>
+                            <span className="font-medium text-amber-800">{statusLabel}</span>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right text-sm tabular-nums">
+                          {formatArMoney(amount)}
+                        </TableCell>
+                        <TableCell className="text-right text-sm text-green-600 tabular-nums">{formatArMoney(0)}</TableCell>
+                        <TableCell className="text-right font-black text-primary tabular-nums whitespace-nowrap">
+                          {formatArMoney(amount)}
+                        </TableCell>
+                        <TableCell className="px-2 whitespace-nowrap">
+                          <StatusBadge label={statusLabel} tone="warning" className="whitespace-nowrap" />
+                        </TableCell>
+                        <TableCell className="text-right pr-6">
+                          <Button type="button" size="sm" variant="outline" className="h-8" asChild>
+                            <Link href={`/draft-invoices/${inv.id}`}>เปิดใบแจ้งหนี้</Link>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                   {filteredItems.map((item) => {
                     const customer = customerById.get(item.customerId);
                     const row = item as AccountsReceivable & { id: string };
@@ -726,22 +872,22 @@ export default function AccountsReceivablePage() {
                     return (
                       <TableRow key={item.id} className="hover:bg-muted/20">
                         <TableCell className="py-4 pl-6">
-                          <div className="flex items-center gap-2 text-sm font-bold text-primary">
-                            <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                            {customer?.name || 'N/A'}
+                          <div className="flex items-start gap-2 text-sm font-bold text-primary">
+                            <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="leading-snug break-words">{customer?.name || 'N/A'}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="font-mono text-xs font-bold text-primary">{item.documentNo}</TableCell>
-                        <TableCell>
+                        <TableCell className="font-mono text-xs font-bold text-primary px-2 whitespace-nowrap">{item.documentNo}</TableCell>
+                        <TableCell className="px-2 whitespace-nowrap">
                           <div className="flex flex-col text-[10px]">
                             <span className="flex items-center gap-1 text-muted-foreground"><Calendar className="h-2.5 w-2.5" /> {formatStoredDateThaiBE(item.issueDate)}</span>
                             <span className="flex items-center gap-1 font-bold text-red-600"><Clock className="h-2.5 w-2.5" /> Due: {formatYmdLocalThaiBE(item.dueDate)}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right text-sm tabular-nums">฿ {item.debitAmount.toLocaleString()}</TableCell>
-                        <TableCell className="text-right text-sm text-green-600 tabular-nums">฿ {item.creditAmount.toLocaleString()}</TableCell>
-                        <TableCell className="text-right font-black text-primary tabular-nums">฿ {item.outstandingAmount.toLocaleString()}</TableCell>
-                        <TableCell>{getStatusBadge(resolveArEffectiveStatus(item, asOfYmd))}</TableCell>
+                        <TableCell className="text-right text-sm tabular-nums">{formatArMoney(item.debitAmount)}</TableCell>
+                        <TableCell className="text-right text-sm text-green-600 tabular-nums">{formatArMoney(item.creditAmount)}</TableCell>
+                        <TableCell className="text-right font-black text-primary tabular-nums whitespace-nowrap">{formatArMoney(item.outstandingAmount)}</TableCell>
+                        <TableCell className="px-2 whitespace-nowrap">{getStatusBadge(resolveArEffectiveStatus(item, asOfYmd))}</TableCell>
                         <TableCell className="text-right pr-6">
                           {showTrash ? (
                             <Button
@@ -761,15 +907,16 @@ export default function AccountsReceivablePage() {
                       </TableRow>
                     );
                   })}
-                  {(!visibleArItems.length && !visibleRefundReceivables.length) && !listLoading && (
+                  {(!visibleArItems.length && !visibleRefundReceivables.length && !pendingReviewInvoices.length) && !listLoading && (
                     <TableRow>
                       <TableCell colSpan={8} className="text-center py-20 text-muted-foreground italic">
                         ไม่มีรายการลูกหนี้ในระบบ
                       </TableCell>
                     </TableRow>
                   )}
-                  {(visibleArItems.length > 0 || refundReceivables.length > 0) &&
+                  {(visibleArItems.length > 0 || refundReceivables.length > 0 || pendingReviewInvoices.length > 0) &&
                     filteredItems.length === 0 &&
+                    filteredPendingReviewInvoices.length === 0 &&
                     visibleRefundReceivables.length === 0 &&
                     !listLoading && (
                     <TableRow>

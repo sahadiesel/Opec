@@ -191,7 +191,7 @@ function OfficePayrollDetailPageInner({ params }: { params: Promise<{ id: string
       return;
     }
 
-    const fmtBaht = (n: number) => `฿${Number(n || 0).toLocaleString()}`;
+    const fmtBaht = (n: number) => `฿${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     setListPrintBusy(true);
     try {
       const sourceRows = linesSorted.map((line) => ({
@@ -498,21 +498,21 @@ function OfficePayrollDetailPageInner({ params }: { params: Promise<{ id: string
           />
           <StatCard
             title="ยอดจ่ายรวม (Gross)"
-            value={`฿${run.grossAmount.toLocaleString()}`}
+            value={`฿${run.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             sub="Base + Allowances ของงวดนี้"
             icon={Calculator}
             colorClass="border-l-amber-500"
           />
           <StatCard
             title="หักภาษี/SSO"
-            value={`฿${run.totalDeductions.toLocaleString()}`}
+            value={`฿${run.totalDeductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             sub="Statutory ของงวดนี้"
             icon={TrendingUp}
             colorClass="border-l-red-500"
           />
           <StatCard
             title="ยอดจ่ายสุทธิ (Net)"
-            value={`฿${run.netAmount.toLocaleString()}`}
+            value={`฿${run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             sub="Net ของงวดนี้"
             icon={Coins}
             colorClass="border-l-green-600"
@@ -630,16 +630,16 @@ function OfficePayrollDetailPageInner({ params }: { params: Promise<{ id: string
                               </div>
                             </TableCell>
                             <TableCell className="px-3 py-2.5 text-center align-middle tabular-nums">
-                              <span className="text-sm font-medium">฿{line.baseSalary.toLocaleString()}</span>
+                              <span className="text-sm font-medium">฿{line.baseSalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                             </TableCell>
                             <TableCell className="px-3 py-2.5 text-center align-middle tabular-nums font-medium">
-                              ฿{line.grossPay.toLocaleString()}
+                              ฿{line.grossPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </TableCell>
                             <TableCell className="px-3 py-2.5 text-center align-middle tabular-nums text-red-600">
-                              -฿{line.deductions.toLocaleString()}
+                              -฿{line.deductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </TableCell>
                             <TableCell className="px-3 py-2.5 text-center align-middle tabular-nums font-black text-green-700">
-                              ฿{line.netPay.toLocaleString()}
+                              ฿{line.netPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </TableCell>
                             <TableCell className="px-1 py-2.5 text-center align-middle">
                               <div className="flex justify-center">
@@ -710,25 +710,25 @@ function OfficePayrollDetailPageInner({ params }: { params: Promise<{ id: string
                   <div className="space-y-2">
                     <div className="flex justify-between border-b pb-2">
                       <span className="text-muted-foreground">ยอดเงินเดือนพื้นฐาน (Total Base Salary)</span>
-                      <span className="font-bold">฿{(run.grossAmount - run.totalAllowances).toLocaleString()}</span>
+                      <span className="font-bold">฿{(run.grossAmount - run.totalAllowances).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between border-b pb-2">
                       <span className="text-muted-foreground">รวมเบี้ยเลี้ยง/โบนัส (Total Allowances)</span>
-                      <span className="font-bold">฿{run.totalAllowances.toLocaleString()}</span>
+                      <span className="font-bold">฿{run.totalAllowances.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between border-b pb-2 pt-2 bg-muted/20 px-2 rounded">
                       <span className="font-black text-primary">ยอดรวมก่อนหัก (Total Gross)</span>
-                      <span className="font-black text-primary">฿{run.grossAmount.toLocaleString()}</span>
+                      <span className="font-black text-primary">฿{run.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between border-b pb-2 text-red-600">
                       <span>รวมรายการหักทั้งหมด (Total Deductions)</span>
-                      <span className="font-bold">฿{run.totalDeductions.toLocaleString()}</span>
+                      <span className="font-bold">฿{run.totalDeductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between border-b pb-2 pt-2 bg-green-50 px-2 rounded text-green-700">
                       <span className="font-black">ยอดจ่ายสุทธิ (Net Payable)</span>
-                      <span className="font-black text-lg">฿{run.netAmount.toLocaleString()}</span>
+                      <span className="font-black text-lg">฿{run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </div>
                 </div>

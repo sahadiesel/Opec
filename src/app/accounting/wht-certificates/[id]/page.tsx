@@ -599,15 +599,15 @@ export default function WhtCertificateDetailPage({ params }: { params: Promise<{
             </CardDescription>
           </CardHeader>
           <CardContent className="grid sm:grid-cols-2 gap-3 text-sm">
-            <div>ก่อน VAT: {wht.amountBeforeVat.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
-            <div>VAT: {wht.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
-            <div>รวม (gross): {wht.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+            <div>ก่อน VAT: {wht.amountBeforeVat.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+            <div>VAT: {wht.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+            <div>รวม (gross): {wht.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
             <div>
               หัก ณ ที่จ่าย ({wht.withholdingTaxRatePercent}%):{' '}
-              {wht.withholdingTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              {wht.withholdingTaxAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <div className="font-semibold sm:col-span-2">
-              สุทธิจ่ายคู่ค้า: {wht.netPaidAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+              สุทธิจ่ายคู่ค้า: {wht.netPaidAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
           </CardContent>
         </Card>

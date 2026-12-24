@@ -252,7 +252,7 @@ export function PurchaseRequestLinesEditor({
                     <span className="block text-right tabular-nums text-sm">
                       {parsePrDecimal(line.unitPrice).toLocaleString(undefined, {
                         minimumFractionDigits: 2,
-                        maximumFractionDigits: 4,
+                        maximumFractionDigits: 2,
                       })}
                     </span>
                   ) : (
@@ -277,7 +277,7 @@ export function PurchaseRequestLinesEditor({
                   )}
                 </TableCell>
                 <TableCell className="text-right font-semibold tabular-nums">
-                  {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </TableCell>
                 {!readOnly && (
                   <TableCell>

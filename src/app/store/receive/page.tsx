@@ -474,7 +474,7 @@ export default function StoreReceivePage() {
                       <SelectItem value="none">-- ไม่ระบุ --</SelectItem>
                       {vendorPurchases.map((p) => (
                         <SelectItem key={p.id} value={p.id}>
-                          {p.purchaseNo} | ฿{p.totalAmount.toLocaleString()}
+                          {p.purchaseNo} | ฿{p.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -584,7 +584,7 @@ export default function StoreReceivePage() {
                         <TableCell className="text-right">
                           {line.purchaseLineId ? (
                             <span className="font-mono text-sm tabular-nums">
-                              ฿ {line.unitCost.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              ฿ {line.unitCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           ) : (
                             <Input
@@ -596,7 +596,7 @@ export default function StoreReceivePage() {
                           )}
                         </TableCell>
                         <TableCell className="text-right font-bold text-primary">
-                          ฿ {(line.quantity * line.unitCost).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ฿ {(line.quantity * line.unitCost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="text-right pr-6">
                           <div className="flex items-center justify-end gap-1">
@@ -666,19 +666,19 @@ export default function StoreReceivePage() {
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">ยอดรวมก่อนภาษี:</span>
                   <span className="font-bold">
-                    ฿ {summaryTotals.amountBeforeTax.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿ {summaryTotals.amountBeforeTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between text-sm border-b pb-2">
                   <span className="text-muted-foreground">{vatSummaryLabel}</span>
                   <span className="font-bold">
-                    ฿ {summaryTotals.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿ {summaryTotals.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
                 <div className="flex justify-between text-lg pt-2">
                   <span className="font-black text-primary uppercase">ยอดรวมสุทธิ:</span>
                   <span className="font-black text-2xl text-primary">
-                    ฿ {summaryTotals.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿ {summaryTotals.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
 

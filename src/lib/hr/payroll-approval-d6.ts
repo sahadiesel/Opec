@@ -41,7 +41,7 @@ export function formatPayrollPolicyVersionLabel(
     (resolved?.sso?.name || '').trim() ||
     (resolved?.sso ? `sso:${resolved.sso.id}` : 'policy records');
 
-  return `${D8_ENGINE_VERSION} — ${taxBit} · ${ssoBit} (SS ${ssRate}%, เพดาน ${ssCeiling.toLocaleString('th-TH')} บ./ด.)`;
+  return `${D8_ENGINE_VERSION} — ${taxBit} · ${ssoBit} (SS ${ssRate}%, เพดาน ${ssCeiling.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บ./ด.)`;
 }
 
 /** fallback เมื่อยังโหลด settings ไม่ได้ — ค่า default ในโค้ด ไม่ใช่ค่าสดจาก Firestore */

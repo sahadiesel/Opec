@@ -175,7 +175,7 @@ export default function AccountingWorkerPayrollQueuePage() {
                         </TableCell>
                         <TableCell className="capitalize text-sm">{b.workModeScope}</TableCell>
                         <TableCell className="text-center font-semibold">{b.totalWorkers}</TableCell>
-                        <TableCell className="text-right font-black text-primary">฿{b.netAmount.toLocaleString()}</TableCell>
+                        <TableCell className="text-right font-black text-primary">฿{b.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                         <TableCell>{getStatusBadge(b.status)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">{formatDateThaiBE(b.createdAt)}</TableCell>
                         <TableCell className="text-right pr-6" onClick={(e) => e.stopPropagation()}>

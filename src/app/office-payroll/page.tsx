@@ -973,7 +973,7 @@ export default function OfficePayrollPage() {
                       <TableCell className="px-3 py-2.5 text-xs text-muted-foreground">{run.payrollPeriodStart} ถึง {run.payrollPeriodEnd}</TableCell>
                       <TableCell className="px-3 py-2.5 text-center font-bold">{run.staffCount} คน</TableCell>
                       <TableCell className="px-3 py-2.5 text-right font-black text-primary">
-                        ฿{run.netAmount.toLocaleString()}
+                        ฿{run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="px-3 py-2.5">
                         <OfficePayrollRunStatusBadge status={run.status} flavor="office" />
@@ -1104,7 +1104,7 @@ export default function OfficePayrollPage() {
                             </span>
                             <span className="inline-flex items-center gap-1">
                               <Coins className="h-3.5 w-3.5" />
-                              ยอดสุทธิรวม ฿{s.sumNetFromRuns.toLocaleString()}
+                              ยอดสุทธิรวม ฿{s.sumNetFromRuns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </p>
                         ) : (

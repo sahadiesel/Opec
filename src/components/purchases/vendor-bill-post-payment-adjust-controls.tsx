@@ -255,18 +255,18 @@ export function VendorBillPostPaymentAdjustMenu({
               <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1">
                 <p>
                   เดิม: สุทธิโอน ฿
-                  {preview.origBr.netPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })} · หัก ฿
-                  {preview.origBr.wht.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {preview.origBr.netPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · หัก ฿
+                  {preview.origBr.wht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
                 <p>
                   ใหม่: สุทธิโอน ฿
-                  {preview.br.netPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })} · หัก ฿
-                  {preview.br.wht.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {preview.br.netPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · หัก ฿
+                  {preview.br.wht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   {!disableWht ? ` (${preview.rate}%)` : ''}
                 </p>
                 <p className="font-semibold text-foreground">
                   ส่วนต่าง ฿
-                  {Math.abs(preview.delta).toLocaleString(undefined, { minimumFractionDigits: 2 })}{' '}
+                  {Math.abs(preview.delta).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                   {preview.delta > 0.005
                     ? '→ จ่ายเพิ่ม (เจ้าหนี้)'
                     : preview.delta < -0.005
@@ -361,7 +361,7 @@ export function VendorBillPostPaymentSettlePanel({
         </p>
         <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
           {adj.reason} · {isPayMore ? 'ต้องจ่ายเพิ่ม' : 'ต้องรับคืน'} ฿
-          {amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          {amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           {adj.whtCertificateAmended ? ' · แก้หนังสือหักฉบับเดิมแล้ว' : ''}
         </p>
       </div>

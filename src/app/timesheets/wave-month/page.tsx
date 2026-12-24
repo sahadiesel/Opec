@@ -2677,8 +2677,8 @@ export default function WaveMonthTimesheetSummaryPage() {
           title: workDayRetroMode === 'reverse' ? 'บันทึกหักคืนวันทำงานแล้ว' : 'บันทึกเพิ่มวันทำงานแล้ว',
           description:
             workDayRetroMode === 'reverse'
-              ? `หัก ฿${amount.toLocaleString()} ในสลิปปกติงวด ${formatPayrollYearMonthThaiBE(applyYm)} — สลิปเดือนนี้ไม่เปลี่ยน ช่องนี้แสดง ${retroEdit.timesheet.eventType === 'standby_day' ? 'SB†−' : 'W†−'}`
-              : `ตกเบิก ฿${amount.toLocaleString()} ในงวด ${formatPayrollYearMonthThaiBE(applyYm)} — ไม่ปนกับ OT ช่องนี้แสดง W†`,
+              ? `หัก ฿${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ในสลิปปกติงวด ${formatPayrollYearMonthThaiBE(applyYm)} — สลิปเดือนนี้ไม่เปลี่ยน ช่องนี้แสดง ${retroEdit.timesheet.eventType === 'standby_day' ? 'SB†−' : 'W†−'}`
+              : `ตกเบิก ฿${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ในงวด ${formatPayrollYearMonthThaiBE(applyYm)} — ไม่ปนกับ OT ช่องนี้แสดง W†`,
         });
         setRetroEdit(null);
         return;
@@ -2839,7 +2839,7 @@ export default function WaveMonthTimesheetSummaryPage() {
               typeChanged && result.addedOtHours <= 0
                 ? `เปลี่ยนประเภทวันเป็นวันทำงานแล้ว`
                 : result.addedOtHours > 0 && retroPayPreview != null && retroPayPreview > 0
-                  ? `${timesheetOtTierLabel(retroOtTier)} รวม ${Number(retroAddedOt) || 0} ชม. · ยอดจ่ายประมาณ ฿${retroPayPreview.toLocaleString()} · จ่ายในงวด ${formatPayrollYearMonthThaiBE(retroApplyYm)}`
+                  ? `${timesheetOtTierLabel(retroOtTier)} รวม ${Number(retroAddedOt) || 0} ชม. · ยอดจ่ายประมาณ ฿${retroPayPreview.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · จ่ายในงวด ${formatPayrollYearMonthThaiBE(retroApplyYm)}`
                   : result.voidedCount > 0
                     ? `อัปเดต ${timesheetOtTierLabel(retroOtTier)} รวมเป็น ${Number(retroAddedOt) || 0} ชม. (แทนที่รายการรอจ่ายเดิม)`
                     : `แสดงบนตารางพร้อมเครื่องหมาย † — จ่ายในงวด ${formatPayrollYearMonthThaiBE(retroApplyYm)}`,
@@ -2880,7 +2880,7 @@ export default function WaveMonthTimesheetSummaryPage() {
           title: 'บันทึกแก้ไขย้อนหลังแล้ว',
           description:
             retroPayPreview != null && retroPayPreview > 0
-              ? `ยอดจ่ายประมาณ ฿${retroPayPreview.toLocaleString()} · จ่ายในงวด ${formatPayrollYearMonthThaiBE(retroApplyYm)} — กดดึงจากแก้ไขย้อนหลังบนสลิป`
+              ? `ยอดจ่ายประมาณ ฿${retroPayPreview.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · จ่ายในงวด ${formatPayrollYearMonthThaiBE(retroApplyYm)} — กดดึงจากแก้ไขย้อนหลังบนสลิป`
               : `แสดงบนตารางพร้อมเครื่องหมาย † — จ่ายในงวด ${formatPayrollYearMonthThaiBE(retroApplyYm)}`,
         });
       } else if (typeChanged || !retroEdit.persisted) {
@@ -3034,15 +3034,7 @@ export default function WaveMonthTimesheetSummaryPage() {
                     }}
                   >
                     <SelectTrigger className="h-10 bg-background">
-                      <SelectValue placeholder="เลือกลูกค้า…">
-                        {effectiveBundleId
-                          ? customerNameById.get(
-                              bundleOptions.find((b) => b.key === effectiveBundleId)?.customerId ?? '',
-                            ) ||
-                            bundleOptions.find((b) => b.key === effectiveBundleId)?.customerId ||
-                            undefined
-                          : undefined}
-                      </SelectValue>
+                      <SelectValue placeholder="เลือกลูกค้า…" />
                     </SelectTrigger>
                     <SelectContent>
                       {bundleOptions.map((b) => {

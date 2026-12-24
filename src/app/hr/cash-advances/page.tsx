@@ -116,7 +116,7 @@ function buildCashAdvancePrintRow(r: CashAdvanceRequest): CashAdvanceListPrintRo
     dateLabel: formatDateThaiBE(cashAdvanceListDateMs(r)),
     subjectName: r.subjectNameSnapshot,
     subjectTypeLabel: subjectTypeLabel(r.subjectType),
-    amountLabel: `฿${Number(r.amountBaht || 0).toLocaleString('th-TH')}`,
+    amountLabel: `฿${Number(r.amountBaht || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
     originLabel: originLabel(r.origin),
     statusLabel: cashAdvanceStatusLabelTh(r.status),
   };
@@ -410,7 +410,7 @@ function HrCashAdvancesPageContent() {
                         <TableCell className="px-3 py-2.5">{r.subjectNameSnapshot}</TableCell>
                         <TableCell className="px-3 py-2.5">{subjectTypeLabel(r.subjectType)}</TableCell>
                         <TableCell className="px-3 py-2.5 text-right font-medium">
-                          ฿{Number(r.amountBaht || 0).toLocaleString('th-TH')}
+                          ฿{Number(r.amountBaht || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="px-3 py-2.5">{originLabel(r.origin)}</TableCell>
                         <TableCell className="px-3 py-2.5">{statusBadge(r.status)}</TableCell>

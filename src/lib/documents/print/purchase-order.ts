@@ -97,25 +97,25 @@ export function buildPurchaseOrderPrintHtml(params: {
   if (discountN > 0) {
     totalRows.push({
       label: printT(L, 'lineSubtotal'),
-      value: lineSumN.toLocaleString(loc, { minimumFractionDigits: 2 }),
+      value: lineSumN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     });
     totalRows.push({
       label: printT(L, 'discount'),
-      value: `− ${discountN.toLocaleString(loc, { minimumFractionDigits: 2 })}`,
+      value: `− ${discountN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
     });
   }
   totalRows.push(
     {
       label: printT(L, 'subtotal'),
-      value: amountBeforeTaxN.toLocaleString(loc, { minimumFractionDigits: 2 }),
+      value: amountBeforeTaxN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     },
     {
       label: L === 'en' ? `${printT(L, 'vat')} 7%` : 'ภาษีมูลค่าเพิ่ม 7%',
-      value: vatAmountN.toLocaleString(loc, { minimumFractionDigits: 2 }),
+      value: vatAmountN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     },
     {
       label: printT(L, 'grandTotal'),
-      value: `฿ ${totalAmountN.toLocaleString(loc, { minimumFractionDigits: 2 })}`,
+      value: `฿ ${totalAmountN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       grand: true,
     },
   );
@@ -127,8 +127,8 @@ export function buildPurchaseOrderPrintHtml(params: {
       const upN = Number(line.unitPrice ?? 0);
       const amN = Number(line.amount ?? 0);
       const qty = qtyN.toLocaleString(loc);
-      const up = upN.toLocaleString(loc, { minimumFractionDigits: 2 });
-      const am = amN.toLocaleString(loc, { minimumFractionDigits: 2 });
+      const up = upN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const am = amN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       return `<tr>
         <td class="sd-num">${idx + 1}</td>
         <td>${desc}</td>
@@ -150,7 +150,7 @@ export function buildPurchaseOrderPrintHtml(params: {
         due = ` (${printT(L, 'milestoneDue')} ${ds})`;
       }
       const amt = Number(m.amount ?? 0);
-      return `<li>${printT(L, 'milestoneLabel')} ${m.sequence ?? '—'}: ${escapeHtmlDoc(m.label || '—')} — ฿${amt.toLocaleString(loc, { minimumFractionDigits: 2 })}${due}</li>`;
+      return `<li>${printT(L, 'milestoneLabel')} ${m.sequence ?? '—'}: ${escapeHtmlDoc(m.label || '—')} — ฿${amt.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}${due}</li>`;
     })
     .join('');
 

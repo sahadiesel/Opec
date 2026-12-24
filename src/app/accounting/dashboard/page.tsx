@@ -410,7 +410,7 @@ export default function AccountingDashboardPage() {
         id: item.id,
         type: 'Collection',
         label: `Overdue AR: ${item.documentNo}`,
-        sub: `฿${item.outstandingAmount.toLocaleString()}`,
+        sub: `฿${item.outstandingAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         status: 'OVERDUE',
         link: '/accounts-receivable',
         priority: 'high'
@@ -483,14 +483,14 @@ export default function AccountingDashboardPage() {
 
         {/* Top KPI Row */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-          <StatCard title="ลูกหนี้ค้างรับ" value={`฿${stats.outstandingAR.toLocaleString()}`} sub="Total AR Portfolio" icon={ArrowUpRight} colorClass="border-l-blue-600" />
-          <StatCard title="เจ้าหนี้ค้างจ่าย" value={`฿${stats.pendingAP.toLocaleString()}`} sub="Total AP Liability" icon={ArrowDownLeft} colorClass="border-l-red-600" />
+          <StatCard title="ลูกหนี้ค้างรับ" value={`฿${stats.outstandingAR.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Total AR Portfolio" icon={ArrowUpRight} colorClass="border-l-blue-600" />
+          <StatCard title="เจ้าหนี้ค้างจ่าย" value={`฿${stats.pendingAP.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Total AP Liability" icon={ArrowDownLeft} colorClass="border-l-red-600" />
           <StatCard title="ใบแจ้งหนี้ค้าง" value={stats.pendingBilling} sub="Draft / รอลูกค้า" icon={Receipt} colorClass="border-l-amber-500" />
           <StatCard title="ใบกำกับภาษีร่าง" value={stats.draftInvoices} sub="Draft Tax Invoices" icon={FileBadge} colorClass="border-l-indigo-500" />
           <StatCard title="รอจ่ายเงินเดือน" value={stats.payrollWaiting} sub="Payroll Handoff" icon={Coins} colorClass="border-l-purple-600" />
           <StatCard
             title="ยอดเงินสดรวม"
-            value={canViewBankBalances ? `฿${stats.totalCash.toLocaleString()}` : '—'}
+            value={canViewBankBalances ? `฿${stats.totalCash.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—'}
             sub={canViewBankBalances ? 'ไม่รวมวงเงิน OD' : 'เฉพาะผู้จัดการบัญชี'}
             icon={Wallet}
             colorClass="border-l-green-600"
@@ -541,7 +541,7 @@ export default function AccountingDashboardPage() {
                           <p className="text-muted-foreground font-mono">Due: {formatYmdLocalThaiBE(item.dueDate)}</p>
                         </div>
                         <div className="text-right">
-                          <p className="font-black text-blue-700">฿{item.outstandingAmount.toLocaleString()}</p>
+                          <p className="font-black text-blue-700">฿{item.outstandingAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
                           <Badge variant="outline" className="text-[8px] h-4">{item.status}</Badge>
                         </div>
                       </div>
@@ -566,7 +566,7 @@ export default function AccountingDashboardPage() {
                           <p className="text-muted-foreground font-mono">Due: {formatYmdLocalThaiBE(item.dueDate)}</p>
                         </div>
                         <div className="text-right">
-                          <p className="font-black text-red-600">฿{item.outstandingAmount.toLocaleString()}</p>
+                          <p className="font-black text-red-600">฿{item.outstandingAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
                           <Badge variant="outline" className="text-[8px] h-4">{item.status}</Badge>
                         </div>
                       </div>

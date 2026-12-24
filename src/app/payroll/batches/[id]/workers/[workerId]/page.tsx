@@ -375,7 +375,7 @@ export default function PayrollBatchWorkerLinePage({
       const totalBaht = fresh.reduce((s, x) => s + (Number(x.amount) || 0), 0);
       toast({
         title: 'ดึงรายการแก้ไขย้อนหลังแล้ว',
-        description: `เพิ่ม ${fresh.length} รายการ · รวม ฿${totalBaht.toLocaleString()} (คำนวณจากสูตร PO/ตำแหน่ง)`,
+        description: `เพิ่ม ${fresh.length} รายการ · รวม ฿${totalBaht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (คำนวณจากสูตร PO/ตำแหน่ง)`,
       });
     } catch (e) {
       toast({
@@ -1515,8 +1515,8 @@ export default function PayrollBatchWorkerLinePage({
                         <>
                           {' '}
                           (คำนวณใหม่ Gross ฿
-                          {Number(line.snapshotBackfillComputedGross || 0).toLocaleString()} · Net ฿
-                          {Number(line.snapshotBackfillComputedNet || 0).toLocaleString()})
+                          {Number(line.snapshotBackfillComputedGross || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · Net ฿
+                          {Number(line.snapshotBackfillComputedNet || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                         </>
                       ) : null}
                     </p>
@@ -1605,7 +1605,7 @@ export default function PayrollBatchWorkerLinePage({
                         <TableCell className="text-right font-medium tabular-nums text-primary leading-tight text-xs py-1.5">
                           {dayAmt > 0 ? (
                             <>
-                              ฿{dayAmt.toLocaleString()}
+                              ฿{dayAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               {usedAverageFallback && (
                                 <span className="block text-[9px] font-normal text-muted-foreground leading-tight">
                                   เฉลี่ยจาก snapshot
@@ -1639,7 +1639,7 @@ export default function PayrollBatchWorkerLinePage({
                       รวม (รายวันในตาราง)
                     </TableCell>
                     <TableCell className="text-right py-2.5 tabular-nums text-primary">
-                      ฿{dailyDisplay.total.toLocaleString()}
+                      ฿{dailyDisplay.total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </TableCell>
                     <TableCell className="py-2.5" />
                   </TableRow>
@@ -1837,7 +1837,7 @@ export default function PayrollBatchWorkerLinePage({
                       หักคืนเบิกล่วงหน้า (อัตโนมัติ · จ่ายแล้วรอหักสลิป)
                     </span>
                     <span className="font-mono tabular-nums shrink-0">
-                      −฿{cashAdvanceRecoveryAmount.toLocaleString()}
+                      −฿{cashAdvanceRecoveryAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <p className="text-[11px] text-muted-foreground leading-snug">
@@ -1905,7 +1905,7 @@ export default function PayrollBatchWorkerLinePage({
                 ไม่หักประกันสังคม และไม่หัก ภงด.1 — ยอดหักจากค่าแรง × อัตราในตาราง「แบบเหมาค่าแรง」ของสัญญาที่ทำงาน มีสลิปการทำงาน (ไม่ใช่สลิปเงินเดือน) และใบหัก ณ ที่จ่าย 50ทวิ
               </p>
               <p className="text-sm font-mono tabular-nums">
-                ยอดหักในงวดนี้ ฿{Number(line.deductionsBreakdown?.[LUMP_SUM_WHT_DEDUCTION_KEY] || 0).toLocaleString()}
+                ยอดหักในงวดนี้ ฿{Number(line.deductionsBreakdown?.[LUMP_SUM_WHT_DEDUCTION_KEY] || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </p>
             </div>
             ) : (
@@ -2061,7 +2061,7 @@ export default function PayrollBatchWorkerLinePage({
                     {previewNetLoading ? (
                       <Loader2 className="h-4 w-4 animate-spin inline text-muted-foreground" />
                     ) : (
-                      <>฿{(previewPitAuto ?? pitFromLine).toLocaleString()}</>
+                      <>฿{(previewPitAuto ?? pitFromLine).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
                     )}
                   </span>
                 </div>
@@ -2072,7 +2072,7 @@ export default function PayrollBatchWorkerLinePage({
                   ) : (
                     ' ใน HR settings'
                   )}{' '}
-                  — ยอดที่บันทึกในงวดแล้ว: ฿{pitFromLine.toLocaleString()}
+                  — ยอดที่บันทึกในงวดแล้ว: ฿{pitFromLine.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
               </div>
             </div>

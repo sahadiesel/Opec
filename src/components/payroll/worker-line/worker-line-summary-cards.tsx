@@ -36,7 +36,7 @@ export function WorkerLineSummaryCards({
           </CardDescription>
         </CardHeader>
         <CardContent className="text-2xl font-black text-primary">
-          ฿{grossAmount.toLocaleString()}
+          ฿{grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </CardContent>
       </Card>
       <Card>
@@ -51,7 +51,7 @@ export function WorkerLineSummaryCards({
           </CardDescription>
         </CardHeader>
         <CardContent className="text-2xl font-black text-primary">
-          ฿{pageIncomeTotal.toLocaleString()}
+          ฿{pageIncomeTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
         </CardContent>
       </Card>
       <Card>
@@ -59,14 +59,14 @@ export function WorkerLineSummaryCards({
           <CardTitle className="text-xs uppercase text-muted-foreground">Net (ยอดตรงสลิป)</CardTitle>
           <CardDescription className="text-[11px] leading-snug">
             {isSupplementalBatch
-              ? `สุทธิการจ่ายตกเบิกครั้งนี้ · บันทึกในงวด ฿${lineNetAmount.toLocaleString()}`
+              ? `สุทธิการจ่ายตกเบิกครั้งนี้ · บันทึกในงวด ฿${lineNetAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
               : priorPaidNetTotal > 0.005
-                ? `หลังหักยอดที่ชำระไปแล้ว ฿${priorPaidNetTotal.toLocaleString()} · บันทึกในงวด ฿${lineNetAmount.toLocaleString()}`
-                : `ตรงกับหน้า batch / สลิป · ฿${lineNetAmount.toLocaleString()}`}
+                ? `หลังหักยอดที่ชำระไปแล้ว ฿${priorPaidNetTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · บันทึกในงวด ฿${lineNetAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : `ตรงกับหน้า batch / สลิป · ฿${lineNetAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </CardDescription>
         </CardHeader>
         <CardContent className="text-2xl font-black text-emerald-700 flex items-center gap-2 min-h-[2.5rem]">
-          <>฿{displayNetPay.toLocaleString()}</>
+          <>฿{displayNetPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
         </CardContent>
       </Card>
     </div>

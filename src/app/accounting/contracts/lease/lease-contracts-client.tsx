@@ -319,7 +319,7 @@ export function LeaseContractsClient({ leaseKind }: { leaseKind: LeaseContractKi
                         {row.rentedItemDescription}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
-                        {row.monthlyRentAmount.toLocaleString('th-TH', { minimumFractionDigits: 2 })}
+                        {row.monthlyRentAmount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="whitespace-nowrap">{formatYmdRangeThaiBE(row.startDate, row.endDate)}</TableCell>
                       <TableCell className="text-center">{row.paymentDayOfMonth}</TableCell>
@@ -466,20 +466,22 @@ export function LeaseContractsClient({ leaseKind }: { leaseKind: LeaseContractKi
               <div className="sm:col-span-2 rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-0.5">
                 <p>
                   VAT {createPreview.vatRatePercent}% = ฿
-                  {createPreview.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {createPreview.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   {' · '}รวมก่อนหัก = ฿
-                  {createPreview.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  {createPreview.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </p>
                 <p>
                   หัก ณ ที่จ่าย = ฿
                   {createPreview.withholdingTaxAmount.toLocaleString(undefined, {
                     minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                   })}
                   {' · '}
                   <strong>
                     สุทธิโอน ฿
                     {createPreview.netPayableAmount.toLocaleString(undefined, {
                       minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                     })}
                   </strong>
                 </p>

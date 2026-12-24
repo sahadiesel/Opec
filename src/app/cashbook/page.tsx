@@ -377,7 +377,7 @@ export default function CashbookPage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">รายรับ (รับเก็บ / นับ งบ)</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-green-700">฿ {stats.pnlIn.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+              <div className="text-3xl font-black text-green-700">฿ {stats.pnlIn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <div className="flex items-center gap-1 text-[10px] text-muted-foreground mt-1">
                 <TrendingUp className="h-3 w-3 text-green-600" /> รวม: รับลูกค้า, รับเงินคืนจาก Petty — ยกเว้นโอน ธ-ธ, รับ Petty
               </div>
@@ -388,7 +388,7 @@ export default function CashbookPage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">รายจ่าย (จ่ายจริง / นับ งบ)</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-red-600">฿ {stats.pnlOut.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+              <div className="text-3xl font-black text-red-600">฿ {stats.pnlOut.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <div className="flex items-center gap-1 text-[10px] text-muted-foreground mt-1">
                 <TrendingDown className="h-3 w-3 text-red-600" /> รวม: คู่ค้า, เงินเดือน, ภาษี, อื่น ๆ, โอนไป Petty
               </div>
@@ -399,7 +399,7 @@ export default function CashbookPage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">รายรับ - รายจ่าย (งบ) สุทธิ</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-primary">฿ {stats.net.toLocaleString(undefined, { maximumFractionDigits: 2 })}</div>
+              <div className="text-3xl font-black text-primary">฿ {stats.net.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <p className="text-[10px] text-muted-foreground mt-1">
                 งวด {formatPayrollYearMonthThaiBE(monthYm)} · จากรายการในเดือนที่เลือก (ไม่รวมโอนภายใน ธ-ธ เป็นขาย-ซื้อ)
               </p>
@@ -643,12 +643,12 @@ export default function CashbookPage() {
                         </TableCell>
                         <TableCell className="w-[12%] py-2 align-middle text-right text-sm">
                           {entry.direction === 'IN' ? (
-                            <span className="whitespace-nowrap font-black tabular-nums text-green-700">฿ {safeAmt.toLocaleString()}</span>
+                            <span className="whitespace-nowrap font-black tabular-nums text-green-700">฿ {safeAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                           ) : '-'}
                         </TableCell>
                         <TableCell className="w-[12%] py-2 align-middle text-right text-sm">
                           {entry.direction === 'OUT' ? (
-                            <span className="whitespace-nowrap font-black tabular-nums text-red-600">฿ {safeAmt.toLocaleString()}</span>
+                            <span className="whitespace-nowrap font-black tabular-nums text-red-600">฿ {safeAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                           ) : '-'}
                         </TableCell>
                         <TableCell className="w-[6%] py-2 pr-6 align-middle text-right">

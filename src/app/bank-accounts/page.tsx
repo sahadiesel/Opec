@@ -396,7 +396,7 @@ export default function BankAccountsPage() {
                         )}
                       </TableCell>
                       <TableCell className="text-right font-black text-primary">
-                        {acc.currency} {acc.currentBalance.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        {acc.currency} {acc.currentBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell>
                         <Badge variant={acc.status === 'ACTIVE' ? 'default' : 'secondary'} className={acc.status === 'ACTIVE' ? 'bg-green-600' : ''}>

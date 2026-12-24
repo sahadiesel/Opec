@@ -184,7 +184,7 @@ export default function APBillDetailPage({ params }: { params: Promise<{ id: str
               <CardContent className="text-sm space-y-2">
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">ยอดค้างจ่าย:</span>
-                  <span className="font-black text-primary">฿ {bill.totalAmount.toLocaleString()}</span>
+                  <span className="font-black text-primary">฿ {bill.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 </div>
               </CardContent>
             </Card>

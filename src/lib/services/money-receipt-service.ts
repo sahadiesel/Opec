@@ -160,7 +160,7 @@ export async function confirmPaymentAndIssueMoneyReceipt(
   const ceiling = roundMoney2(inv.totalAmount);
   if (amt > ceiling + 0.005) {
     throw new Error(
-      `ยอดรับต้องไม่เกินยอดตามใบกำกับ (${ceiling.toLocaleString('th-TH', { minimumFractionDigits: 2 })} ${inv.currency})`,
+      `ยอดรับต้องไม่เกินยอดตามใบกำกับ (${ceiling.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${inv.currency})`,
     );
   }
 
@@ -172,7 +172,7 @@ export async function confirmPaymentAndIssueMoneyReceipt(
   }
   if (requestedWht > invoiceWht + 0.005) {
     throw new Error(
-      `ยอดหัก ณ ที่จ่ายต้องไม่เกินตามใบกำกับ (${invoiceWht.toLocaleString('th-TH', { minimumFractionDigits: 2 })})`,
+      `ยอดหัก ณ ที่จ่ายต้องไม่เกินตามใบกำกับ (${invoiceWht.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
     );
   }
 

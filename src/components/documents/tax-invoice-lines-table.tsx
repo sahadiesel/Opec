@@ -106,10 +106,10 @@ export function TaxInvoiceLinesTable({
                 <TableCell className="text-right tabular-nums">{row.q.toLocaleString(numberLocale)}</TableCell>
                 <TableCell className="text-right">{row.unit}</TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {row.up.toLocaleString(numberLocale, { minimumFractionDigits: 2 })}
+                  {row.up.toLocaleString(numberLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </TableCell>
                 <TableCell className="text-right tabular-nums font-medium">
-                  {row.am.toLocaleString(numberLocale, { minimumFractionDigits: 2 })}
+                  {row.am.toLocaleString(numberLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </TableCell>
               </TableRow>
             ))

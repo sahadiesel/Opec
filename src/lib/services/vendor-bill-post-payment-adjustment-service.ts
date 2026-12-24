@@ -394,7 +394,7 @@ export async function settleVendorBillPostPaymentAdjustment(
   const amount = roundMoney2(input.amount != null ? Number(input.amount) : expected);
   if (!Number.isFinite(amount) || amount <= 0.005) throw new Error('ยอดไม่ถูกต้อง');
   if (Math.abs(amount - expected) > 0.05) {
-    throw new Error(`ยอดต้องเท่ากับส่วนต่าง ฿${expected.toLocaleString('th-TH', { minimumFractionDigits: 2 })}`);
+    throw new Error(`ยอดต้องเท่ากับส่วนต่าง ฿${expected.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
   }
 
   const now = Date.now();

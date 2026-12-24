@@ -65,7 +65,7 @@ function WorkerPayslipRow({
     <TableRow>
       <TableCell className="font-mono text-xs">{line.payrollBatchId}</TableCell>
       <TableCell className="text-sm">{periodLabel}</TableCell>
-      <TableCell className="text-right tabular-nums">฿{line.netAmount.toLocaleString('th-TH')}</TableCell>
+      <TableCell className="text-right tabular-nums">฿{line.netAmount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
       <TableCell className="text-right">
         <div className="flex justify-end gap-2">
           {model ? (

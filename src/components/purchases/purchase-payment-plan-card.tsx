@@ -750,8 +750,8 @@ export function PurchasePaymentPlanCard({
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className={sumOk ? 'text-green-700 font-medium' : 'text-destructive font-medium'}>
-                รวมงวด: ฿{roundMoney2(list.reduce((s, m) => s + m.amount, 0)).toLocaleString(undefined, { minimumFractionDigits: 2 })} / ยอดสุทธิ PO ฿
-                {purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}{' '}
+                รวมงวด: ฿{roundMoney2(list.reduce((s, m) => s + m.amount, 0)).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / ยอดสุทธิ PO ฿
+                {purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                 {sumOk ? '✓' : '(ต้องเท่ากัน)'}
               </span>
               {planEditable && list.length > 0 && !hasLocked && (
@@ -792,15 +792,15 @@ export function PurchasePaymentPlanCard({
                     <TableCell className="font-medium">{m.label}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{dueDisplay(m.dueDate)}</TableCell>
                     <TableCell className="text-right font-bold">
-                      ฿{m.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ฿{m.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </TableCell>
                     {whtRate > 0 ? (
                       <>
                         <TableCell className="text-right text-muted-foreground">
-                          ฿{whtAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ฿{whtAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="text-right font-semibold text-primary">
-                          ฿{netPay.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ฿{netPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                       </>
                     ) : null}

@@ -2124,7 +2124,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                                 {effectiveSellOnshore(r) > 0 ? (
                                   <>
                                     <span className="text-xs text-muted-foreground font-normal">{contract.currency} </span>
-                                    {effectiveSellOnshore(r).toLocaleString()}
+                                    {effectiveSellOnshore(r).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </>
                                 ) : (
                                   <span className="text-muted-foreground">—</span>
@@ -2137,7 +2137,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                                 {effectiveSellOffshore(r) > 0 ? (
                                   <>
                                     <span className="text-xs text-muted-foreground font-normal">{contract.currency} </span>
-                                    {effectiveSellOffshore(r).toLocaleString()}
+                                    {effectiveSellOffshore(r).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </>
                                 ) : (
                                   <span className="text-muted-foreground">—</span>
@@ -2160,7 +2160,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                                           </span>
                                           <span className="text-xs text-muted-foreground font-normal">{contract.currency}</span>
                                           <span>
-                                            {onEff > 0 ? onEff.toLocaleString() : '—'}
+                                            {onEff > 0 ? onEff.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
                                           </span>
                                         </div>
                                         <div className="flex items-center gap-1 text-amber-700 font-bold">
@@ -2169,7 +2169,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                                           </span>
                                           <span className="text-xs text-muted-foreground font-normal">{contract.currency}</span>
                                           <span>
-                                            {offEff > 0 ? offEff.toLocaleString() : '—'}
+                                            {offEff > 0 ? offEff.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}
                                           </span>
                                         </div>
                                       </>

@@ -373,16 +373,16 @@ export default function NewPurchaseRequestPage() {
             <div className="flex flex-wrap justify-end gap-6 rounded-lg bg-muted/30 p-4 text-sm">
               <div className="text-right">
                 <div className="text-muted-foreground">รวมบรรทัด (ฐานตามโหมด)</div>
-                <div className="font-mono font-semibold text-lg">฿{lineSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                <div className="font-mono font-semibold text-lg">฿{lineSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               </div>
               <div className="text-right">
                 <div className="text-muted-foreground">ภาษี 7%</div>
-                <div className="font-mono font-semibold text-lg">฿{totals.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</div>
+                <div className="font-mono font-semibold text-lg">฿{totals.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               </div>
               <div className="text-right">
                 <div className="text-muted-foreground">ยอดสุทธิ</div>
                 <div className="font-mono font-bold text-xl text-primary">
-                  ฿{totals.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  ฿{totals.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
             </div>

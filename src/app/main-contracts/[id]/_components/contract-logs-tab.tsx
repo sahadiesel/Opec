@@ -29,7 +29,7 @@ function formatValueByKey(key: string, value: any) {
     return formatDateThaiBE(value);
   }
   if ((key === 'sellRate' || key === 'sellRateOnshore' || key === 'sellRateOffshore' || key === 'costBaseline' || key === 'onshore' || key === 'offshore') && typeof value === 'number') {
-    return value.toLocaleString();
+    return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   return String(value);
 }

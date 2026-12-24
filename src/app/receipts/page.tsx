@@ -307,7 +307,7 @@ export default function MoneyReceiptsListPage() {
                       <TableCell className="text-sm">{custById.get(r.customerId) ?? r.customerId}</TableCell>
                       <TableCell className="text-sm">{formatStoredDateThaiBE(r.receiptDate)}</TableCell>
                       <TableCell className="text-right text-sm">
-                        {r.currency} {r.amount.toLocaleString()}
+                        {r.currency} {r.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="text-sm whitespace-nowrap">
                         {documentCreatorDisplayName(r)}

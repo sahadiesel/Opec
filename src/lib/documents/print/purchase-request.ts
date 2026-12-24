@@ -46,15 +46,15 @@ export function buildPurchaseRequestPrintHtml(params: {
   const totalRows: { label: string; value: string; grand?: boolean }[] = [
     {
       label: printT(L, 'subtotal'),
-      value: amountBeforeTaxN.toLocaleString(loc, { minimumFractionDigits: 2 }),
+      value: amountBeforeTaxN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     },
     {
       label: L === 'en' ? `${printT(L, 'vat')} 7%` : 'ภาษีมูลค่าเพิ่ม 7%',
-      value: vatAmountN.toLocaleString(loc, { minimumFractionDigits: 2 }),
+      value: vatAmountN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
     },
     {
       label: printT(L, 'grandTotal'),
-      value: `฿ ${totalAmountN.toLocaleString(loc, { minimumFractionDigits: 2 })}`,
+      value: `฿ ${totalAmountN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       grand: true,
     },
   ];
@@ -69,8 +69,8 @@ export function buildPurchaseRequestPrintHtml(params: {
         <td class="sd-num">${idx + 1}</td>
         <td>${desc}</td>
         <td class="sd-right">${qtyN.toLocaleString(loc)}</td>
-        <td class="sd-right">${upN.toLocaleString(loc, { minimumFractionDigits: 2 })}</td>
-        <td class="sd-right">${amN.toLocaleString(loc, { minimumFractionDigits: 2 })}</td>
+        <td class="sd-right">${upN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+        <td class="sd-right">${amN.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
       </tr>`;
     })
     .join('');

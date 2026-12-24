@@ -279,8 +279,8 @@ export default function AttendanceOvertimeApprovalPage() {
       toast({
         title: 'อนุมัติ OT แล้ว',
         description: hasTimeRange && startHm && endHm
-          ? `${formatAttendanceHmRange(startHm, endHm)} · ${formatAttendanceOvertimeHours(recordedHours)} ชม. · ประมาณ ${amount.toLocaleString('th-TH')} บาท${segmentNote} (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`
-          : `${formatAttendanceOvertimeHours(recordedHours)} ชม. · ประมาณ ${amount.toLocaleString('th-TH')} บาท (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`,
+          ? `${formatAttendanceHmRange(startHm, endHm)} · ${formatAttendanceOvertimeHours(recordedHours)} ชม. · ประมาณ ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท${segmentNote} (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`
+          : `${formatAttendanceOvertimeHours(recordedHours)} ชม. · ประมาณ ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`,
       });
     } catch (e) {
       toast({

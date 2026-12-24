@@ -29,7 +29,7 @@ export const DEFAULT_PIT_PROGRESSIVE_BANDS: PitProgressiveBand[] = [
 export const THAI_PIT_STANDARD_MARGINAL_RATE_PERCENTS = [0, 5, 10, 15, 20, 25, 30, 35] as const;
 
 function formatBaht(n: number): string {
-  return n.toLocaleString('th-TH');
+  return n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** สร้างข้อความแสดงช่วงจากแถวติดกัน */

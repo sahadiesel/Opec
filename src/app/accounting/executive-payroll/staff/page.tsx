@@ -171,7 +171,7 @@ export default function ExecutivePayrollStaffListPage() {
                           {s.department} · {s.positionTitle}
                         </TableCell>
                         <TableCell className="text-right font-medium">
-                          ฿{(s.monthlySalary ?? 0).toLocaleString()}
+                          ฿{(s.monthlySalary ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell>
                           {s.status === 'ACTIVE' ? (

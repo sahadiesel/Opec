@@ -144,7 +144,7 @@ export function summarizeDailyCostBreakdown(
     details += `Default`;
   }
 
-  details += ` = ${currency} ${costValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+  details += ` = ${currency} ${costValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   
   if (condition.payableConditionText) {
     details += ` | Rule: ${condition.payableConditionText}`;

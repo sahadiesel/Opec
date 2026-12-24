@@ -151,7 +151,7 @@ export default function AccountingCashAdvancesPayoutQueuePage() {
                         <TableCell className="font-mono font-semibold text-primary">{r.requestNo}</TableCell>
                         <TableCell>{r.subjectNameSnapshot}</TableCell>
                         <TableCell className="text-right font-semibold">
-                          ฿{Number(r.amountBaht || 0).toLocaleString('th-TH')}
+                          ฿{Number(r.amountBaht || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="max-w-[280px]">
                           {bankOk ? (

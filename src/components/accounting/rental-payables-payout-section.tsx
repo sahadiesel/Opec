@@ -237,21 +237,24 @@ export function RentalPayablesPayoutSection({ enabled }: { enabled: boolean }) {
                           ฿{(
                             Number(p.baseRentAmount) ||
                             Math.max(0, (Number(p.grossAmount) || 0) - (Number(p.vatAmount) || 0))
-                          ).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           ฿{(Number(p.vatAmount) || 0).toLocaleString(undefined, {
                             minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                           })}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm">
                           ฿{(Number(p.grossAmount) || 0).toLocaleString(undefined, {
                             minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                           })}
                         </TableCell>
                         <TableCell className="text-right font-mono text-sm font-semibold">
                           ฿{(Number(p.netPayableAmount) || 0).toLocaleString(undefined, {
                             minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                           })}
                         </TableCell>
                         <TableCell className="font-mono text-sm">{formatYmdLocalThaiBE(p.dueDate)}</TableCell>
@@ -288,7 +291,7 @@ export function RentalPayablesPayoutSection({ enabled }: { enabled: boolean }) {
                     {describeYearMonthScopeFilter(yearFilterCe, monthScope)}
                   </span>
                   <span className="font-mono font-bold tabular-nums">
-                    ฿{sumGross.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    ฿{sumGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               ) : null}

@@ -238,7 +238,7 @@ export default function ClientPortalPoDetailPage() {
                       <TableCell className="w-1/5 px-3 text-right align-top">
                         <div className="flex flex-col items-end gap-0.5">
                           <span className="font-bold text-emerald-800 dark:text-emerald-400">
-                            ฿{Number(sellRate).toLocaleString(nf)}
+                            ฿{Number(sellRate).toLocaleString(nf, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
                           {unit ? (
                             <span className="text-[10px] uppercase text-muted-foreground">

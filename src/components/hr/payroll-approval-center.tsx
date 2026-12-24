@@ -136,7 +136,7 @@ const OFFICE_PAYSLIP_AFTER_APPROVAL = new Set(['HR_APPROVED', 'FINANCE_APPROVED'
 const D6_COMPACT_LIST_TABLE = COMPACT_LIST_TABLE;
 
 function moneyTH(n: number) {
-  return `฿${Number(n || 0).toLocaleString('th-TH')}`;
+  return `฿${Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function CheckRow({ c, forceOpen }: { c: ValidationCheck; forceOpen?: boolean }) {

@@ -403,7 +403,7 @@ export default function ExecutivePayrollPage() {
                       <TableCell className="text-xs text-muted-foreground">{formatYmdRangeThaiBE(run.payrollPeriodStart, run.payrollPeriodEnd)}</TableCell>
                       <TableCell className="text-center font-bold">{run.staffCount} คน</TableCell>
                       <TableCell className="text-right font-black text-primary">
-                        ฿{run.netAmount.toLocaleString()}
+                        ฿{run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell>
                         <OfficePayrollRunStatusBadge status={run.status} flavor="executive" />

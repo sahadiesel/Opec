@@ -799,7 +799,7 @@ export function PurchaseVendorBillsList({ mode }: { mode: PurchaseVendorBillsLis
                           : ''}
                       </span>
                       <span className="font-mono font-bold text-base tabular-nums">
-                        ฿{billsFilteredPaidSum.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        ฿{billsFilteredPaidSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
                     {billsFiltered.length > VENDOR_BILLS_PAGE_SIZE ? (

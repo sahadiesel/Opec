@@ -140,7 +140,7 @@ export async function prepareTaxInvoiceArReceiptUpdate(
 
   if (amt > remaining + 0.02) {
     throw new Error(
-      `ยอดรับเกินยอดค้างชำระในลูกหนี้ (คงเหลือ ${remaining.toLocaleString('th-TH', { minimumFractionDigits: 2 })})`,
+      `ยอดรับเกินยอดค้างชำระในลูกหนี้ (คงเหลือ ${remaining.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
     );
   }
 

@@ -417,7 +417,7 @@ export function AccountingContent() {
                         <TableCell className="font-mono text-xs text-muted-foreground">{r.taxInvoiceNo}</TableCell>
                         <TableCell className="text-sm">{formatStoredDateThaiBE(r.receiptDate)}</TableCell>
                         <TableCell className="text-right text-sm">
-                          {r.currency} {r.amount.toLocaleString()}
+                          {r.currency} {r.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                           <Button variant="ghost" size="icon" asChild>

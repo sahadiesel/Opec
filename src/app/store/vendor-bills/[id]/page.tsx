@@ -1355,8 +1355,8 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
         title: 'บันทึกฐานหัก ณ ที่จ่ายแล้ว',
         description:
           cap > 0.005 && capped + 0.001 < n
-            ? `ปรับให้ไม่เกินยอดรวมในใบ (ก่อนหัก ณ ที่จ่าย) ฿${cap.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
-            : `ใช้ฐาน ฿${capped.toLocaleString(undefined, { minimumFractionDigits: 2 })}`,
+            ? `ปรับให้ไม่เกินยอดรวมในใบ (ก่อนหัก ณ ที่จ่าย) ฿${cap.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : `ใช้ฐาน ฿${capped.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       });
       setWhtTaxBaseDialogOpen(false);
     } finally {
@@ -1751,6 +1751,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                                 ฿
                                 {Number(row.amountInclVat || 0).toLocaleString(undefined, {
                                   minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                                 })}
                               </td>
                               <td className="py-2 pr-3">
@@ -1798,6 +1799,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                               ฿
                               {vendorBillTotalInclVat(bill, purchase).toLocaleString(undefined, {
                                 minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                               })}
                             </td>
                             <td className="py-2 pr-3">
@@ -1842,6 +1844,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                       ฿
                       {vendorBillRemainingForPendingInstallments(bill, purchase).toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                       })}
                     </span>
                     {bill.paymentInstallments?.some((i) => i.payStatus === 'PAID') ? (
@@ -1865,6 +1868,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                               {i.label} · ฿
                               {Number(i.amountInclVat || 0).toLocaleString(undefined, {
                                 minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                               })}{' '}
                               · {i.cashbookEntryNo || i.cashbookEntryId || '—'}
                             </li>
@@ -2062,6 +2066,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                                 {i.label} · ฿
                                 {Number(i.amountInclVat || 0).toLocaleString(undefined, {
                                   minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                                 })}
                               </SelectItem>
                             ))}
@@ -2084,7 +2089,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                             .filter((b) => b.status === 'ACTIVE')
                             .map((b) => (
                               <SelectItem key={b.id} value={b.id}>
-                                {b.bankName} · {b.accountNumber} (฿{b.currentBalance.toLocaleString()})
+                                {b.bankName} · {b.accountNumber} (฿{b.currentBalance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                               </SelectItem>
                             ))}
                         </SelectContent>
@@ -2222,14 +2227,14 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                       <Input
                         readOnly
                         className="h-11 font-mono font-bold text-right bg-muted/50"
-                        value={`฿ ${bankDebitAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`}
+                        value={`฿ ${bankDebitAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                       />
                       {withholdingAtPayout && withholdingAtPayout.wht > 0.005 ? (
                         <div className="text-[11px] text-muted-foreground leading-snug space-y-1">
                           <p>
                             ยอดงวด (รวม VAT) ฿
-                            {payoutGrossInclVat.toLocaleString(undefined, { minimumFractionDigits: 2 })} — หัก ณ ที่จ่าย ฿
-                            {withholdingAtPayout.wht.toLocaleString(undefined, { minimumFractionDigits: 2 })} (
+                            {payoutGrossInclVat.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} — หัก ณ ที่จ่าย ฿
+                            {withholdingAtPayout.wht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (
                             {effectiveWhtRatePercent}%) ไม่ตัดจากบัญชีตอนโอน — ระบบสร้างหนังสือรับรองและเลขที่เมื่อยืนยันจ่าย
                           </p>
                         </div>
@@ -2362,6 +2367,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                       ฿
                       {billFinancialSlice.beforeTax.toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                       })}
                     </span>
                   </div>
@@ -2373,6 +2379,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                       ฿
                       {billFinancialSlice.vat.toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                       })}
                     </span>
                   </div>
@@ -2382,6 +2389,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                       ฿
                       {billFinancialSlice.gross.toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                       })}
                     </span>
                   </div>
@@ -2423,14 +2431,16 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                       )}
                       {withholdingPreview.baseBeforeVat.toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                       })}{' '}
                       · หัก ณ ที่จ่าย ฿
-                      {withholdingPreview.wht.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      {withholdingPreview.wht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </p>
                     <p className="font-bold text-base">
                       สุทธิที่โอนให้คู่ค้า (หลังหัก ณ ที่จ่าย) ฿
                       {withholdingPreview.netPaid.toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                       })}
                     </p>
                   </div>
@@ -2504,12 +2514,12 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
 
               <p className="text-xs text-muted-foreground border-t pt-2">
                 ยอดสุทธิทั้งใบสั่งซื้อ PO ฿
-                {purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                {purchase.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 {linkedMilestone
                   ? ` · งวดชำระ #${linkedMilestone.sequence}: ${linkedMilestone.label}`
                   : ''}
                 {bill.billAmount != null && bill.billAmount > 0 ? (
-                  <> · บันทึกยอดในใบนี้ ฿{bill.billAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</>
+                  <> · บันทึกยอดในใบนี้ ฿{bill.billAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>
                 ) : null}
               </p>
             </CardContent>
@@ -2772,6 +2782,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
                     ฿
                     {vendorBillTotalInclVat(bill, purchase).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                     })}
                   </span>
                 </p>
@@ -3160,7 +3171,7 @@ export default function StoreVendorBillDetailPage({ params }: { params: Promise<
               <DialogTitle>กำหนดฐานหัก ณ ที่จ่าย (เฉพาะใบนี้)</DialogTitle>
               <DialogDescription className="text-sm leading-relaxed">
                 ปกติระบบใช้ยอดก่อนภาษีตามสัดส่วน / VAT ของใบวางบิล — ถ้าฐานหักตามเอกสารไม่เท่ากับยอดนั้น ให้ระบุจำนวนเงินก่อนภาษีที่ใช้คูณอัตราหัก ณ ที่จ่าย (ไม่เกินยอดรวมในใบก่อนหัก ณ ที่จ่าย ฿
-                {grossInclVatForBill.toLocaleString(undefined, { minimumFractionDigits: 2 })})
+                {grossInclVatForBill.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-2 py-2">

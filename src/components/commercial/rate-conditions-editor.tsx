@@ -254,7 +254,7 @@ export function RateConditionsEditor({ parentType, parentId, appliesTo, user }: 
   // 4. Render Helpers
   const getRateDisplay = (c: RateCondition) => {
     switch (c.calculationMethod) {
-      case 'FLAT': return `฿${c.fixedAmount?.toLocaleString()}`;
+      case 'FLAT': return `฿${c.fixedAmount?.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       case 'MULTIPLIER': return `${c.multiplier}x ของฐาน`;
       case 'PERCENTAGE': return `${c.percentageOfBase}% ของฐาน`;
       case 'FORMULA': return `สูตรคำนวณ`;

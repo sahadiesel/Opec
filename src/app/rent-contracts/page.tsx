@@ -466,7 +466,7 @@ export default function RentContractsPage() {
                         {formatYmdRangeThaiBE(c.startDate, c.endDate)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums font-semibold">
-                        ฿{(Number(c.monthlyRentAmount) || 0).toLocaleString()}
+                        ฿{(Number(c.monthlyRentAmount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell className="text-center">{c.billingDayOfMonth}</TableCell>
                       <TableCell>{statusBadge(c.status)}</TableCell>

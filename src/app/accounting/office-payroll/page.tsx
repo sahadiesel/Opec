@@ -141,7 +141,7 @@ export default function AccountingOfficePayrollQueuePage() {
                         {formatYmdRangeThaiBE(run.payrollPeriodStart, run.payrollPeriodEnd)}
                       </TableCell>
                       <TableCell className="text-center font-semibold">{run.staffCount}</TableCell>
-                      <TableCell className="text-right font-black text-primary">฿{run.netAmount.toLocaleString()}</TableCell>
+                      <TableCell className="text-right font-black text-primary">฿{run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                       <TableCell>{getStatusBadge(run.status)}</TableCell>
                       <TableCell className="text-right pr-6" onClick={(e) => e.stopPropagation()}>
                         {canOpenPayoutDetail ? (

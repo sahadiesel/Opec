@@ -148,7 +148,7 @@ export default function OperationsDashboardPage() {
         tasks.push({
           id: `purchase-${p.id}`,
           type: 'อนุมัติใบสั่งซื้อ/จ้าง',
-          label: `${p.purchaseNo || p.id} · ฿${Number(p.totalAmount || 0).toLocaleString('th-TH')}`,
+          label: `${p.purchaseNo || p.id} · ฿${Number(p.totalAmount || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
           status: p.status === 'RETURNED_FOR_REVISION' ? 'ส่งแก้แล้ว' : 'รออนุมัติ',
           link: `/purchases/${p.id}`,
           priority: 'high',
@@ -178,7 +178,7 @@ export default function OperationsDashboardPage() {
         tasks.push({
           id: `worker-payroll-${b.id}`,
           type: 'อนุมัติยอดเงินคนงาน',
-          label: `งวด (period) ${b.payrollPeriodId} · ${b.totalWorkers ?? 0} คน · สุทธิ ฿${Number(b.netAmount || 0).toLocaleString('th-TH')}`,
+          label: `งวด (period) ${b.payrollPeriodId} · ${b.totalWorkers ?? 0} คน · สุทธิ ฿${Number(b.netAmount || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
           status: 'รออนุมัติ',
           link: `/hr/payroll-approval?batch=${b.id}`,
           priority: 'high',

@@ -162,18 +162,18 @@ export function WorkerInfoTab({
   const slipRateLabel = (mode: 'onshore' | 'offshore') => {
     if (!usePosDefault) {
       const eff = mode === 'onshore' ? onshoreEff : offshoreEff;
-      return eff?.rate != null ? `฿${eff.rate.toLocaleString('th-TH')} (กำหนดเอง)` : '—';
+      return eff?.rate != null ? `฿${eff.rate.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (กำหนดเอง)` : '—';
     }
     const fromContract = (assignedLaborQuotes ?? []).find((q) => q.workMode === mode && q.contractDaily > 0);
     if (fromContract) {
-      return `฿${fromContract.contractDaily.toLocaleString('th-TH')} (สัญญา)`;
+      return `฿${fromContract.contractDaily.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (สัญญา)`;
     }
     const fallback = mode === 'onshore'
       ? currentPosition?.defaultLaborCostOnshore
       : currentPosition?.defaultLaborCostOffshore;
     const n = Number(fallback);
     if (Number.isFinite(n) && n > 0) {
-      return `฿${n.toLocaleString('th-TH')} (ฐานตำแหน่ง)`;
+      return `฿${n.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (ฐานตำแหน่ง)`;
     }
     return '—';
   };
@@ -742,7 +742,7 @@ export function WorkerInfoTab({
                         <p>
                           {q.positionName} · {q.workMode === 'offshore' ? 'ออฟชอร์' : 'ออนชอร์'}{' '}
                           {q.contractDaily > 0 ? (
-                            <strong>฿{q.contractDaily.toLocaleString('th-TH')}</strong>
+                            <strong>฿{q.contractDaily.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                           ) : (
                             <span>สัญญานี้ยังไม่มีเรทต้นทุนของตำแหน่งนี้</span>
                           )}
@@ -796,9 +796,9 @@ export function WorkerInfoTab({
                   {' '}→ ฐานชม. = ราคารายวัน ÷ 14 · OT 1.5× = ฐานชม. × 1.5
                   {offshoreOtPreview ? (
                     <>
-                      {' '}· ตอนนี้ ฿{offshoreOtPreview.daily.toLocaleString('th-TH')} → ปกติ ฿
-                      {offshoreOtPreview.normalHourly.toLocaleString('th-TH')}/ชม. · OT ฿
-                      {offshoreOtPreview.ot15Hourly.toLocaleString('th-TH')}/ชม.
+                      {' '}· ตอนนี้ ฿{offshoreOtPreview.daily.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} → ปกติ ฿
+                      {offshoreOtPreview.normalHourly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ชม. · OT ฿
+                      {offshoreOtPreview.ot15Hourly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/ชม.
                     </>
                   ) : (
                     <> (เช่น ฿1,400 → ปกติ ฿100/ชม. · OT ฿150/ชม.)</>

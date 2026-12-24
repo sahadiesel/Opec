@@ -48,7 +48,7 @@ import {
 import { openStandardPrintWindow } from '@/lib/documents/standard-document-print';
 
 function formatMoney(amount: number, currency = 'THB'): string {
-  return `${currency} ${amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+  return `${currency} ${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 export default function WithholdingOpecPage() {

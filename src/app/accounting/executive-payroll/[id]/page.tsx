@@ -469,9 +469,9 @@ export default function ExecutivePayrollDetailPage({ params }: { params: Promise
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard title="จำนวนพนักงาน" value={`${run.staffCount} คน`} sub="Executive payroll" icon={Users} colorClass="border-l-blue-600" />
-          <StatCard title="ยอดจ่ายรวม (Gross)" value={`฿${run.grossAmount.toLocaleString()}`} sub="Base Salary + Fixed Allowances" icon={Calculator} colorClass="border-l-amber-500" />
-          <StatCard title="หักภาษี/SSO" value={`฿${run.totalDeductions.toLocaleString()}`} sub="Statutory Deductions" icon={TrendingUp} colorClass="border-l-red-500" />
-          <StatCard title="ยอดจ่ายสุทธิ (Net)" value={`฿${run.netAmount.toLocaleString()}`} sub="Net Staff Payable" icon={Coins} colorClass="border-l-green-600" />
+          <StatCard title="ยอดจ่ายรวม (Gross)" value={`฿${run.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Base Salary + Fixed Allowances" icon={Calculator} colorClass="border-l-amber-500" />
+          <StatCard title="หักภาษี/SSO" value={`฿${run.totalDeductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Statutory Deductions" icon={TrendingUp} colorClass="border-l-red-500" />
+          <StatCard title="ยอดจ่ายสุทธิ (Net)" value={`฿${run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Net Staff Payable" icon={Coins} colorClass="border-l-green-600" />
         </div>
 
         <Tabs defaultValue="lines" className="w-full">
@@ -539,11 +539,11 @@ export default function ExecutivePayrollDetailPage({ params }: { params: Promise
                               </div>
                             </TableCell>
                             <TableCell>
-                              <span className="text-sm font-medium">฿{line.baseSalary.toLocaleString()}</span>
+                              <span className="text-sm font-medium">฿{line.baseSalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                             </TableCell>
-                            <TableCell className="text-right font-medium">฿{line.grossPay.toLocaleString()}</TableCell>
-                            <TableCell className="text-right text-red-600">-฿{line.deductions.toLocaleString()}</TableCell>
-                            <TableCell className="text-right font-black text-green-700">฿{line.netPay.toLocaleString()}</TableCell>
+                            <TableCell className="text-right font-medium">฿{line.grossPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="text-right text-red-600">-฿{line.deductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                            <TableCell className="text-right font-black text-green-700">฿{line.netPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                             <TableCell className="text-center align-middle px-1">
                               {firestore && run ? (
                                 <ExecutivePayrollWhtSingleDialog
@@ -596,25 +596,25 @@ export default function ExecutivePayrollDetailPage({ params }: { params: Promise
                   <div className="space-y-2">
                     <div className="flex justify-between border-b pb-2">
                       <span className="text-muted-foreground">ยอดเงินเดือนพื้นฐาน (Total Base Salary)</span>
-                      <span className="font-bold">฿{(run.grossAmount - run.totalAllowances).toLocaleString()}</span>
+                      <span className="font-bold">฿{(run.grossAmount - run.totalAllowances).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between border-b pb-2">
                       <span className="text-muted-foreground">รวมเบี้ยเลี้ยง/โบนัส (Total Allowances)</span>
-                      <span className="font-bold">฿{run.totalAllowances.toLocaleString()}</span>
+                      <span className="font-bold">฿{run.totalAllowances.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between border-b pb-2 pt-2 bg-muted/20 px-2 rounded">
                       <span className="font-black text-primary">ยอดรวมก่อนหัก (Total Gross)</span>
-                      <span className="font-black text-primary">฿{run.grossAmount.toLocaleString()}</span>
+                      <span className="font-black text-primary">฿{run.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </div>
                   <div className="space-y-2">
                     <div className="flex justify-between border-b pb-2 text-red-600">
                       <span>รวมรายการหักทั้งหมด (Total Deductions)</span>
-                      <span className="font-bold">฿{run.totalDeductions.toLocaleString()}</span>
+                      <span className="font-bold">฿{run.totalDeductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between border-b pb-2 pt-2 bg-green-50 px-2 rounded text-green-700">
                       <span className="font-black">ยอดจ่ายสุทธิ (Net Payable)</span>
-                      <span className="font-black text-lg">฿{run.netAmount.toLocaleString()}</span>
+                      <span className="font-black text-lg">฿{run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </div>
                 </div>

@@ -43,7 +43,7 @@ function formatValueByKey(key: string, value: unknown): string {
     typeof value === 'number' &&
     (key === 'monthlyRentAmount' || key === 'securityDepositAmount')
   ) {
-    return value.toLocaleString('th-TH', { minimumFractionDigits: 2 });
+    return value.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   return String(value);
 }

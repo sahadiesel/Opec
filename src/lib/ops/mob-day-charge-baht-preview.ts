@@ -149,7 +149,7 @@ export function previewMobDayChargeBaht(
 
 export function formatBahtPreview(amount: number): string {
   return amount.toLocaleString('th-TH', {
-    minimumFractionDigits: 0,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
 }

@@ -56,7 +56,7 @@ import {
 import { openStandardPrintWindow } from '@/lib/documents/standard-document-print';
 
 function formatApMoney(amount: number): string {
-  return `฿ ${amount.toLocaleString()}`;
+  return `฿ ${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function apStatusPrintLabel(status: APStatus | 'CANCELLED'): string {
@@ -279,7 +279,7 @@ export default function AccountsPayablePage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ยอดเจ้าหนี้ค้างจ่ายทั้งหมด</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-primary">฿ {stats.globalOutstanding.toLocaleString()}</div>
+              <div className="text-3xl font-black text-primary">฿ {stats.globalOutstanding.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <p className="text-[10px] text-muted-foreground mt-1">ทุกรายการในระบบ — ไม่กรองตามเดือน</p>
             </CardContent>
           </Card>
@@ -288,7 +288,7 @@ export default function AccountsPayablePage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ยอดค้างจ่ายตามเดือน</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-indigo-700">฿ {stats.monthOutstanding.toLocaleString()}</div>
+              <div className="text-3xl font-black text-indigo-700">฿ {stats.monthOutstanding.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <p className="text-[10px] text-muted-foreground mt-1">
                 งวด {periodLabel} · จากใบในช่วงที่เลือก
               </p>
@@ -299,7 +299,7 @@ export default function AccountsPayablePage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">หนี้เกินกำหนด (Overdue)</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-red-600">฿ {stats.overdue.toLocaleString()}</div>
+              <div className="text-3xl font-black text-red-600">฿ {stats.overdue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <p className="text-[10px] text-muted-foreground mt-1">
                 งวด {periodLabel} · หนี้เกินกำหนดในช่วงที่เลือก
               </p>
@@ -310,7 +310,7 @@ export default function AccountsPayablePage() {
               <CardTitle className="text-xs font-bold uppercase text-muted-foreground">ยอดชำระแล้ว (MTD)</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-3xl font-black text-green-700">฿ {stats.paid.toLocaleString()}</div>
+              <div className="text-3xl font-black text-green-700">฿ {stats.paid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
               <p className="text-[10px] text-muted-foreground mt-1">
                 งวด {periodLabel} · ยอดจ่ายแล้วในช่วงที่เลือก
               </p>
@@ -480,9 +480,9 @@ export default function AccountsPayablePage() {
                             <span className="flex items-center gap-1 font-bold text-red-600"><Clock className="h-2.5 w-2.5" /> Due: {formatYmdLocalThaiBE(item.dueDate)}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right text-sm">฿ {item.debitAmount.toLocaleString()}</TableCell>
-                        <TableCell className="text-right text-sm text-green-600">฿ {item.creditAmount.toLocaleString()}</TableCell>
-                        <TableCell className="text-right font-black text-primary">฿ {outstanding.toLocaleString()}</TableCell>
+                        <TableCell className="text-right text-sm">฿ {item.debitAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                        <TableCell className="text-right text-sm text-green-600">฿ {item.creditAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                        <TableCell className="text-right font-black text-primary">฿ {outstanding.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                         <TableCell>
                           {getStatusBadge(cancelled ? 'CANCELLED' : resolveApEffectiveStatus(item, asOfYmd))}
                         </TableCell>

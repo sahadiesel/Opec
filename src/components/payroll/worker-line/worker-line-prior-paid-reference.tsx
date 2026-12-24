@@ -50,9 +50,9 @@ export function WorkerLinePriorPaidReference({
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
               <span>
-                Gross งวดปกติ ฿{Number(normalLine.grossAmount || 0).toLocaleString()}
+                Gross งวดปกติ ฿{Number(normalLine.grossAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
-              <span>Net ที่จ่ายแล้ว ฿{Number(normalLine.netAmount || 0).toLocaleString()}</span>
+              <span>Net ที่จ่ายแล้ว ฿{Number(normalLine.netAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             </div>
           </CardContent>
         </Card>
@@ -92,8 +92,8 @@ export function WorkerLinePriorPaidReference({
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
                     <span className="font-mono text-muted-foreground">{ref.batch.id}</span>
                     <span>
-                      Gross ฿{Number(ref.line.grossAmount || 0).toLocaleString()} · Net ฿
-                      {Number(ref.line.netAmount || 0).toLocaleString()}
+                      Gross ฿{Number(ref.line.grossAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · Net ฿
+                      {Number(ref.line.netAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   {retro.length > 0 && (
@@ -104,7 +104,7 @@ export function WorkerLinePriorPaidReference({
                           <li key={i} className="flex justify-between gap-3">
                             <span>{formatPriorPeriodAllowancePayslipLabel(it)}</span>
                             <span className="tabular-nums font-medium">
-                              ฿{Number(it.amount).toLocaleString()}
+                              ฿{Number(it.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </li>
                         ))}
@@ -123,7 +123,7 @@ export function WorkerLinePriorPaidReference({
                                 : d.date}{' '}
                               · {d.eventType}
                             </span>
-                            <span className="tabular-nums">฿{d.amount.toLocaleString()}</span>
+                            <span className="tabular-nums">฿{d.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                           </li>
                         ))}
                       </ul>
@@ -132,7 +132,7 @@ export function WorkerLinePriorPaidReference({
                   {retro.length === 0 && dayEntries.length === 0 && (
                     <p className="text-sm text-muted-foreground">
                       ไม่มีรายละเอียดรายวัน/ตกเบิกใน snapshot งวดนี้ — ยังหักสุทธิ ฿
-                      {Number(ref.line.netAmount || 0).toLocaleString()} จากสลิปรอบหลัง
+                      {Number(ref.line.netAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} จากสลิปรอบหลัง
                     </p>
                   )}
                 </div>

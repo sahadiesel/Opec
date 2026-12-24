@@ -845,7 +845,7 @@ export default function PurchasesPage() {
                         </TableCell>
                         <TableCell><Badge variant="outline">{p.purchaseType}</Badge></TableCell>
                         <TableCell className="text-right font-black text-primary">
-                          ฿ {p.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          ฿ {p.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-col items-start gap-1">

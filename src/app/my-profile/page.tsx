@@ -1686,10 +1686,10 @@ export default function MyProfilePage() {
                                 <TableRow key={ol.id}>
                                   <TableCell className="font-medium">{periodLabel}</TableCell>
                                   <TableCell className="text-right tabular-nums">
-                                    {gross.toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                                    {gross.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </TableCell>
                                   <TableCell className="text-right tabular-nums">
-                                    {pit.toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                                    {pit.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </TableCell>
                                   <TableCell className="text-right">
                                     <SelfProfileOfficeWhtPrintButton
@@ -1717,11 +1717,11 @@ export default function MyProfilePage() {
                               <TableRow key={wl.id}>
                                 <TableCell className="font-medium">{spanLabel}</TableCell>
                                 <TableCell className="text-right tabular-nums">
-                                  {gross.toLocaleString('th-TH', { maximumFractionDigits: 2 })}
+                                  {gross.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </TableCell>
                                 <TableCell className="text-right tabular-nums">
                                   {(lumpWht > 0 ? lumpWht : pit).toLocaleString('th-TH', {
-                                    maximumFractionDigits: 2,
+                                    minimumFractionDigits: 2, maximumFractionDigits: 2,
                                   })}
                                 </TableCell>
                                 <TableCell className="text-right">
@@ -1854,7 +1854,7 @@ export default function MyProfilePage() {
                             <TableCell>
                               <Badge variant="outline">{r.status}</Badge>
                             </TableCell>
-                            <TableCell className="text-right">฿{Number(r.amountBaht).toLocaleString('th-TH')}</TableCell>
+                            <TableCell className="text-right">฿{Number(r.amountBaht).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                             <TableCell className="text-right">
                               {r.status === 'PENDING_SUBJECT_CONFIRMATION' && r.origin === 'office' ? (
                                 <Button size="sm" variant="default" disabled={advBusy} onClick={() => void confirmOfficeAdvance(r.id)}>

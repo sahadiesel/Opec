@@ -154,7 +154,7 @@ export default function OfficePayrollMonthPage({ params }: { params: Promise<{ y
       return;
     }
 
-    const fmtBaht = (n: number) => `฿${Number(n || 0).toLocaleString()}`;
+    const fmtBaht = (n: number) => `฿${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     setPrintBusy(true);
     try {
       const sourceRows = mergedFiltered.map((line) => ({
@@ -324,21 +324,21 @@ export default function OfficePayrollMonthPage({ params }: { params: Promise<{ y
               />
               <StatCard
                 title="ยอดจ่ายรวม (Gross)"
-                value={`฿${c.sumGrossFromRuns.toLocaleString()}`}
+                value={`฿${c.sumGrossFromRuns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 sub="รวมทุกงวดในเดือน"
                 icon={Calculator}
                 colorClass="border-l-amber-500"
               />
               <StatCard
                 title="หักภาษี/SSO"
-                value={`฿${c.sumDeductionsFromRuns.toLocaleString()}`}
+                value={`฿${c.sumDeductionsFromRuns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 sub="รวมทุกงวดในเดือน"
                 icon={TrendingUp}
                 colorClass="border-l-red-500"
               />
               <StatCard
                 title="ยอดจ่ายสุทธิ (Net)"
-                value={`฿${c.sumNetFromRuns.toLocaleString()}`}
+                value={`฿${c.sumNetFromRuns.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 sub="รวมทุกงวดในเดือน"
                 icon={Coins}
                 colorClass="border-l-green-600"
@@ -433,11 +433,11 @@ export default function OfficePayrollMonthPage({ params }: { params: Promise<{ y
                             </div>
                           </TableCell>
                           <TableCell>
-                            <span className="text-sm font-medium">฿{line.baseSalary.toLocaleString()}</span>
+                            <span className="text-sm font-medium">฿{line.baseSalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                           </TableCell>
-                          <TableCell className="text-right font-medium">฿{line.grossPay.toLocaleString()}</TableCell>
-                          <TableCell className="text-right text-red-600">-฿{line.deductions.toLocaleString()}</TableCell>
-                          <TableCell className="text-right font-black text-green-700">฿{line.netPay.toLocaleString()}</TableCell>
+                          <TableCell className="text-right font-medium">฿{line.grossPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                          <TableCell className="text-right text-red-600">-฿{line.deductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                          <TableCell className="text-right font-black text-green-700">฿{line.netPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                           <TableCell className="text-right">
                             <PayslipDialog model={slipModel} />
                           </TableCell>

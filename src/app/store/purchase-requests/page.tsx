@@ -344,7 +344,7 @@ export default function StorePurchaseRequestsPage() {
                           {(() => {
                             const amt = r.totalAmount ?? r.estimatedAmount;
                             return amt != null && amt > 0
-                              ? `฿${amt.toLocaleString(undefined, { minimumFractionDigits: 2 })}`
+                              ? `฿${amt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                               : '—';
                           })()}
                         </TableCell>

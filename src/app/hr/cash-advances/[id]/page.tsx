@@ -521,7 +521,7 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                   </span>
                   <span>
                     <span className="text-muted-foreground">จำนวน:</span>{' '}
-                    <strong>฿{Number(row.amountBaht).toLocaleString('th-TH')}</strong>
+                    <strong>฿{Number(row.amountBaht).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                   </span>
                 </p>
                 <p>
@@ -578,7 +578,7 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                         ยอดที่ต้องทำจ่าย
                       </p>
                       <p className="mt-2 text-2xl font-bold text-amber-950 dark:text-amber-100">
-                        ฿{Number(row.amountBaht).toLocaleString('th-TH')}
+                        ฿{Number(row.amountBaht).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </p>
                     </div>
                     {!recipientBankComplete ? (

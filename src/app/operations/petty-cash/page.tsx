@@ -512,6 +512,7 @@ export default function OperationsPettyCashPage() {
                       {selectedAccount.currency}{' '}
                       {(Number(selectedAccount.currentBalance) || 0).toLocaleString(undefined, {
                         minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
                       })}
                     </p>
                   </div>
@@ -682,9 +683,9 @@ export default function OperationsPettyCashPage() {
                             <TableCell className={DATA_COL}>
                               <div className="text-sm font-bold leading-tight">ยอดยกมา (ก่อนรายการในเดือน)</div>
                               <div className="text-[11px] leading-tight text-muted-foreground">
-                                ยอดตั้งต้น ฿{openingBalanceNum.toLocaleString(undefined, { minimumFractionDigits: 2 })} + รายสะสมก่อนเดือน{' '}
+                                ยอดตั้งต้น ฿{openingBalanceNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + รายสะสมก่อนเดือน{' '}
                                 {preMonthNet >= 0 ? '+' : '−'}
-                                {Math.abs(preMonthNet).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                {Math.abs(preMonthNet).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </div>
                             </TableCell>
                             <TableCell className={cn(MONEY_COL, 'text-sm text-muted-foreground')}>—</TableCell>

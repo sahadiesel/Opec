@@ -98,7 +98,7 @@ function OfficeStaffTable({
             </TableCell>
             <TableCell>
               <div className="flex flex-col">
-                <span className="font-bold text-sm">฿{staff.monthlySalary.toLocaleString()}</span>
+                <span className="font-bold text-sm">฿{staff.monthlySalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                 <span className="text-[10px] text-muted-foreground">{staff.salaryType}</span>
               </div>
             </TableCell>

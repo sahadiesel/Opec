@@ -62,7 +62,7 @@ function StaffPayslipRow({
     <TableRow>
       <TableCell className="font-mono text-xs">{runForPayslip.payrollRunNo}</TableCell>
       <TableCell className="text-sm">{runForPayslip.payrollMonth}</TableCell>
-      <TableCell className="text-right tabular-nums">฿{line.netPay.toLocaleString('th-TH')}</TableCell>
+      <TableCell className="text-right tabular-nums">฿{line.netPay.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
       <TableCell className="text-right">
         <div className="flex justify-end gap-2">
           <PayslipDialog model={model} />

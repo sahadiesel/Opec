@@ -1000,6 +1000,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                   <div className="font-mono font-semibold">
                     ฿{(formEditable ? totals.vatAmount : pr.vatAmount ?? 0).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                     })}
                   </div>
                 </div>
@@ -1008,6 +1009,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                   <div className="font-mono font-bold text-lg text-primary">
                     ฿{(formEditable ? totals.totalAmount : pr.totalAmount ?? pr.estimatedAmount ?? 0).toLocaleString(undefined, {
                       minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
                     })}
                   </div>
                 </div>
@@ -1034,7 +1036,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                     .sort((a, b) => a.sequence - b.sequence)
                     .map((m) => (
                       <li key={m.sequence}>
-                        {m.label} — ฿{m.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}{' '}
+                        {m.label} — ฿{m.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
                         {m.dueDate ? `(กำหนด ${m.dueDate})` : ''}
                       </li>
                     ))}

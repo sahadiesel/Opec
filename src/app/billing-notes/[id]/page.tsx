@@ -391,9 +391,9 @@ export default function BillingNoteDetailPage({ params }: { params: Promise<{ id
                           <TableRow key={line.id}>
                             <TableCell className="font-medium text-sm">{line.description}</TableCell>
                             <TableCell className="text-right">{line.quantity.toLocaleString()}</TableCell>
-                            <TableCell className="text-right">{line.unitPrice.toLocaleString()}</TableCell>
+                            <TableCell className="text-right">{line.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                             <TableCell className="text-right font-bold text-primary">
-                              ฿ {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                              ฿ {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </TableCell>
                             <TableCell className="text-right">
                               {note.status === 'DRAFT' && (
@@ -443,9 +443,9 @@ export default function BillingNoteDetailPage({ params }: { params: Promise<{ id
                             <TableRow key={idx}>
                               <TableCell className="font-medium text-sm">{line.description}</TableCell>
                               <TableCell className="text-right">{line.quantity.toLocaleString()}</TableCell>
-                              <TableCell className="text-right">{line.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}</TableCell>
+                              <TableCell className="text-right">{line.unitPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                               <TableCell className="text-right font-bold text-green-700">
-                                ฿ {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                ฿ {line.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </TableCell>
                             </TableRow>
                           ))}
@@ -454,7 +454,7 @@ export default function BillingNoteDetailPage({ params }: { params: Promise<{ id
                     </CardContent>
                     <CardFooter className="flex justify-between items-center pt-4 border-t">
                       <div className="text-sm font-bold text-green-800">
-                        รวมทั้งหมด: ฿ {genResult.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        รวมทั้งหมด: ฿ {genResult.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </div>
                       <div className="flex gap-2">
                         <Button variant="outline" onClick={() => setGenResult(null)}>ยกเลิก</Button>
@@ -545,24 +545,24 @@ export default function BillingNoteDetailPage({ params }: { params: Promise<{ id
                   <CardContent className="pt-6 space-y-4">
                     <div className="flex justify-between items-center text-sm border-b pb-2">
                       <span className="text-muted-foreground">ยอดรวมก่อนภาษี</span>
-                      <span className="font-bold">{note.currency} {note.amountBeforeTax.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      <span className="font-bold">{note.currency} {note.amountBeforeTax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     <div className="flex justify-between items-center text-sm border-b pb-2">
                       <span className="text-muted-foreground">ภาษีมูลค่าเพิ่ม ({note.vatPercent ?? 7}%)</span>
-                      <span className="font-bold">{note.currency} {note.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      <span className="font-bold">{note.currency} {note.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                     {(Number(note.withholdingTaxAmount) || 0) > 0 && (
                       <div className="flex justify-between items-center text-sm border-b pb-2 text-amber-800">
                         <span>หัก ณ ที่จ่าย</span>
                         <span className="font-bold">
                           − {note.currency}{' '}
-                          {Number(note.withholdingTaxAmount).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          {Number(note.withholdingTaxAmount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </div>
                     )}
                     <div className="flex justify-between items-center text-lg pt-2">
                       <span className="font-black text-primary uppercase">ยอดสุทธิ</span>
-                      <span className="font-black text-2xl text-primary">{note.currency} {note.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      <span className="font-black text-2xl text-primary">{note.currency} {note.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
                   </CardContent>
                 </Card>
@@ -639,7 +639,7 @@ export default function BillingNoteDetailPage({ params }: { params: Promise<{ id
                 <Separator />
                 <div className="space-y-1">
                   <p className="text-muted-foreground uppercase font-bold text-[9px]">ยอดเรียกเก็บสุทธิ:</p>
-                  <p className="text-lg font-black text-primary">{note.currency} {note.netAmount.toLocaleString()}</p>
+                  <p className="text-lg font-black text-primary">{note.currency} {note.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
                 </div>
               </CardContent>
             </Card>

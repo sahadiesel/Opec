@@ -100,7 +100,7 @@ export function PurchaseCancellationPanel({
             <p className="font-semibold">ยกเลิกแล้ว</p>
             {purchase.cancellationReceivedAmount != null ? (
               <p>
-                รับเงินคืน ฿{purchase.cancellationReceivedAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                รับเงินคืน ฿{purchase.cancellationReceivedAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 {purchase.cancellationCashbookEntryNo ? ` · สมุด ${purchase.cancellationCashbookEntryNo}` : ''}
                 {' '}— ไม่ออกใบเสร็จ
               </p>

@@ -388,34 +388,34 @@ export default function ExecutivePayrollRunStaffLinePage({
               <TableBody>
                 <TableRow>
                   <TableCell>ฐานเงินเดือน</TableCell>
-                  <TableCell className="text-right tabular-nums">฿{line.baseSalary.toLocaleString()}</TableCell>
+                  <TableCell className="text-right tabular-nums">฿{line.baseSalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell>เบี้ยเลี้ยง / โบนัส / โอที / รายได้อื่น (ถ้ามี)</TableCell>
-                  <TableCell className="text-right tabular-nums">฿{bundleNoHr.toLocaleString()}</TableCell>
+                  <TableCell className="text-right tabular-nums">฿{bundleNoHr.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                 </TableRow>
                 {hrExtra > 0 ? (
                   <TableRow>
                     <TableCell>รายรับเพิ่ม (บันทึก HR)</TableCell>
                     <TableCell className="text-right tabular-nums text-primary">
-                      ฿{hrExtra.toLocaleString()}
+                      ฿{hrExtra.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </TableCell>
                   </TableRow>
                 ) : null}
                 <TableRow>
                   <TableCell className="font-bold">Gross</TableCell>
-                  <TableCell className="text-right font-bold tabular-nums">฿{line.grossPay.toLocaleString()}</TableCell>
+                  <TableCell className="text-right font-bold tabular-nums">฿{line.grossPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="text-red-700">รวมหัก (PIT+SS+อื่น รวมใน d8)</TableCell>
                   <TableCell className="text-right text-red-700 tabular-nums">
-                    -฿{line.deductions.toLocaleString()}
+                    -฿{line.deductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </TableCell>
                 </TableRow>
                 <TableRow>
                   <TableCell className="font-bold text-primary">Net</TableCell>
                   <TableCell className="text-right font-black text-primary tabular-nums">
-                    ฿{line.netPay.toLocaleString()}
+                    ฿{line.netPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </TableCell>
                 </TableRow>
               </TableBody>
@@ -452,7 +452,7 @@ export default function ExecutivePayrollRunStaffLinePage({
                     {Object.entries(snap.deductions).map(([k, v]) => (
                       <li key={k} className="flex justify-between gap-4">
                         <span className="text-xs">{snapshotDeductionLabel(k, line)}</span>
-                        <span className="tabular-nums">฿{Number(v).toLocaleString()}</span>
+                        <span className="tabular-nums">฿{Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       </li>
                     ))}
                   </ul>

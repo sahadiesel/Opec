@@ -627,7 +627,7 @@ export default function RentContractDetailPage() {
                   <CardHeader className="py-3 px-4">
                     <CardTitle className="text-sm">รายการเครื่องจักรกล / ค่าเช่า</CardTitle>
                     <CardDescription className="text-xs">
-                      รวมก่อน VAT ฿{monthlyTotal.toLocaleString()} · VAT {contract.vatRatePercent}%
+                      รวมก่อน VAT ฿{monthlyTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · VAT {contract.vatRatePercent}%
                       {contract.deliveryLocation ? ` · ส่งมอบที่ ${contract.deliveryLocation}` : ''}
                     </CardDescription>
                   </CardHeader>
@@ -664,10 +664,10 @@ export default function RentContractDetailPage() {
                             <TableCell>{it.unit || '—'}</TableCell>
                             <TableCell>{it.ratePeriod === 'DAY' ? 'วัน' : 'เดือน'}</TableCell>
                             <TableCell className="text-right tabular-nums">
-                              ฿{Number(it.unitPrice).toLocaleString()}
+                              ฿{Number(it.unitPrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </TableCell>
                             <TableCell className="text-right tabular-nums font-semibold">
-                              ฿{Number(it.amount).toLocaleString()}
+                              ฿{Number(it.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </TableCell>
                           </TableRow>
                         ))}
@@ -723,7 +723,7 @@ export default function RentContractDetailPage() {
                         {contract.performanceBondType || contract.performanceBondAmount != null
                           ? `${contract.performanceBondType || ''} ${
                               contract.performanceBondAmount != null
-                                ? `฿${Number(contract.performanceBondAmount).toLocaleString()}`
+                                ? `฿${Number(contract.performanceBondAmount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                                 : ''
                             }`.trim()
                           : '—'}
@@ -794,7 +794,7 @@ export default function RentContractDetailPage() {
                           <TableCell className="font-mono text-[11px]">{inv.invoiceNo}</TableCell>
                           <TableCell>{formatDateThaiBE(inv.issueDate)}</TableCell>
                           <TableCell className="text-right tabular-nums font-semibold">
-                            ฿{Number(inv.totalAmount).toLocaleString()}
+                            ฿{Number(inv.totalAmount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </TableCell>
                           <TableCell>
                             <Badge variant="outline" className="text-[10px]">

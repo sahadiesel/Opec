@@ -176,7 +176,7 @@ export async function executeVendorBillPayment(params: {
 
   const description =
     (whtBreakdown && whtBreakdown.wht > 0.005
-      ? `จ่ายคู่ค้า ${vendorName} สุทธิ ฿${amountFromBank.toLocaleString(undefined, { minimumFractionDigits: 2 })} (หัก ณ ที่จ่าย ฿${whtBreakdown.wht.toLocaleString(undefined, { minimumFractionDigits: 2 })} รอนำส่งสรรพากร) — ${bill.receiptNo} (PO ${purchase.purchaseNo || pid})`
+      ? `จ่ายคู่ค้า ${vendorName} สุทธิ ฿${amountFromBank.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (หัก ณ ที่จ่าย ฿${whtBreakdown.wht.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} รอนำส่งสรรพากร) — ${bill.receiptNo} (PO ${purchase.purchaseNo || pid})`
       : `จ่ายคู่ค้า ${vendorName} — ${bill.receiptNo} (PO ${purchase.purchaseNo || pid})`) + descTail;
 
   batch.set(cbRef, {

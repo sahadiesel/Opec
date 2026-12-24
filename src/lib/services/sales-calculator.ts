@@ -149,7 +149,7 @@ export function summarizeDailySalesBreakdown(
     details += `Flat Rate`;
   }
 
-  details += ` = ${currency} ${value.toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
+  details += ` = ${currency} ${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   
   if (condition.billableConditionText) {
     details += ` | Policy: ${condition.billableConditionText}`;

@@ -851,12 +851,12 @@ export default function HrPayrollWorkbenchPage() {
                   <div className="text-[11px] text-muted-foreground">สลิป (ประมาณจากจำนวนคนในงวด)</div>
                 </div>
                 <div className="rounded-lg border p-3 text-center sm:col-span-1">
-                  <div className="text-lg font-bold tabular-nums">{financeReady.grossTotal.toLocaleString('th-TH')}</div>
+                  <div className="text-lg font-bold tabular-nums">{financeReady.grossTotal.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                   <div className="text-[11px] text-muted-foreground">Gross รวม (บาท)</div>
                 </div>
                 <div className="rounded-lg border p-3 text-center sm:col-span-2">
                   <div className="text-lg font-bold tabular-nums text-emerald-800 dark:text-emerald-200">
-                    {financeReady.netTotal.toLocaleString('th-TH')}
+                    {financeReady.netTotal.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                   <div className="text-[11px] text-muted-foreground">Net รวม (บาท)</div>
                 </div>

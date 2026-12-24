@@ -360,9 +360,9 @@ export default function AccountingOfficePayrollPayoutPage({ params }: { params: 
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard title="จำนวนพนักงาน" value={`${run.staffCount} คน`} sub={run.payrollRunNo} icon={Users} colorClass="border-l-blue-600" />
-          <StatCard title="Gross" value={`฿${run.grossAmount.toLocaleString()}`} sub="ก่อนหัก" icon={Calculator} colorClass="border-l-amber-500" />
-          <StatCard title="หัก" value={`฿${run.totalDeductions.toLocaleString()}`} sub="ภาษี/SSO/อื่น" icon={TrendingUp} colorClass="border-l-red-500" />
-          <StatCard title="Net จ่าย" value={`฿${run.netAmount.toLocaleString()}`} sub="ตัดบัญชีตามยอดนี้" icon={Coins} colorClass="border-l-green-600" />
+          <StatCard title="Gross" value={`฿${run.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="ก่อนหัก" icon={Calculator} colorClass="border-l-amber-500" />
+          <StatCard title="หัก" value={`฿${run.totalDeductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="ภาษี/SSO/อื่น" icon={TrendingUp} colorClass="border-l-red-500" />
+          <StatCard title="Net จ่าย" value={`฿${run.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="ตัดบัญชีตามยอดนี้" icon={Coins} colorClass="border-l-green-600" />
         </div>
 
         <div className="grid gap-6 lg:grid-cols-2">
@@ -494,10 +494,10 @@ export default function AccountingOfficePayrollPayoutPage({ params }: { params: 
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell>฿{line.baseSalary.toLocaleString()}</TableCell>
-                        <TableCell className="text-right">฿{line.grossPay.toLocaleString()}</TableCell>
-                        <TableCell className="text-right text-red-600">-฿{line.deductions.toLocaleString()}</TableCell>
-                        <TableCell className="text-right font-bold text-green-700">฿{line.netPay.toLocaleString()}</TableCell>
+                        <TableCell>฿{line.baseSalary.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                        <TableCell className="text-right">฿{line.grossPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                        <TableCell className="text-right text-red-600">-฿{line.deductions.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
+                        <TableCell className="text-right font-bold text-green-700">฿{line.netPay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                         <TableCell className="text-center align-middle px-1">
                           {firestore && run ? (
                             <OfficePayrollWhtSingleDialog

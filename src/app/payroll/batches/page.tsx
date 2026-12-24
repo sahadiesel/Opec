@@ -876,7 +876,7 @@ function PayrollBatchesPageContent() {
                       <TableCell className="pl-4 font-mono text-[11px] font-semibold text-primary">{b.id}</TableCell>
                       <TableCell className="capitalize text-[11px] font-medium">{b.workModeScope}</TableCell>
                       <TableCell className="text-center font-semibold tabular-nums">{b.totalWorkers} คน</TableCell>
-                      <TableCell className="text-right font-bold text-primary tabular-nums">฿ {b.netAmount.toLocaleString()}</TableCell>
+                      <TableCell className="text-right font-bold text-primary tabular-nums">฿ {b.netAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</TableCell>
                       <TableCell className="[&_.badge]:text-[10px]">
                         {getStatusBadge(b)}
                         {b.status === 'GENERATED' && b.managerReturnReason?.trim() ? (
