@@ -429,7 +429,9 @@ service cloud.firestore {
       allow write: if blockExecutiveWrite() && rs2();
     }
     match /mobilizations/{id} {
-      allow read: if rs2() || (isClientPortalUser() && userRole() in ['client_user'] && portalOwnsResourceCustomerId());
+      allow read: if rs2()
+        || (isInternalUser() && userRole() == 'store_officer')
+        || (isClientPortalUser() && userRole() in ['client_user'] && portalOwnsResourceCustomerId());
       allow write: if blockExecutiveWrite() && rs2();
     }
     match /mobilizations/{mobId}/fulfillment_lines/{lineId} {

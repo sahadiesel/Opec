@@ -35,7 +35,13 @@ import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebas
 import { useAppUser } from '@/hooks/use-app-user';
 import { canAccessDomain } from '@/lib/permission-core';
 import { collection, query, orderBy, limit, where } from 'firebase/firestore';
-import { StoreItem, StoreTransaction, User, Assignment, Worker, OfficeStaff, formatStoreItemLabel } from '@/lib/types';
+import { StoreItem, StoreTransaction, User, Assignment, Worker, OfficeStaff, formatStoreItemLabel, storeItemIsPpeCatalog } from '@/lib/types';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { netCustodyQuantityDeltaForItem } from '@/lib/store/store-custody-net';
 import { isWorkerDispatchReady } from '@/lib/worker-readiness';
 import {
@@ -72,6 +78,7 @@ export default function StoreDashboardPage() {
   const [demandLoading, setDemandLoading] = useState(false);
   const [demandRows, setDemandRows] = useState<StoreDemandRequirementRow[]>([]);
   const [printBusy, setPrintBusy] = useState(false);
+  const [recentKindFilter, setRecentKindFilter] = useState<'ALL' | 'EQUIPMENT' | 'PPE'>('ALL');
 
   const canAccess = useMemo(() => canAccessDomain(currentUser, 'store'), [currentUser]);
   const isOpsOrHR = useMemo(
@@ -91,6 +98,17 @@ export default function StoreDashboardPage() {
     return query(collection(firestore, 'store_transactions'), orderBy('createdAt', 'desc'), limit(8000));
   }, [firestore, canAccess]);
   const { data: transactions } = useCollection<StoreTransaction>(txQuery as any);
+
+  const recentTransactions = useMemo(() => {
+    const list = transactions ?? [];
+    if (recentKindFilter === 'ALL') return list;
+    return list.filter((tx) => {
+      const item = items?.find((row) => row.id === tx.itemId);
+      if (!item) return false;
+      const ppe = storeItemIsPpeCatalog(item);
+      return recentKindFilter === 'PPE' ? ppe : !ppe;
+    });
+  }, [transactions, items, recentKindFilter]);
 
   const officeStaffQuery = useMemoFirebase(() => {
     if (!firestore || !canAccess) return null;
@@ -317,18 +335,18 @@ export default function StoreDashboardPage() {
         rawRows = mapPendingReturnPrintRows(pendingReturns);
         totalCount = pendingReturns.length;
       } else if (tab === 'recent') {
-        if (!transactions?.length) {
-          toast({ variant: 'destructive', title: 'ไม่มีรายการให้พิมพ์', description: 'ยังไม่มีความเคลื่อนไหวในระบบ' });
+        if (!recentTransactions.length) {
+          toast({ variant: 'destructive', title: 'ไม่มีรายการให้พิมพ์', description: 'ยังไม่มีความเคลื่อนไหวตามตัวกรองนี้' });
           return;
         }
         rawRows = mapRecentTransactionPrintRows({
-          transactions,
+          transactions: recentTransactions,
           items,
           workerNameById,
           officeNameById,
           isOpsOrHR,
         });
-        totalCount = transactions.length;
+        totalCount = recentTransactions.length;
       } else {
         if (demandLoading) return;
         if (demandRows.length === 0) {
@@ -378,7 +396,7 @@ export default function StoreDashboardPage() {
     [
       stockAlerts,
       pendingReturns,
-      transactions,
+      recentTransactions,
       items,
       workerNameById,
       officeNameById,
@@ -823,11 +841,26 @@ export default function StoreDashboardPage() {
                   <CardTitle className="text-lg flex items-center gap-2">
                     <History className="h-5 w-5 text-primary" /> ประวัติการทำรายการ (Recent Transactions)
                   </CardTitle>
-                  <StoreTabPrintButton
-                    busy={printBusy}
-                    disabled={!(transactions?.length)}
-                    onClick={() => void runDashboardPrint('recent')}
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="outline" size="sm" className="h-9">
+                          กรองตามอุปกรณ์/PPE
+                          {recentKindFilter === 'EQUIPMENT' ? ' · อุปกรณ์' : recentKindFilter === 'PPE' ? ' · PPE' : ''}
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => setRecentKindFilter('ALL')}>ทั้งหมด</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setRecentKindFilter('EQUIPMENT')}>อุปกรณ์</DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setRecentKindFilter('PPE')}>PPE</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <StoreTabPrintButton
+                      busy={printBusy}
+                      disabled={!recentTransactions.length}
+                      onClick={() => void runDashboardPrint('recent')}
+                    />
+                  </div>
                 </div>
               </CardHeader>
               <CardContent className="p-0">
@@ -843,7 +876,7 @@ export default function StoreDashboardPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {transactions?.map((tx) => {
+                    {recentTransactions.map((tx) => {
                       const item = items?.find(i => i.id === tx.itemId);
                       const worker = workers?.find(w => w.id === tx.workerId);
                       const ost = officeStaff?.find((o) => o.id === tx.officeStaffId);
@@ -877,6 +910,13 @@ export default function StoreDashboardPage() {
                         </TableRow>
                       );
                     })}
+                    {recentTransactions.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="py-12 text-center text-muted-foreground">
+                          ไม่มีรายการตามตัวกรองนี้
+                        </TableCell>
+                      </TableRow>
+                    ) : null}
                   </TableBody>
                 </Table>
               </CardContent>

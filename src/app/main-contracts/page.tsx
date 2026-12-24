@@ -76,7 +76,6 @@ export default function MainContractsPage() {
     contractNumber: getPreviewPattern('main_contract'),
     serviceAgreementNo: '',
     customerId: '',
-    projectId: '',
     startDate: Date.now(),
     endDate: Date.now() + 31536000000, // 1 year later
     currency: 'THB',

@@ -11,11 +11,11 @@ export const STORE_CATALOG_TABLE_CLASS = 'table-fixed w-full';
 export const STORE_CATALOG_COL_WIDTHS = {
   code: '12%',
   name: '20%',
-  variant: '18%',
+  variant: '16.5%',
   category: '12.5%',
   stock: '12.5%',
-  status: '12.5%',
-  actions: '12.5%',
+  status: '12%',
+  actions: '14.5%',
 } as const;
 
 export function StoreCatalogColGroup() {

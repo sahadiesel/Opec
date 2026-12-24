@@ -17,6 +17,7 @@ export type CashAdvanceListPrintFilterSummary = {
   searchQuery?: string;
   yearCe?: number;
   monthScope?: string;
+  status?: string;
   /** @deprecated ใช้ yearCe + monthScope — ยังรองรับค่าเดิม */
   monthYyyyMm?: string;
 };
@@ -46,6 +47,9 @@ export function describeCashAdvanceListPrintFilters(f: CashAdvanceListPrintFilte
     lines.push(`ช่วง: ${describeYearMonthScopeFilter(f.yearCe, f.monthScope)}`);
   } else if (f.monthYyyyMm?.trim() && f.monthYyyyMm !== 'ALL') {
     lines.push(`เดือนสร้างคำขอ: ${formatPayrollYearMonthThaiBE(f.monthYyyyMm)}`);
+  }
+  if (f.status?.trim() && f.status !== 'ALL') {
+    lines.push(`สถานะ: ${cashAdvanceStatusLabelTh(f.status)}`);
   }
   return lines;
 }

@@ -92,6 +92,12 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
         path: '/store',
         note: 'รวม vendors, PR, purchases, vendor bills, หัก ณ ที่จ่ายคู่ค้า',
       },
+      {
+        moduleKey: 'mobilization',
+        label: 'งานด้านความปลอดภัย',
+        path: '/safety',
+        note: 'รวมแดชบอร์ดเซฟตี้ ตรวจก่อนขึ้นเรือ รายงานและอนุมัติอุบัติเหตุ ตั้งแผงงานเซฟตี้',
+      },
       { moduleKey: 'draft_invoices', label: 'การออกใบแจ้งหนี้ (Invoice)', path: '/draft-invoices' },
       { moduleKey: 'operations_petty_cash', label: 'Petty Cash — เบิกหน้างาน', path: '/operations/petty-cash' },
     ],

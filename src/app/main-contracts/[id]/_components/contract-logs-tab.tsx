@@ -117,35 +117,39 @@ export function ContractLogsTab({ changeLogs }: ContractLogsTabProps) {
         <CardDescription>บันทึกการแก้ไขราคา/วันสัญญา/การอนุมัติ พร้อมผู้ดำเนินการและค่าก่อน-หลัง</CardDescription>
       </CardHeader>
       <CardContent>
-        <Table>
+        <Table className="table-fixed w-full">
           <TableHeader>
             <TableRow>
-              <TableHead>เวลา</TableHead>
-              <TableHead>ผู้แก้ไข</TableHead>
-              <TableHead>ประเภท</TableHead>
-              <TableHead>ฟิลด์ที่เปลี่ยน</TableHead>
-              <TableHead>ก่อนแก้</TableHead>
-              <TableHead>หลังแก้</TableHead>
+              <TableHead className="w-[8.5rem]">เวลา</TableHead>
+              <TableHead className="w-[9.5rem]">ผู้แก้ไข</TableHead>
+              <TableHead className="w-[13.5rem]">ประเภท</TableHead>
+              <TableHead className="min-w-[16rem]">ฟิลด์ที่เปลี่ยน</TableHead>
+              <TableHead className="w-[16rem]">ก่อนแก้</TableHead>
+              <TableHead className="w-[18rem]">หลังแก้</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {changeLogs?.map((log) => (
               <TableRow key={log.id}>
-                <TableCell className="text-xs whitespace-nowrap">{formatDateTimeThaiBE(log.eventAt)}</TableCell>
-                <TableCell className="text-sm font-medium">
+                <TableCell className="text-xs whitespace-nowrap align-top">{formatDateTimeThaiBE(log.eventAt)}</TableCell>
+                <TableCell className="text-sm font-medium align-top">
                   <div>{log.actorName || '-'}</div>
                   {log.actorRoleKey ? (
                     <div className="text-[10px] text-muted-foreground font-normal">{log.actorRoleKey}</div>
                   ) : null}
                 </TableCell>
-                <TableCell>
-                  <Badge variant="outline" className="text-[10px]">{log.actionType}</Badge>
+                <TableCell className="align-top overflow-hidden">
+                  <Badge variant="outline" className="text-[10px] whitespace-nowrap">{log.actionType}</Badge>
                 </TableCell>
-                <TableCell className="text-xs">{(log.changedFields || []).join(', ') || '-'}</TableCell>
-                <TableCell className="text-xs text-muted-foreground max-w-[300px] whitespace-pre-wrap align-top">
+                <TableCell className="text-xs align-top break-words">
+                  {(log.changedFields || []).length > 0
+                    ? (log.changedFields || []).map((key) => fieldLabels[key] || key).join(', ')
+                    : '-'}
+                </TableCell>
+                <TableCell className="text-xs text-muted-foreground whitespace-pre-wrap align-top break-words">
                   {formatDiffPairs(log.beforeSummary, log.afterSummary)}
                 </TableCell>
-                <TableCell className="text-xs max-w-[300px] whitespace-pre-wrap align-top">
+                <TableCell className="text-xs whitespace-pre-wrap align-top break-words">
                   {formatDiffSummary(log.afterSummary)}
                 </TableCell>
               </TableRow>

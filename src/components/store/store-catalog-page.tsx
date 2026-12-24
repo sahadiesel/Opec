@@ -17,6 +17,7 @@ import {
   Layers,
   Printer,
   Loader2,
+  Eye,
   type LucideProps,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -24,6 +25,7 @@ import {
   StoreItem,
   STORE_ITEM_CATEGORIES,
   storeItemIsPpeCatalog,
+  formatStoreItemLabel,
 } from '@/lib/types';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
 import { useAppUser } from '@/hooks/use-app-user';
@@ -56,6 +58,7 @@ import Link from 'next/link';
 import { generateNextDocumentCode } from '@/lib/services/numbering-service';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { StoreItemConsumableField } from '@/components/store/store-item-consumable-field';
+import { StoreItemMovementDialog } from '@/components/store/store-item-movement-dialog';
 import {
   buildStoreCatalogListPrintHtml,
   capStoreCatalogListPrintRows,
@@ -408,6 +411,21 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     null,
   );
   const [editingParentId, setEditingParentId] = useState<string | undefined>(undefined);
+  const [movementOpen, setMovementOpen] = useState(false);
+  const [movementTitle, setMovementTitle] = useState('');
+  const [movementItemIds, setMovementItemIds] = useState<string[]>([]);
+
+  const itemsById = useMemo(() => {
+    const map: Record<string, StoreItem> = {};
+    for (const item of items || []) map[item.id] = item;
+    return map;
+  }, [items]);
+
+  const openMovementDialog = (title: string, itemIds: string[]) => {
+    setMovementTitle(title);
+    setMovementItemIds(itemIds);
+    setMovementOpen(true);
+  };
 
   const blankNewItem = (): Partial<StoreItem> => ({
     itemCode: '',
@@ -1308,6 +1326,15 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                             variant="ghost"
                             size="icon"
                             className={`${STORE_CATALOG_ROW_ACTION_BTN_CLASS} text-primary`}
+                            title="ดูความเคลื่อนไหว"
+                            onClick={() => openMovementDialog(formatStoreItemLabel(row.item), [row.item.id])}
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className={`${STORE_CATALOG_ROW_ACTION_BTN_CLASS} text-primary`}
                             onClick={() => openEditDialog(row.item)}
                           >
                             <Edit2 className="h-4 w-4" />
@@ -1369,6 +1396,20 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                               variant="ghost"
                               size="icon"
                               className={`${STORE_CATALOG_ROW_ACTION_BTN_CLASS} text-primary`}
+                              title="ดูความเคลื่อนไหว"
+                              onClick={() =>
+                                openMovementDialog(
+                                  row.header.itemName,
+                                  row.children.length > 0 ? row.children.map((child) => child.id) : [row.header.id],
+                                )
+                              }
+                            >
+                              <Eye className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className={`${STORE_CATALOG_ROW_ACTION_BTN_CLASS} text-primary`}
                               onClick={() => openEditDialog(row.header)}
                             >
                               <Edit2 className="h-4 w-4" />
@@ -1418,6 +1459,15 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                                     variant="ghost"
                                     size="icon"
                                     className={`${STORE_CATALOG_ROW_ACTION_BTN_CLASS} text-primary`}
+                                    title="ดูความเคลื่อนไหว"
+                                    onClick={() => openMovementDialog(formatStoreItemLabel(child), [child.id])}
+                                  >
+                                    <Eye className="h-4 w-4" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className={`${STORE_CATALOG_ROW_ACTION_BTN_CLASS} text-primary`}
                                     onClick={() => openEditDialog(child)}
                                   >
                                     <Edit2 className="h-4 w-4" />
@@ -1450,6 +1500,13 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
           </CardContent>
         </Card>
       </div>
+      <StoreItemMovementDialog
+        open={movementOpen}
+        title={movementTitle}
+        itemIds={movementItemIds}
+        itemsById={itemsById}
+        onOpenChange={setMovementOpen}
+      />
     </AppShell>
   );
 }

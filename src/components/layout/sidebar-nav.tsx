@@ -268,6 +268,15 @@ const OPS_WAREHOUSE_SUB_PATHS = [
   '/store',
 ] as const;
 
+/** ลำดับเมนูย่อยภายใต้ «งานด้านความปลอดภัย» */
+const OPS_SAFETY_SUB_PATHS = [
+  '/safety',
+  '/safety/boarding',
+  '/safety/incidents',
+  '/safety/approvals',
+  '/safety/panel',
+] as const;
+
 /** แดชบอร์ดเดียว: ฝ่าย HR กด «แดชบอร์ด» ที่ Overview ไป /hr/dashboard (ไม่ซ้ำกับลิงก์ใน HR) */
 function patchOverviewDashboardForHrPillar(user: User, groups: NavGroup[]): NavGroup[] {
   if (isStoreOfficer(user)) return groups;
@@ -935,6 +944,7 @@ export function SidebarNav({
 
           const staffingBasePaths = ['/po-active-quota-queue', '/assignments', '/mobilization'];
           const warehousePathSet = new Set<string>(OPS_WAREHOUSE_SUB_PATHS);
+          const safetyPathSet = new Set<string>(OPS_SAFETY_SUB_PATHS);
           const staffingItems =
             group.label === 'งานปฏิบัติการ (Operations)'
               ? visibleItems.filter((item) => staffingBasePaths.includes(item.href.split('?')[0]))
@@ -945,18 +955,26 @@ export function SidebarNav({
                   visibleItems.find((item) => item.href.split('?')[0] === path),
                 ).filter((x): x is NavItem => x != null)
               : [];
+          const safetyItems =
+            group.label === 'งานปฏิบัติการ (Operations)'
+              ? OPS_SAFETY_SUB_PATHS.map((path) =>
+                  visibleItems.find((item) => item.href.split('?')[0] === path),
+                ).filter((x): x is NavItem => x != null)
+              : [];
           const restItems =
             group.label === 'งานปฏิบัติการ (Operations)'
               ? visibleItems.filter(
                   (item) =>
                     !staffingBasePaths.includes(item.href.split('?')[0]) &&
-                    !warehousePathSet.has(item.href.split('?')[0]),
+                    !warehousePathSet.has(item.href.split('?')[0]) &&
+                    !safetyPathSet.has(item.href.split('?')[0]),
                 )
               : visibleItems;
 
           if (group.label === 'งานปฏิบัติการ (Operations)') {
             const isStaffingOpen = staffingItems.some((it) => pathMatches(pathname, it.href));
             const isStoreBillingOpen = storeBillingItems.some((it) => pathMatches(pathname, it.href));
+            const isSafetyOpen = safetyItems.some((it) => pathMatches(pathname, it.href));
             const singleStoreBilling = storeBillingItems.length === 1 ? storeBillingItems[0] : null;
             const SingleStoreBillingIcon = singleStoreBilling?.icon;
             return (
@@ -1031,6 +1049,41 @@ export function SidebarNav({
                           <CollapsibleContent>
                             <SidebarMenuSub>
                               {storeBillingItems.map((item) => {
+                                const active = pathMatches(pathname, item.href);
+                                return (
+                                  <SidebarMenuSubItem key={`${item.key}-${item.href}`}>
+                                    <SidebarMenuSubButton asChild isActive={active} size="sm">
+                                      <Link href={item.href}>
+                                        <item.icon
+                                          className={`h-3.5 w-3.5 ${active ? 'text-primary' : 'text-muted-foreground'}`}
+                                        />
+                                        <span>{item.title}</span>
+                                      </Link>
+                                    </SidebarMenuSubButton>
+                                  </SidebarMenuSubItem>
+                                );
+                              })}
+                            </SidebarMenuSub>
+                          </CollapsibleContent>
+                        </SidebarMenuItem>
+                      </Collapsible>
+                    ) : null}
+                    {safetyItems.length > 0 ? (
+                      <Collapsible defaultOpen={isSafetyOpen} className="group">
+                        <SidebarMenuItem>
+                          <CollapsibleTrigger asChild>
+                            <SidebarMenuButton
+                              tooltip="แดชบอร์ด · ตรวจก่อนขึ้นเรือ · อุบัติเหตุ · แผงงานเซฟตี้"
+                              className="transition-all duration-200"
+                            >
+                              <HardHat className="h-4 w-4 text-muted-foreground" />
+                              <span className={SIDEBAR_MAIN_ITEM_TEXT}>งานด้านความปลอดภัย</span>
+                              <ChevronRight className="ml-auto h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90" />
+                            </SidebarMenuButton>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent>
+                            <SidebarMenuSub>
+                              {safetyItems.map((item) => {
                                 const active = pathMatches(pathname, item.href);
                                 return (
                                   <SidebarMenuSubItem key={`${item.key}-${item.href}`}>

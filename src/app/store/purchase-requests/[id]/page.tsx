@@ -49,7 +49,8 @@ import {
   parsePrDecimal,
   type PrLineDraft,
 } from '@/components/store/purchase-request-lines-editor';
-import { Switch } from '@/components/ui/switch';
+import { PurchaseRequestInstallmentEditor } from '@/components/store/purchase-request-installment-editor';
+import { withAutoLastMilestoneAmount } from '@/lib/purchase/pr-installment-draft';
 import {
   PurchaseRequestWhtCard,
   parsePrWhtRatePercent,
@@ -247,6 +248,17 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
     [lineSum, vatTreatment]
   );
 
+  useEffect(() => {
+    if (!formEditable || !paymentInstallmentsEnabled) return;
+    setMilestones((prev) => {
+      const next = withAutoLastMilestoneAmount(prev, totals.totalAmount);
+      const changed = next.some(
+        (row, index) => row.amount !== prev[index]?.amount || row.sequence !== prev[index]?.sequence,
+      );
+      return changed ? next : prev;
+    });
+  }, [formEditable, paymentInstallmentsEnabled, totals.totalAmount]);
+
   const readonlyLines: PrLineDraft[] = useMemo(() => {
     if (!prLines?.length) return [];
     return prLines.map((row) => ({
@@ -295,7 +307,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
       purchasePaymentType === 'CREDIT' &&
       paymentInstallmentsEnabled
     ) {
-      const ms = milestones.slice().sort((a, b) => a.sequence - b.sequence);
+      const ms = withAutoLastMilestoneAmount(milestones, totals.totalAmount);
       const sum = roundMoney2(ms.reduce((s, m) => s + Number(m.amount || 0), 0));
       if (ms.some((m) => !m.label.trim())) {
         toast({ variant: 'destructive', title: 'ระบุชื่องวดทุกแถว' });
@@ -351,10 +363,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
     try {
       const milestonePayload =
         purchasePaymentType === 'CREDIT' && paymentInstallmentsEnabled
-          ? milestones
-              .slice()
-              .sort((a, b) => a.sequence - b.sequence)
-              .map((m, i) => ({
+          ? withAutoLastMilestoneAmount(milestones, totals.totalAmount).map((m, i) => ({
                 sequence: i + 1,
                 label: m.label.trim(),
                 amount: roundMoney2(Number(m.amount) || 0),
@@ -398,10 +407,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
       const now = Date.now();
       const milestonePayload =
         purchasePaymentType === 'CREDIT' && paymentInstallmentsEnabled
-          ? milestones
-              .slice()
-              .sort((a, b) => a.sequence - b.sequence)
-              .map((m, i) => ({
+          ? withAutoLastMilestoneAmount(milestones, totals.totalAmount).map((m, i) => ({
                 sequence: i + 1,
                 label: m.label.trim(),
                 amount: roundMoney2(Number(m.amount) || 0),
@@ -842,12 +848,17 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
               <p className="text-sm text-muted-foreground">รออนุมัติ — คู่ค้าเสนอ: {v.vendorName}</p>
             ) : null}
 
-            <div className="space-y-2">
-              <Label>หัวข้อ</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} readOnly={!formEditable} disabled={!formEditable} />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-[minmax(12rem,1.5fr)_repeat(3,minmax(0,1fr))]">
+            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+              <div className="space-y-2">
+                <Label>หัวข้อ</Label>
+                <Input
+                  className="h-11"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  readOnly={!formEditable}
+                  disabled={!formEditable}
+                />
+              </div>
               <div className="min-w-0 space-y-2">
                 {formEditable ? (
                   <VendorSearchSelect
@@ -864,6 +875,16 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                   </>
                 )}
               </div>
+              {formEditable ? (
+                <Button type="button" variant="outline" className="h-11 shrink-0" asChild>
+                  <Link href="/vendors/new" target="_blank" rel="noreferrer">
+                    เพิ่มคู่ค้า
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-3">
               <div className="space-y-2">
                 <Label>วันที่ต้องการของ (อ้างอิง)</Label>
                 {formEditable ? (
@@ -880,7 +901,7 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                 <Label>ภาษีมูลค่าเพิ่ม</Label>
                 {formEditable ? (
                   <Select value={vatTreatment} onValueChange={(x) => setVatTreatment(x as PurchaseRequestVatTreatment)}>
-                    <SelectTrigger>
+                    <SelectTrigger className="h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -896,8 +917,15 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
               <div className="space-y-2">
                 <Label>การชำระเงิน</Label>
                 {formEditable ? (
-                  <Select value={purchasePaymentType} onValueChange={(x) => setPurchasePaymentType(x as PurchaseType)}>
-                    <SelectTrigger>
+                  <Select
+                    value={purchasePaymentType}
+                    onValueChange={(x) => {
+                      const next = x as PurchaseType;
+                      setPurchasePaymentType(next);
+                      if (next !== 'CREDIT') setPaymentInstallmentsEnabled(false);
+                    }}
+                  >
+                    <SelectTrigger className="h-11">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -910,37 +938,8 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                 )}
               </div>
             </div>
-
-            {purchasePaymentType === 'CREDIT' && draftEditable ? (
-              <div className="flex items-center justify-between rounded-lg border p-3 sm:max-w-md">
-                <div className="text-sm font-medium">แบ่งจ่ายหลายงวด</div>
-                <Switch checked={paymentInstallmentsEnabled} onCheckedChange={setPaymentInstallmentsEnabled} />
-              </div>
-            ) : null}
           </CardContent>
         </Card>
-
-        {(formEditable ? lineEntryMode : pr.lineEntryMode || 'SERVICE') === 'SERVICE' ? (
-          <PurchaseRequestWhtCard
-            enabled={formEditable ? whtEnabled : !!pr.supplierWithholdingEnabled}
-            category={
-              formEditable
-                ? whtCategory
-                : isSupplierWithholdingCategory(pr.supplierWithholdingCategory)
-                  ? pr.supplierWithholdingCategory
-                  : inferSupplierWhtCategoryFromRate(Number(pr.supplierWithholdingRatePercent) || 3)
-            }
-            rateInput={
-              formEditable
-                ? whtRateInput
-                : String(pr.supplierWithholdingRatePercent ?? 3)
-            }
-            onEnabledChange={setWhtEnabled}
-            onCategoryChange={setWhtCategory}
-            onRateChange={setWhtRateInput}
-            readOnly={!formEditable}
-          />
-        ) : null}
 
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
@@ -1015,97 +1014,16 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
               </div>
             </div>
 
-            {purchasePaymentType === 'CREDIT' && paymentInstallmentsEnabled && formEditable && (
-              <div className="space-y-2">
-                <div className="flex justify-between items-center">
-                  <Label>แผนงวดชำระ (ร่าง)</Label>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      setMilestones((prev) => [
-                        ...prev,
-                        { sequence: prev.length + 1, label: `งวดที่ ${prev.length + 1}`, amount: 0 },
-                      ])
-                    }
-                  >
-                    เพิ่มงวด
-                  </Button>
-                </div>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-24">งวด</TableHead>
-                      <TableHead>ชื่อเรียก</TableHead>
-                      <TableHead className="w-36">ครบกำหนด</TableHead>
-                      <TableHead className="w-36 text-right">ยอดงวด</TableHead>
-                      <TableHead className="w-12" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {milestones
-                      .slice()
-                      .sort((a, b) => a.sequence - b.sequence)
-                      .map((m, idx) => (
-                        <TableRow key={m.sequence}>
-                          <TableCell>{idx + 1}</TableCell>
-                          <TableCell>
-                            <Input
-                              value={m.label}
-                              onChange={(e) =>
-                                setMilestones((rows) =>
-                                  rows.map((r) => (r.sequence === m.sequence ? { ...r, label: e.target.value } : r))
-                                )
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              type="date"
-                              value={m.dueDate || ''}
-                              onChange={(e) =>
-                                setMilestones((rows) =>
-                                  rows.map((r) =>
-                                    r.sequence === m.sequence ? { ...r, dueDate: e.target.value } : r
-                                  )
-                                )
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              className="text-right tabular-nums"
-                              inputMode="decimal"
-                              value={m.amount || ''}
-                              onChange={(e) =>
-                                setMilestones((rows) =>
-                                  rows.map((r) =>
-                                    r.sequence === m.sequence
-                                      ? { ...r, amount: parseFloat(e.target.value) || 0 }
-                                      : r
-                                  )
-                                )
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              disabled={milestones.length <= 1}
-                              onClick={() => setMilestones((rows) => rows.filter((r) => r.sequence !== m.sequence))}
-                            >
-                              ×
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
+            {formEditable ? (
+              <PurchaseRequestInstallmentEditor
+                credit={purchasePaymentType === 'CREDIT'}
+                multiple={paymentInstallmentsEnabled}
+                milestones={milestones}
+                totalAmount={totals.totalAmount}
+                onMultipleChange={setPaymentInstallmentsEnabled}
+                onMilestonesChange={setMilestones}
+              />
+            ) : null}
 
             {!formEditable && pr.paymentInstallmentsEnabled && pr.paymentMilestoneDrafts?.length ? (
               <div className="rounded-md border p-3 text-sm">
@@ -1125,6 +1043,28 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
             ) : null}
           </CardContent>
         </Card>
+
+        {(formEditable ? lineEntryMode : pr.lineEntryMode || 'SERVICE') === 'SERVICE' ? (
+          <PurchaseRequestWhtCard
+            enabled={formEditable ? whtEnabled : !!pr.supplierWithholdingEnabled}
+            category={
+              formEditable
+                ? whtCategory
+                : isSupplierWithholdingCategory(pr.supplierWithholdingCategory)
+                  ? pr.supplierWithholdingCategory
+                  : inferSupplierWhtCategoryFromRate(Number(pr.supplierWithholdingRatePercent) || 3)
+            }
+            rateInput={
+              formEditable
+                ? whtRateInput
+                : String(pr.supplierWithholdingRatePercent ?? 3)
+            }
+            onEnabledChange={setWhtEnabled}
+            onCategoryChange={setWhtCategory}
+            onRateChange={setWhtRateInput}
+            readOnly={!formEditable}
+          />
+        ) : null}
 
         {isDraft && !okStore && (
           <p className="text-sm text-muted-foreground">ฉบับร่าง — แก้ไข/ส่งอนุมัติได้เฉพาะฝ่ายคลัง/จัดซื้อ</p>

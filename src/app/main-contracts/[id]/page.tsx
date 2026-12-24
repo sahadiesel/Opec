@@ -54,7 +54,6 @@ import { ContractPoTab } from './_components/contract-po-tab';
 import { ContractLogsTab } from './_components/contract-logs-tab';
 import { ContractAddRateDialog } from './_components/contract-add-rate-dialog';
 import { ContractEditRateDialog } from './_components/contract-edit-rate-dialog';
-import { RateConditionsEditor } from '@/components/commercial/rate-conditions-editor';
 import {
   buildSpecialDaysStrings,
   OVERTIME_RULE_OPTIONS,
@@ -536,7 +535,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     const changedFields: string[] = [];
     if ((editedMC.title ?? '') !== (contract.title ?? '')) changedFields.push('title');
     if ((editedMC.customerId ?? '') !== (contract.customerId ?? '')) changedFields.push('customerId');
-    if ((editedMC.projectId ?? '') !== (contract.projectId ?? '')) changedFields.push('projectId');
     if ((editedMC.currency ?? '') !== (contract.currency ?? '')) changedFields.push('currency');
     if ((editedMC.startDate ?? 0) !== (contract.startDate ?? 0)) changedFields.push('startDate');
     if ((editedMC.endDate ?? 0) !== (contract.endDate ?? 0)) changedFields.push('endDate');
@@ -680,7 +678,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         beforeSummary: JSON.stringify({
           title: contract.title,
           customerId: contract.customerId,
-          projectId: contract.projectId,
           currency: contract.currency,
           startDate: contract.startDate,
           endDate: contract.endDate,
@@ -699,7 +696,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         afterSummary: JSON.stringify({
           title: editedMC.title,
           customerId: editedMC.customerId,
-          projectId: editedMC.projectId,
           currency: editedMC.currency,
           startDate: editedMC.startDate,
           endDate: editedMC.endDate,
@@ -1452,27 +1448,10 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
               <CardHeader><CardTitle>รายละเอียดสัญญาหลัก (Master Agreement Header)</CardTitle></CardHeader>
               <CardContent className="space-y-6">
                 <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.05fr)_minmax(13rem,0.9fr)_minmax(0,1.4fr)_minmax(0,1.05fr)_minmax(0,0.95fr)]">
-                  <div className="space-y-2">
-                    <Label>ชื่อสัญญา (Contract Title)</Label>
-                    <Input disabled={!headerEditUnlocked} value={isEditing ? editedMC.title : contract.title} onChange={e => setEditedMC({...editedMC, title: e.target.value})} />
-                  </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="space-y-2 min-w-0">
                     <Label className="whitespace-nowrap">รหัสสัญญา (Contract Code)</Label>
                     <Input disabled value={contract.contractNumber} className="font-mono text-sm" />
-                  </div>
-                  <div className="space-y-2 min-w-0">
-                    <Label>เลขที่สัญญาลูกค้า (Service Agreement No.)</Label>
-                    <Input
-                      disabled={!headerEditUnlocked}
-                      value={
-                        headerEditUnlocked
-                          ? (editedMC.serviceAgreementNo ?? '')
-                          : (contract.serviceAgreementNo ?? '')
-                      }
-                      onChange={(e) => setEditedMC({ ...editedMC, serviceAgreementNo: e.target.value })}
-                      placeholder="เลขที่เอกสารอ้างอิงฝั่งลูกค้า"
-                    />
                   </div>
                   <div className="space-y-2">
                     <Label>ลูกค้า (Customer)</Label>
@@ -1486,11 +1465,24 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>รหัสโครงการ (Project ID - ถ้ามี)</Label>
-                    <Input disabled={!headerEditUnlocked} value={isEditing ? editedMC.projectId : contract.projectId} onChange={e => setEditedMC({...editedMC, projectId: e.target.value})} />
+                    <Label>ชื่อสัญญา (Contract Title)</Label>
+                    <Input disabled={!headerEditUnlocked} value={isEditing ? editedMC.title : contract.title} onChange={e => setEditedMC({...editedMC, title: e.target.value})} />
+                  </div>
+                  <div className="space-y-2 min-w-0">
+                    <Label>เลขที่สัญญา (Service Agreement No.)</Label>
+                    <Input
+                      disabled={!headerEditUnlocked}
+                      value={
+                        headerEditUnlocked
+                          ? (editedMC.serviceAgreementNo ?? '')
+                          : (contract.serviceAgreementNo ?? '')
+                      }
+                      onChange={(e) => setEditedMC({ ...editedMC, serviceAgreementNo: e.target.value })}
+                      placeholder="เลขที่เอกสารอ้างอิงฝั่งลูกค้า"
+                    />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="space-y-2">
                     <Label>วันที่เริ่มสัญญา</Label>
                     <DatePickerThaiBE
@@ -1541,7 +1533,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                     <Label>เงื่อนไขการชำระเงิน (Payment Terms)</Label>
                     <Input disabled={!headerEditUnlocked || isSupplementalContract} value={isEditing ? editedMC.paymentTerms : contract.paymentTerms} onChange={e => setEditedMC({...editedMC, paymentTerms: e.target.value})} />
                   </div>
-                  <div className="space-y-2 min-w-0 sm:col-span-2 lg:col-span-2">
+                  <div className="space-y-2 min-w-0">
                     <Label>โหมดวางบิล (Billing Mode)</Label>
                     <Select
                       disabled={!canModify || isSupplementalContract || !headerEditUnlocked}
@@ -1574,21 +1566,24 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       Payroll ปิดรายเดือนเหมือนเดิมทั้งสองโหมด
                     </p>
                   </div>
-                  <div className="space-y-2 min-w-0">
+                </div>
+                <div className="space-y-2 min-w-0">
                     <Label>คำแนะนำ</Label>
                     {(contract.billingMode === 'TRIP' ||
                       billingModeDraft === 'TRIP' ||
                       editedMC.billingMode === 'TRIP') ? (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/30 space-y-2">
-                        <p className="font-medium text-amber-900 dark:text-amber-100">ทำใบแจ้งหนี้แบบ Trip</p>
-                        <p className="text-muted-foreground text-xs leading-relaxed">
-                          หลังปิด Payroll รายเดือน → ไปที่{' '}
-                          <Link href="/accounting/trip-billing" className="font-medium text-primary underline">
-                            ทำใบแจ้งหนี้แบบ Trip
-                          </Link>
-                          {' '}→ เลือก PO → ซิงก์ → อนุมัติชุด → สร้าง Invoice
-                        </p>
-                        <div className="space-y-2 pt-1 border-t border-amber-200/80 dark:border-amber-800">
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/30 grid grid-cols-1 gap-3 lg:grid-cols-[2fr_3fr] lg:items-start">
+                        <div className="space-y-2 min-w-0">
+                          <p className="font-medium text-amber-900 dark:text-amber-100">ทำใบแจ้งหนี้แบบ Trip</p>
+                          <p className="text-muted-foreground text-xs leading-relaxed">
+                            หลังปิด Payroll รายเดือน → ไปที่{' '}
+                            <Link href="/accounting/trip-billing" className="font-medium text-primary underline">
+                              ทำใบแจ้งหนี้แบบ Trip
+                            </Link>
+                            {' '}→ เลือก PO → ซิงก์ → อนุมัติชุด → สร้าง Invoice
+                          </p>
+                        </div>
+                        <div className="space-y-2 min-w-0 lg:border-l lg:border-amber-200/80 lg:pl-3 dark:lg:border-amber-800">
                           <Label>คิดค่า Mob/Demob ไป-กลับ (MOB fee) ใน invoice Trip</Label>
                           <Select
                             disabled={!canModify || isSupplementalContract || !headerEditUnlocked}
@@ -1632,7 +1627,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                         </p>
                       </div>
                     )}
-                  </div>
                 </div>
                 </div>
 
@@ -1922,7 +1916,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                     />
                     {!isEditing && (
                       <p className="text-xs text-muted-foreground">
-                        กด &quot;แก้ไขข้อมูล&quot; เพื่อแก้วันหยุด / ตัวคูณ / เงื่อนไข (บันทึกรวมกับปุ่มบันทึก — มีประวัติผู้แก้ไข)
+                        กด &quot;แก้ไขข้อมูล&quot; เพื่อแก้วันหยุด / ตัวคูณ (บันทึกรวมกับปุ่มบันทึก — มีประวัติผู้แก้ไข)
                       </p>
                     )}
                   </div>
@@ -1938,23 +1932,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                       setEditedMC({ ...editedMC, mobDemobLocations: next });
                     }}
                   />
-                )}
-
-                {currentUser && (
-                  <div className="space-y-3 rounded-lg border bg-muted/10 p-4">
-                    <div>
-                      <Label className="text-base font-semibold">เงื่อนไขอัตราขายราย Event (ฝั่งลูกค้า)</Label>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        ผูกกับสัญญานี้โดยตรง (parent = สัญญาหลัก) — ใช้คู่กับราคา/ตัวคูณด้านบนและ PO; ไม่ต้องสร้าง Sales Terms แยก
-                      </p>
-                    </div>
-                    <RateConditionsEditor
-                      parentType="SALES_CONTRACT"
-                      parentId={contract.id}
-                      appliesTo="SALES"
-                      user={currentUser as User}
-                    />
-                  </div>
                 )}
 
                 <div className="space-y-2">

@@ -1,6 +1,6 @@
 'use client';
 
-import { use, useMemo, useState } from 'react';
+import { use, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
@@ -17,8 +17,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { AlertTriangle, ArrowLeft, Building2, CreditCard, Loader2, UserRound } from 'lucide-react';
-import { useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
+import { AlertTriangle, ArrowLeft, CreditCard, Loader2, Paperclip, UserRound } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { roundMoney2, formatMoney2 } from '@/lib/ops/purchase-payment-milestones';
+import { useFirestore, useDoc, useMemoFirebase, useCollection, useFirebaseApp } from '@/firebase';
+import {
+  prepareCashAdvancePaymentProof,
+  uploadCashAdvancePaymentProof,
+  validateCashAdvancePaymentProof,
+} from '@/lib/storage/cash-advance-payment-proofs';
 import { doc, updateDoc } from 'firebase/firestore';
 import { useAppUser } from '@/hooks/use-app-user';
 import {
@@ -61,13 +75,54 @@ function canManagerAct(u: User | null): boolean {
   return isSystemAdmin(u) || isHrManager(u) || isOperationManager(u);
 }
 
+function isPettyCashAccount(account: Pick<BankAccount, 'accountType'> | null | undefined): boolean {
+  return String(account?.accountType || '').trim().toUpperCase().replace(/\s+/g, '_') === 'PETTY_CASH';
+}
+
+function accountOptionLabel(account: BankAccount): string {
+  const kind = isPettyCashAccount(account) ? 'Petty Cash' : account.bankName || account.accountName || account.id;
+  const number = account.accountNumber ? ` · ${account.accountNumber}` : '';
+  return `${account.accountCode} — ${kind}${number}`;
+}
+
+function isImageProofName(fileName?: string, url?: string): boolean {
+  return /\.(jpe?g|png|webp|gif)(\?|$)/i.test(`${fileName || ''} ${url || ''}`);
+}
+
+function CashAdvanceProofPanel({ url, fileName }: { url?: string; fileName?: string }) {
+  const image = !!url && isImageProofName(fileName, url);
+  return (
+    <Card className="h-full">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-base">เอกสารที่แนบ</CardTitle>
+        <CardDescription>เปิดดูสลิปหรือไฟล์ที่บัญชีแนบไว้</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {url ? (
+          <a href={url} target="_blank" rel="noreferrer" className="block space-y-2">
+            {image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={url} alt={fileName || 'เอกสารแนบ'} className="max-h-40 w-full rounded-md border object-contain" />
+            ) : null}
+            <span className="text-sm font-medium text-primary underline">{fileName || 'เปิดเอกสาร'}</span>
+          </a>
+        ) : (
+          <p className="text-sm text-muted-foreground">ยังไม่มีเอกสารแนบ</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const pathname = usePathname();
   const fromAccountingQueue = pathname.startsWith('/accounting/cash-advances-payout');
   const { currentUser, isLoading: userLoading } = useAppUser();
   const firestore = useFirestore();
+  const firebaseApp = useFirebaseApp();
   const { toast } = useToast();
+  const proofInputRef = useRef<HTMLInputElement>(null);
 
   const okView = useMemo(() => !!currentUser && canView(currentUser, 'cash_advances'), [currentUser]);
 
@@ -95,21 +150,16 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
 
   const canPayHere = !!currentUser && fromAccountingQueue && canAccountingPayCashAdvance(currentUser);
 
-  const pettyQ = useMemoFirebase(() => {
-    if (!firestore || !canPayHere) return null;
-    return query(collection(firestore, 'bank_accounts'), where('accountType', '==', 'PETTY_CASH'));
-  }, [firestore, canPayHere]);
-  const { data: pettyAccounts } = useCollection<BankAccount>(pettyQ as any);
-
   const activeBanksQ = useMemoFirebase(() => {
     if (!firestore || !canPayHere) return null;
     return query(collection(firestore, 'bank_accounts'), where('status', '==', 'ACTIVE'));
   }, [firestore, canPayHere]);
   const { data: activeBankAccounts } = useCollection<BankAccount>(activeBanksQ as any);
 
-  const operatingBankOptions = useMemo(() => {
-    const list = activeBankAccounts ?? [];
-    return list.filter((a) => String(a.accountType) !== 'PETTY_CASH');
+  const payoutAccountOptions = useMemo(() => {
+    return [...(activeBankAccounts ?? [])].sort((a, b) =>
+      String(a.accountCode || '').localeCompare(String(b.accountCode || ''), 'th', { numeric: true }),
+    );
   }, [activeBankAccounts]);
 
   const recipientBank = useMemo(() => {
@@ -132,16 +182,34 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
 
   const [rejectPayroll, setRejectPayroll] = useState('');
   const [rejectMgr, setRejectMgr] = useState('');
-  const [pettyId, setPettyId] = useState('');
-  const [operatingBankId, setOperatingBankId] = useState('');
+  const [payoutAccountId, setPayoutAccountId] = useState('');
   const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [paidNote, setPaidNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [proofBusy, setProofBusy] = useState(false);
+  const [proofPrepared, setProofPrepared] = useState<{
+    body: Blob;
+    contentType: string;
+    fileName: string;
+    sizeBytes: number;
+  } | null>(null);
+  const [proofPreviewUrl, setProofPreviewUrl] = useState<string | null>(null);
 
-  const selectedOperatingBank = useMemo(
-    () => operatingBankOptions.find((account) => account.id === operatingBankId) ?? null,
-    [operatingBankOptions, operatingBankId],
+  useEffect(() => {
+    return () => {
+      if (proofPreviewUrl) URL.revokeObjectURL(proofPreviewUrl);
+    };
+  }, [proofPreviewUrl]);
+
+  const selectedPayoutAccount = useMemo(
+    () => payoutAccountOptions.find((account) => account.id === payoutAccountId) ?? null,
+    [payoutAccountOptions, payoutAccountId],
   );
+  const payoutAmount = roundMoney2(Number(row?.amountBaht || 0));
+  const payoutBalance = roundMoney2(Number(selectedPayoutAccount?.currentBalance || 0));
+  const payoutBalanceAfter = roundMoney2(payoutBalance - payoutAmount);
+  const payoutFundsEnough = !!selectedPayoutAccount && payoutBalance >= payoutAmount;
 
   const isSubject = row?.subjectLinkedUserId === currentUser?.id;
 
@@ -211,12 +279,20 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
       managerRejectReason: rejectMgr.trim() || '-',
     });
 
-  const payFromOperatingBank = async () => {
+  const openPayoutConfirm = () => {
     if (!fromAccountingQueue) {
       toast({ variant: 'destructive', title: 'กรุณาทำจ่ายจากหน้า “รอจ่ายเงิน” เท่านั้น' });
       return;
     }
-    if (!recipientBankComplete) {
+    if (!selectedPayoutAccount) {
+      toast({ variant: 'destructive', title: 'เลือกบัญชีที่ตัดจ่าย' });
+      return;
+    }
+    if (!payDate) {
+      toast({ variant: 'destructive', title: 'เลือกวันที่รายการ' });
+      return;
+    }
+    if (!isPettyCashAccount(selectedPayoutAccount) && !recipientBankComplete) {
       toast({
         variant: 'destructive',
         title: 'ข้อมูลบัญชีผู้รับไม่ครบ',
@@ -224,97 +300,172 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
       });
       return;
     }
-    if (!firestore || !currentUser || !row || !operatingBankId.trim()) {
-      toast({ variant: 'destructive', title: 'เลือกบัญชีธนาคารที่ตัดจ่าย' });
+    setConfirmOpen(true);
+  };
+
+  const confirmPayout = async () => {
+    if (!fromAccountingQueue) {
+      toast({ variant: 'destructive', title: 'กรุณาทำจ่ายจากหน้า “รอจ่ายเงิน” เท่านั้น' });
+      return;
+    }
+    if (!firestore || !currentUser || !row || !selectedPayoutAccount) {
+      toast({ variant: 'destructive', title: 'เลือกบัญชีที่ตัดจ่าย' });
+      return;
+    }
+    if (!payoutFundsEnough) {
+      toast({
+        variant: 'destructive',
+        title: 'เงินในบัญชีไม่พอจ่าย',
+        description: 'เลือกบัญชีอื่น หรือเติมเงินก่อนตัดรายการนี้',
+      });
+      return;
+    }
+    const petty = isPettyCashAccount(selectedPayoutAccount);
+    if (!petty && !recipientBankComplete) {
+      toast({
+        variant: 'destructive',
+        title: 'ข้อมูลบัญชีผู้รับไม่ครบ',
+        description: 'กรุณาให้ HR แก้ทะเบียนบัญชีธนาคารของลูกจ้าง/พนักงานก่อนโอน',
+      });
       return;
     }
     setBusy(true);
     try {
-      const { cashbookEntryId, entryNo } = await recordCashbookMovementWithBalance(firestore, currentUser, {
-        bankAccountId: operatingBankId.trim(),
-        direction: 'OUT',
-        amount: row.amountBaht,
-        entryDate: payDate,
-        description: `เบิกล่วงหน้า ${row.requestNo} — ${row.subjectNameSnapshot}`,
-        paymentMethod: 'TRANSFER',
-        entryType: 'PAYROLL',
-        referenceType: 'PAYMENT',
-        referenceId: row.id,
+      const uploaded = await uploadProofIfAny(row.id);
+      if (petty) {
+        const { pettyCashEntryId, entryNo } = await recordPettyCashMovement(firestore, currentUser, {
+          bankAccountId: selectedPayoutAccount.id,
+          direction: 'OUT',
+          amount: payoutAmount,
+          entryDate: payDate,
+          description: `เบิกล่วงหน้า ${row.requestNo} — ${row.subjectNameSnapshot}`,
+        });
+        await updateDoc(doc(firestore, 'cash_advance_requests', row.id), {
+          status: 'PAID_PETTY_CASH' satisfies CashAdvanceStatus,
+          paidAt: Date.now(),
+          paidByUid: currentUser.id,
+          paidByName: currentUser.displayName || currentUser.email,
+          paymentNote: paidNote.trim() || null,
+          ...proofFields(uploaded),
+          pettyCashBankAccountId: selectedPayoutAccount.id,
+          pettyCashEntryId,
+          pettyCashEntryNo: entryNo,
+          updatedAt: Date.now(),
+        });
+        toast({
+          title: 'ตัดจ่ายจาก Petty แล้ว',
+          description: `${entryNo} — รอหักจากสลิปเมื่อสร้าง Payroll งวดถัดไป`,
+        });
+      } else {
+        const { cashbookEntryId, entryNo } = await recordCashbookMovementWithBalance(firestore, currentUser, {
+          bankAccountId: selectedPayoutAccount.id,
+          direction: 'OUT',
+          amount: payoutAmount,
+          entryDate: payDate,
+          description: `เบิกล่วงหน้า ${row.requestNo} — ${row.subjectNameSnapshot}`,
+          paymentMethod: 'TRANSFER',
+          entryType: 'PAYROLL',
+          referenceType: 'PAYMENT',
+          referenceId: row.id,
+        });
+        await updateDoc(doc(firestore, 'cash_advance_requests', row.id), {
+          status: 'PAID_OTHER' satisfies CashAdvanceStatus,
+          paidAt: Date.now(),
+          paidByUid: currentUser.id,
+          paidByName: currentUser.displayName || currentUser.email,
+          paymentNote: paidNote.trim() || 'จ่ายจากบัญชีธนาคาร · บันทึก cashbook',
+          ...proofFields(uploaded),
+          paymentBankAccountId: selectedPayoutAccount.id,
+          cashbookEntryId,
+          cashbookEntryNo: entryNo,
+          updatedAt: Date.now(),
+        });
+        toast({
+          title: 'ตัดจ่ายและลง cashbook แล้ว',
+          description: `${entryNo} — สถานะจ่ายแล้ว รอหักจากสลิปเมื่อสร้าง Payroll งวดถัดไป`,
+        });
+      }
+      setConfirmOpen(false);
+    } catch (e: unknown) {
+      toast({ variant: 'destructive', title: 'จ่ายไม่สำเร็จ', description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearProof = () => {
+    setProofPrepared(null);
+    setProofPreviewUrl(null);
+    if (proofInputRef.current) proofInputRef.current.value = '';
+  };
+
+  const onProofSelected = async (file: File | null) => {
+    if (!file) {
+      clearProof();
+      return;
+    }
+    const err = validateCashAdvancePaymentProof(file);
+    if (err) {
+      toast({ variant: 'destructive', title: 'แนบไฟล์ไม่ได้', description: err });
+      if (proofInputRef.current) proofInputRef.current.value = '';
+      return;
+    }
+    setProofBusy(true);
+    try {
+      const prepared = await prepareCashAdvancePaymentProof(file);
+      setProofPrepared(prepared);
+      setProofPreviewUrl(prepared.contentType.startsWith('image/') ? URL.createObjectURL(prepared.body) : null);
+    } catch (e: unknown) {
+      clearProof();
+      toast({
+        variant: 'destructive',
+        title: 'บีบอัดไฟล์ไม่สำเร็จ',
+        description: e instanceof Error ? e.message : String(e),
       });
+    } finally {
+      setProofBusy(false);
+    }
+  };
+
+  const uploadProofIfAny = async (cashAdvanceId: string) => {
+    if (!proofPrepared || !currentUser) return null;
+    return uploadCashAdvancePaymentProof(firebaseApp, cashAdvanceId, currentUser.id, proofPrepared);
+  };
+
+  const proofFields = (uploaded: Awaited<ReturnType<typeof uploadCashAdvancePaymentProof>> | null) =>
+    uploaded
+      ? {
+          paymentProofUrl: uploaded.downloadUrl,
+          paymentProofFileName: uploaded.fileName,
+          paymentProofStoragePath: uploaded.storagePath,
+          paymentProofSizeBytes: uploaded.sizeBytes,
+        }
+      : {};
+
+  const payOther = async () => {
+    if (!fromAccountingQueue) {
+      toast({ variant: 'destructive', title: 'กรุณาทำจ่ายจากหน้า “รอจ่ายเงิน” เท่านั้น' });
+      return;
+    }
+    if (!firestore || !currentUser || !row) return;
+    setBusy(true);
+    try {
+      const uploaded = await uploadProofIfAny(row.id);
       await updateDoc(doc(firestore, 'cash_advance_requests', row.id), {
         status: 'PAID_OTHER' satisfies CashAdvanceStatus,
         paidAt: Date.now(),
         paidByUid: currentUser.id,
         paidByName: currentUser.displayName || currentUser.email,
-        paymentNote: paidNote.trim() || 'จ่ายจากบัญชีธนาคาร · บันทึก cashbook',
-        paymentBankAccountId: operatingBankId.trim(),
-        cashbookEntryId,
-        cashbookEntryNo: entryNo,
+        paymentNote: paidNote.trim() || 'ทำจ่ายนอก Petty (บันทึกโดยบัญชี)',
+        ...proofFields(uploaded),
         updatedAt: Date.now(),
       });
-      toast({
-        title: 'ตัดจ่ายและลง cashbook แล้ว',
-        description: `${entryNo} — สถานะจ่ายแล้ว รอหักจากสลิปเมื่อสร้าง Payroll งวดถัดไป`,
-      });
+      toast({ title: 'บันทึกแล้ว' });
     } catch (e: unknown) {
-      toast({ variant: 'destructive', title: 'จ่ายไม่สำเร็จ', description: e instanceof Error ? e.message : String(e) });
+      toast({ variant: 'destructive', title: 'ไม่สำเร็จ', description: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
-  };
-
-  const payPetty = async () => {
-    if (!fromAccountingQueue) {
-      toast({ variant: 'destructive', title: 'กรุณาทำจ่ายจากหน้า “รอจ่ายเงิน” เท่านั้น' });
-      return;
-    }
-    if (!firestore || !currentUser || !row || !pettyId) {
-      toast({ variant: 'destructive', title: 'เลือกบัญชี Petty Cash' });
-      return;
-    }
-    setBusy(true);
-    try {
-      const { pettyCashEntryId, entryNo } = await recordPettyCashMovement(firestore, currentUser, {
-        bankAccountId: pettyId,
-        direction: 'OUT',
-        amount: row.amountBaht,
-        entryDate: payDate,
-        description: `เบิกล่วงหน้า ${row.requestNo} — ${row.subjectNameSnapshot}`,
-      });
-      await updateDoc(doc(firestore, 'cash_advance_requests', row.id), {
-        status: 'PAID_PETTY_CASH' satisfies CashAdvanceStatus,
-        paidAt: Date.now(),
-        paidByUid: currentUser.id,
-        paidByName: currentUser.displayName || currentUser.email,
-        paymentNote: paidNote.trim() || null,
-        pettyCashBankAccountId: pettyId,
-        pettyCashEntryId,
-        pettyCashEntryNo: entryNo,
-        updatedAt: Date.now(),
-      });
-      toast({
-        title: 'ตัดจ่ายจาก Petty แล้ว',
-        description: `${entryNo} — รอหักจากสลิปเมื่อสร้าง Payroll งวดถัดไป`,
-      });
-    } catch (e: unknown) {
-      toast({ variant: 'destructive', title: 'จ่ายไม่สำเร็จ', description: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const payOther = () => {
-    if (!fromAccountingQueue) {
-      toast({ variant: 'destructive', title: 'กรุณาทำจ่ายจากหน้า “รอจ่ายเงิน” เท่านั้น' });
-      return;
-    }
-    return patch({
-      status: 'PAID_OTHER' satisfies CashAdvanceStatus,
-      paidAt: Date.now(),
-      paidByUid: currentUser?.id,
-      paidByName: currentUser?.displayName || currentUser?.email,
-      paymentNote: paidNote.trim() || 'ทำจ่ายนอก Petty (บันทึกโดยบัญชี)',
-    });
   };
 
   if (userLoading || !currentUser) return null;
@@ -363,13 +514,15 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                 </div>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <p>
-                  <span className="text-muted-foreground">ประเภท:</span>{' '}
-                  {row.subjectType === 'worker' ? 'ลูกจ้าง' : 'พนักงานออฟฟิศ'}
-                </p>
-                <p>
-                  <span className="text-muted-foreground">จำนวน:</span>{' '}
-                  <strong>฿{Number(row.amountBaht).toLocaleString('th-TH')}</strong>
+                <p className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+                  <span>
+                    <span className="text-muted-foreground">ประเภท:</span>{' '}
+                    {row.subjectType === 'worker' ? 'ลูกจ้าง' : 'พนักงานออฟฟิศ'}
+                  </span>
+                  <span>
+                    <span className="text-muted-foreground">จำนวน:</span>{' '}
+                    <strong>฿{Number(row.amountBaht).toLocaleString('th-TH')}</strong>
+                  </span>
                 </p>
                 <p>
                   <span className="text-muted-foreground">เหตุผล:</span> {row.reason}
@@ -397,10 +550,6 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                     <p className="text-sm">{row.paidByName?.trim() || '—'}</p>
                   </div>
                 </div>
-                <p>
-                  <span className="text-muted-foreground">แหล่งสร้าง:</span>{' '}
-                  {row.origin === 'office' ? 'Office / HR' : 'ผู้ถือบัญชี'}
-                </p>
                 {fromAccountingQueue && row.status === 'PENDING_PAYMENT' ? (
                   <div className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-2">
                     <div className="rounded-lg border bg-blue-50/60 p-3 dark:bg-blue-950/20">
@@ -431,9 +580,6 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                       <p className="mt-2 text-2xl font-bold text-amber-950 dark:text-amber-100">
                         ฿{Number(row.amountBaht).toLocaleString('th-TH')}
                       </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        เลือกบัญชีบริษัทที่จะตัดในส่วนทำจ่ายด้านล่าง
-                      </p>
                     </div>
                     {!recipientBankComplete ? (
                       <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive sm:col-span-2">
@@ -458,26 +604,61 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                     ) : null}
                   </p>
                 ) : null}
+                {row.paymentNote ? (
+                  <p>
+                    <span className="text-muted-foreground">หมายเหตุการจ่าย:</span> {row.paymentNote}
+                  </p>
+                ) : null}
+                {row.paymentProofUrl ? (
+                  <p>
+                    <span className="text-muted-foreground">หลักฐานการจ่าย:</span>{' '}
+                    <a
+                      href={row.paymentProofUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary underline"
+                    >
+                      {row.paymentProofFileName || 'เปิดไฟล์แนบ'}
+                    </a>
+                  </p>
+                ) : null}
               </CardContent>
             </Card>
 
             {row.status === 'PENDING_PAYMENT' && !fromAccountingQueue ? (
-              <Card className="border-blue-200 bg-blue-50/60 dark:bg-blue-950/20">
-                <CardHeader>
-                  <CardTitle className="text-base">ผู้จัดการอนุมัติแล้ว — ส่งเข้าคิวรอจ่ายเงิน</CardTitle>
-                  <CardDescription>
-                    หน้านี้ใช้ดูประวัติคำขอเท่านั้น การเลือกบัญชี ตัดยอด และบันทึก Cashbook ทำได้เฉพาะหน้า
-                    “รอจ่ายเงิน” ของฝ่ายบัญชี
-                  </CardDescription>
-                </CardHeader>
-                {canAccountingPayCashAdvance(currentUser) ? (
-                  <CardContent>
-                    <Button asChild>
-                      <Link href={`/accounting/cash-advances-payout/${row.id}`}>เปิดรายการในหน้ารอจ่ายเงิน</Link>
-                    </Button>
-                  </CardContent>
-                ) : null}
-              </Card>
+              <div className="grid gap-3 md:grid-cols-[7fr_3fr]">
+                <Card className="border-blue-200 bg-blue-50/60 dark:bg-blue-950/20">
+                  <CardHeader>
+                    <CardTitle className="text-base">ผู้จัดการอนุมัติแล้ว — ส่งเข้าคิวรอจ่ายเงิน</CardTitle>
+                    <CardDescription>
+                      หน้านี้ใช้ดูประวัติคำขอเท่านั้น การเลือกบัญชี ตัดยอด และบันทึก Cashbook ทำได้เฉพาะหน้า
+                      “รอจ่ายเงิน” ของฝ่ายบัญชี
+                    </CardDescription>
+                  </CardHeader>
+                  {canAccountingPayCashAdvance(currentUser) ? (
+                    <CardContent>
+                      <Button asChild>
+                        <Link href={`/accounting/cash-advances-payout/${row.id}`}>เปิดรายการในหน้ารอจ่ายเงิน</Link>
+                      </Button>
+                    </CardContent>
+                  ) : null}
+                </Card>
+                <CashAdvanceProofPanel url={row.paymentProofUrl} fileName={row.paymentProofFileName} />
+              </div>
+            ) : null}
+
+            {(row.status === 'PAID_PETTY_CASH' || row.status === 'PAID_OTHER') && !fromAccountingQueue ? (
+              <div className="grid gap-3 md:grid-cols-[7fr_3fr]">
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">จ่ายแล้ว</CardTitle>
+                    <CardDescription>
+                      {row.paymentNote?.trim() || 'บัญชีบันทึกการจ่ายแล้ว เอกสารที่แนบเปิดดูได้ทางขวา'}
+                    </CardDescription>
+                  </CardHeader>
+                </Card>
+                <CashAdvanceProofPanel url={row.paymentProofUrl} fileName={row.paymentProofFileName} />
+              </div>
             ) : null}
 
             {row.status === 'PENDING_SUBJECT_CONFIRMATION' && isSubject && (
@@ -543,125 +724,181 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                 <CardHeader>
                   <CardTitle className="text-base">บัญชี — ทำจ่ายและลงบันทึก</CardTitle>
                   <CardDescription>
-                    {fromAccountingQueue ? (
-                      <>
-                        เลือกบัญชีตัดจ่าย — จากบัญชีธนาคารจะสร้างรายการใน <strong>Cashbook</strong> อัตโนมัติ;
-                        จาก Petty จะลงสมุด Petty ตามเดิม หลังจ่ายสถานะเป็น <strong>จ่ายแล้ว · รอหักจากสลิป</strong> เมื่อสร้าง Payroll
-                        งวดถัดไป (ลูกจ้าง)
-                      </>
-                    ) : (
-                      <>
-                        ตัดจากกอง Petty Cash / บัญชีธนาคาร (มี cashbook) หรือทำเครื่องหมายจ่ายนอกระบบ — หักเงินเดือนตอน gen batch
-                      </>
-                    )}
+                    เลือกบัญชีตัดจ่ายได้ทั้งบัญชีธนาคารและ Petty Cash ในรายการเดียวกัน กดตัดบัญชีแล้วตรวจยอดในหน้าต่างยืนยันก่อนบันทึก
+                    หลังจ่ายสถานะเป็น <strong>จ่ายแล้ว · รอหักจากสลิป</strong> เมื่อสร้าง Payroll งวดถัดไป
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-6">
-                  <div className="rounded-lg border bg-muted/40 px-3 py-2 text-sm">
-                    <p className="flex items-center gap-2 font-medium text-foreground">
-                      <Building2 className="h-4 w-4" />
-                      จ่ายจากบัญชีธนาคารบริษัท (ลง Cashbook + ตัดยอดบัญชี)
-                    </p>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      <div className="space-y-2 sm:col-span-2">
+                  <div className="rounded-lg border bg-muted/40 px-3 py-3 text-sm">
+                    <div className="grid gap-3 md:grid-cols-[3fr_2fr] md:items-end">
+                      <div className="min-w-0 space-y-2">
                         <Label>บัญชีบริษัทที่จะตัดเงิน</Label>
-                        <Select value={operatingBankId} onValueChange={setOperatingBankId}>
-                          <SelectTrigger>
-                            <SelectValue placeholder="เลือกบัญชี (ไม่รวม Petty)" />
+                        <Select value={payoutAccountId} onValueChange={setPayoutAccountId}>
+                          <SelectTrigger className="w-full">
+                            <SelectValue placeholder="เลือกบัญชีธนาคารหรือ Petty Cash" />
                           </SelectTrigger>
                           <SelectContent>
-                            {operatingBankOptions.length === 0 ? (
+                            {payoutAccountOptions.length === 0 ? (
                               <div className="px-3 py-2 text-xs text-muted-foreground">ไม่มีบัญชี ACTIVE</div>
                             ) : (
-                              operatingBankOptions.map((a) => (
+                              payoutAccountOptions.map((a) => (
                                 <SelectItem key={a.id} value={a.id}>
-                                  {a.accountCode} — {a.bankName || a.accountName || a.id} · {a.accountNumber}
+                                  {accountOptionLabel(a)}
                                 </SelectItem>
                               ))
                             )}
                           </SelectContent>
                         </Select>
                       </div>
-                      {selectedOperatingBank ? (
-                        <div className="rounded-md border bg-background p-3 text-xs sm:col-span-2">
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <p>
-                              <span className="text-muted-foreground">ชื่อบัญชี:</span>{' '}
-                              <strong>{selectedOperatingBank.accountName || '—'}</strong>
-                            </p>
-                            <p>
-                              <span className="text-muted-foreground">เลขที่บัญชี:</span>{' '}
-                              <strong className="font-mono">{selectedOperatingBank.accountNumber || '—'}</strong>
-                            </p>
-                            <p>
-                              <span className="text-muted-foreground">ยอดคงเหลือปัจจุบัน:</span>{' '}
-                              <strong>฿{Number(selectedOperatingBank.currentBalance || 0).toLocaleString('th-TH')}</strong>
-                            </p>
-                            <p>
-                              <span className="text-muted-foreground">ยอดหลังตัดรายการนี้:</span>{' '}
-                              <strong>
-                                ฿
-                                {(
-                                  Number(selectedOperatingBank.currentBalance || 0) - Number(row.amountBaht || 0)
-                                ).toLocaleString('th-TH')}
-                              </strong>
-                            </p>
-                          </div>
+                      <div className="flex min-w-0 items-end gap-2">
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <Label>วันที่รายการ</Label>
+                          <Input
+                            type="date"
+                            className="w-full px-2"
+                            value={payDate}
+                            onChange={(e) => setPayDate(e.target.value)}
+                          />
                         </div>
-                      ) : null}
-                      <div className="space-y-2">
-                        <Label>วันที่รายการ</Label>
-                        <Input type="date" value={payDate} onChange={(e) => setPayDate(e.target.value)} />
+                        <Button
+                          type="button"
+                          className="shrink-0"
+                          onClick={openPayoutConfirm}
+                          disabled={busy || proofBusy || !payoutAccountId}
+                        >
+                          ตัดบัญชี
+                        </Button>
                       </div>
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button
-                        onClick={() => void payFromOperatingBank()}
-                        disabled={busy || !operatingBankId || !recipientBankComplete}
-                      >
-                        ยืนยันตัดจ่าย + บันทึก Cashbook
-                      </Button>
                     </div>
                   </div>
 
-                  <div className="rounded-lg border px-3 py-2 text-sm">
-                    <p className="font-medium text-foreground">จ่ายจาก Petty Cash</p>
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                      <div className="space-y-2 sm:col-span-2">
-                        <Label>กอง Petty Cash</Label>
-                        <Select value={pettyId} onValueChange={setPettyId}>
-                          <SelectTrigger>
-                            <SelectValue placeholder="เลือกกองเงินสดย่อย" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {(pettyAccounts ?? []).map((a) => (
-                              <SelectItem key={a.id} value={a.id}>
-                                {a.accountCode} — {a.bankName || a.id}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>หมายเหตุการจ่าย (ใช้ร่วมทุกช่องทาง)</Label>
+                      <Textarea
+                        value={paidNote}
+                        onChange={(e) => setPaidNote(e.target.value)}
+                        rows={5}
+                        className="min-h-[8.5rem]"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>แนบเอกสาร (เช่น สลิปการโอน)</Label>
+                      <div className="flex min-h-[8.5rem] flex-col rounded-md border border-dashed bg-muted/20 p-3">
+                        <input
+                          ref={proofInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
+                          className="hidden"
+                          onChange={(e) => void onProofSelected(e.target.files?.[0] ?? null)}
+                        />
+                        {proofPrepared ? (
+                          <div className="flex min-h-0 flex-1 flex-col gap-2">
+                            {proofPreviewUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={proofPreviewUrl}
+                                alt="ตัวอย่างสลิป"
+                                className="max-h-24 w-full rounded object-contain"
+                              />
+                            ) : (
+                              <p className="flex items-center gap-2 text-sm">
+                                <Paperclip className="h-4 w-4 shrink-0" />
+                                <span className="truncate">{proofPrepared.fileName}</span>
+                              </p>
+                            )}
+                            <p className="truncate text-xs text-muted-foreground">
+                              {proofPrepared.fileName} · {(proofPrepared.sizeBytes / 1024).toFixed(0)} KB
+                            </p>
+                            <div className="mt-auto flex gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busy || proofBusy}
+                                onClick={() => proofInputRef.current?.click()}
+                              >
+                                เปลี่ยนไฟล์
+                              </Button>
+                              <Button type="button" variant="ghost" size="sm" disabled={busy || proofBusy} onClick={clearProof}>
+                                เอาออก
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="flex flex-1 flex-col items-center justify-center gap-1 text-center text-sm text-muted-foreground"
+                            disabled={busy || proofBusy}
+                            onClick={() => proofInputRef.current?.click()}
+                          >
+                            {proofBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Paperclip className="h-5 w-5" />}
+                            <span>{proofBusy ? 'กำลังบีบอัดไฟล์…' : 'เลือกไฟล์สลิปหรือ PDF'}</span>
+                            <span className="text-xs">บีบอัดให้ไม่เกิน 500 KB ก่อนบันทึก</span>
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button variant="secondary" onClick={() => void payPetty()} disabled={busy || !pettyId}>
-                        ตัดจ่ายจาก Petty Cash
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label>หมายเหตุการจ่าย (ใช้ร่วมทุกช่องทาง)</Label>
-                    <Textarea value={paidNote} onChange={(e) => setPaidNote(e.target.value)} rows={2} />
                   </div>
                   <div className="flex flex-wrap gap-2 border-t pt-4">
-                    <Button variant="outline" onClick={() => void payOther()} disabled={busy}>
+                    <Button variant="outline" onClick={() => void payOther()} disabled={busy || proofBusy}>
                       ทำเครื่องหมายจ่ายแล้ว (โอนนอกระบบ · ไม่ลง cashbook ที่นี่)
                     </Button>
                   </div>
                 </CardContent>
               </Card>
             )}
+
+            <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>ยืนยันตัดบัญชี</DialogTitle>
+                  <DialogDescription>
+                    ตรวจยอดเงินเบิก บัญชีที่ตัด และยอดคงเหลือหลังตัด ก่อนบันทึก
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-2 text-sm">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">ยอดเงินเบิก</span>
+                    <strong>฿{formatMoney2(payoutAmount, 'th-TH')}</strong>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">ตัดจากบัญชี</span>
+                    <strong className="text-right">{selectedPayoutAccount ? accountOptionLabel(selectedPayoutAccount) : '—'}</strong>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">ยอดคงเหลือปัจจุบัน</span>
+                    <strong>฿{formatMoney2(payoutBalance, 'th-TH')}</strong>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-muted-foreground">บัญชีนี้เหลือหลังตัด</span>
+                    <strong>฿{formatMoney2(payoutBalanceAfter, 'th-TH')}</strong>
+                  </div>
+                  {proofPrepared ? (
+                    <div className="flex justify-between gap-3">
+                      <span className="text-muted-foreground">ไฟล์แนบ</span>
+                      <strong className="text-right">
+                        {proofPrepared.fileName} · {(proofPrepared.sizeBytes / 1024).toFixed(0)} KB
+                      </strong>
+                    </div>
+                  ) : null}
+                  {!payoutFundsEnough ? (
+                    <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-destructive">
+                      บัญชีที่เลือกมีเงินไม่พอจ่าย จึงตัดและบันทึกไม่ได้
+                    </p>
+                  ) : null}
+                </div>
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)} disabled={busy}>
+                    ยกเลิก
+                  </Button>
+                  <Button type="button" onClick={() => void confirmPayout()} disabled={busy || !payoutFundsEnough}>
+                    {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                    ยืนยันตัดและบันทึก
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           </>
         )}
       </div>

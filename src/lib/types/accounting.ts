@@ -731,6 +731,11 @@ export interface CashAdvanceRequest {
   paidByUid?: string;
   paidByName?: string;
   paymentNote?: string;
+  /** สลิปโอน / หลักฐานจ่าย — ลิงก์ไฟล์ที่บีบไม่เกิน 500 KB */
+  paymentProofUrl?: string;
+  paymentProofFileName?: string;
+  paymentProofStoragePath?: string;
+  paymentProofSizeBytes?: number;
   pettyCashBankAccountId?: string;
   pettyCashEntryId?: string;
   pettyCashEntryNo?: string;

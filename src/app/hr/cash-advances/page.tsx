@@ -25,6 +25,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Plus, ChevronRight, Loader2, Printer, Search } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
 import { collection, orderBy, query, where } from 'firebase/firestore';
@@ -63,17 +70,32 @@ function cashAdvanceListDateMs(r: CashAdvanceRequest): number | null {
   return Number.isFinite(created) && created > 0 ? created : null;
 }
 
+const CASH_ADVANCE_STATUS_FILTERS: CashAdvanceStatus[] = [
+  'PENDING_SUBJECT_CONFIRMATION',
+  'PENDING_PAYROLL_REVIEW',
+  'REJECTED_PAYROLL',
+  'PENDING_MANAGER_APPROVAL',
+  'REJECTED_MANAGER',
+  'PENDING_PAYMENT',
+  'PAID_PETTY_CASH',
+  'PAID_OTHER',
+  'CANCELLED',
+];
+
 function statusBadge(status: CashAdvanceStatus) {
   const label = cashAdvanceStatusLabelTh(status);
+  if (status === 'PENDING_PAYMENT') {
+    return <Badge className="border-transparent bg-amber-500 text-white hover:bg-amber-500">{label}</Badge>;
+  }
+  if (status === 'PAID_PETTY_CASH' || status === 'PAID_OTHER') {
+    return <Badge className="border-transparent bg-emerald-600 text-white hover:bg-emerald-600">{label}</Badge>;
+  }
   const variantMap: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = {
     PENDING_SUBJECT_CONFIRMATION: 'secondary',
     PENDING_PAYROLL_REVIEW: 'secondary',
     REJECTED_PAYROLL: 'destructive',
     PENDING_MANAGER_APPROVAL: 'outline',
     REJECTED_MANAGER: 'destructive',
-    PENDING_PAYMENT: 'default',
-    PAID_PETTY_CASH: 'default',
-    PAID_OTHER: 'default',
     CANCELLED: 'outline',
   };
   const variant = variantMap[status] ?? 'outline';
@@ -122,6 +144,7 @@ function HrCashAdvancesPageContent() {
   const [searchQuery, setSearchQuery] = useState('');
   const [yearFilterCe, setYearFilterCe] = useState(() => currentYearCe());
   const [monthScope, setMonthScope] = useState(() => currentMonthMm());
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
 
@@ -168,16 +191,18 @@ function HrCashAdvancesPageContent() {
   }, [rowsAfterFocus, searchQuery]);
 
   const displayRows = useMemo(() => {
-    return rowsBySearch.filter((r) =>
-      ymMatchesYearMonthScope(cashAdvanceRowMonthYm(r), yearFilterCe, monthScope),
-    );
-  }, [rowsBySearch, yearFilterCe, monthScope]);
+    return rowsBySearch.filter((r) => {
+      if (!ymMatchesYearMonthScope(cashAdvanceRowMonthYm(r), yearFilterCe, monthScope)) return false;
+      if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+      return true;
+    });
+  }, [rowsBySearch, yearFilterCe, monthScope, statusFilter]);
 
   const allRowCount = rowsAfterFocus.length;
   const filteredRowCount = displayRows.length;
   const filterSummary = useMemo(
-    () => ({ searchQuery, yearCe: yearFilterCe, monthScope }),
-    [searchQuery, yearFilterCe, monthScope],
+    () => ({ searchQuery, yearCe: yearFilterCe, monthScope, status: statusFilter }),
+    [searchQuery, yearFilterCe, monthScope, statusFilter],
   );
   const filterLines = useMemo(
     () => describeCashAdvanceListPrintFilters(filterSummary),
@@ -316,6 +341,19 @@ function HrCashAdvancesPageContent() {
                   onYearCeChange={setYearFilterCe}
                   onMonthScopeChange={setMonthScope}
                 />
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="h-10 w-[11.5rem]" aria-label="กรองตามสถานะ">
+                    <SelectValue placeholder="สถานะ" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">ทุกสถานะ</SelectItem>
+                    {CASH_ADVANCE_STATUS_FILTERS.map((status) => (
+                      <SelectItem key={status} value={status}>
+                        {cashAdvanceStatusLabelTh(status)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <Button
                 type="button"

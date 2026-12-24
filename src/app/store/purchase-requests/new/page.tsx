@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AppShell } from '@/components/layout/app-shell';
@@ -9,7 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { ArrowLeft, Loader2, Plus } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
 import { addDoc, collection, doc, writeBatch } from 'firebase/firestore';
 import { useAppUser } from '@/hooks/use-app-user';
@@ -37,7 +37,8 @@ import {
   parsePrDecimal,
   type PrLineDraft,
 } from '@/components/store/purchase-request-lines-editor';
-import { Switch } from '@/components/ui/switch';
+import { PurchaseRequestInstallmentEditor } from '@/components/store/purchase-request-installment-editor';
+import { withAutoLastMilestoneAmount } from '@/lib/purchase/pr-installment-draft';
 import {
   PurchaseRequestWhtCard,
   parsePrWhtRatePercent,
@@ -48,14 +49,6 @@ import { computePurchaseTotalsFromLines, sumLineAmounts } from '@/lib/purchase/p
 import { roundMoney2 } from '@/lib/ops/purchase-payment-milestones';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
 import { htmlDateValueToTimestampMs, timestampToHtmlDateValue } from '@/lib/date-thai';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 
 export default function NewPurchaseRequestPage() {
   const router = useRouter();
@@ -100,6 +93,17 @@ export default function NewPurchaseRequestPage() {
     [lineSum, vatTreatment]
   );
 
+  useEffect(() => {
+    if (!paymentInstallmentsEnabled) return;
+    setMilestones((prev) => {
+      const next = withAutoLastMilestoneAmount(prev, totals.totalAmount);
+      const changed = next.some(
+        (row, index) => row.amount !== prev[index]?.amount || row.sequence !== prev[index]?.sequence,
+      );
+      return changed ? next : prev;
+    });
+  }, [paymentInstallmentsEnabled, totals.totalAmount]);
+
   const validateForSubmit = (submitForApproval: boolean): boolean => {
     if (!title.trim()) {
       toast({ variant: 'destructive', title: 'ระบุหัวข้อ' });
@@ -140,7 +144,7 @@ export default function NewPurchaseRequestPage() {
       purchasePaymentType === 'CREDIT' &&
       paymentInstallmentsEnabled
     ) {
-      const ms = milestones.slice().sort((a, b) => a.sequence - b.sequence);
+      const ms = withAutoLastMilestoneAmount(milestones, totals.totalAmount);
       const sum = roundMoney2(ms.reduce((s, m) => s + Number(m.amount || 0), 0));
       if (ms.some((m) => !m.label.trim())) {
         toast({ variant: 'destructive', title: 'ระบุชื่องวดทุกแถว' });
@@ -182,9 +186,7 @@ export default function NewPurchaseRequestPage() {
 
       const milestonePayload =
         purchasePaymentType === 'CREDIT' && paymentInstallmentsEnabled
-          ? milestones
-              .slice()
-              .sort((a, b) => a.sequence - b.sequence)
+          ? withAutoLastMilestoneAmount(milestones, totals.totalAmount)
               .map((m, i) => ({
                 sequence: i + 1,
                 label: m.label.trim(),
@@ -287,12 +289,25 @@ export default function NewPurchaseRequestPage() {
             <CardDescription>ข้อมูลคำขออนุมัติสั่งซื้อ — อนุมัติแล้วระบบจะใช้เป็นฐานสำหรับสร้าง PO (แก้รายการใน PO ไม่ได้)</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label>หัวข้อ (สรุปความต้องการ)</Label>
-              <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="เช่น อุปกรณ์ความปลอดภัย งวดเม.ย." />
+            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+              <div className="space-y-2">
+                <Label>หัวข้อ (สรุปความต้องการ)</Label>
+                <Input
+                  className="h-11"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="เช่น อุปกรณ์ความปลอดภัย งวดเม.ย."
+                />
+              </div>
+              <VendorSearchSelect vendors={vendors as any} value={vendorId} onChange={setVendorId} />
+              <Button type="button" variant="outline" className="h-11 shrink-0 gap-2" asChild>
+                <Link href="/vendors/new" target="_blank" rel="noreferrer">
+                  <Plus className="h-4 w-4" />
+                  เพิ่มคู่ค้า
+                </Link>
+              </Button>
             </div>
-            <VendorSearchSelect vendors={vendors as any} value={vendorId} onChange={setVendorId} />
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-3">
               <div className="space-y-2">
                 <Label>วันที่ต้องการของ (อ้างอิง)</Label>
                 <DatePickerThaiBE
@@ -314,13 +329,15 @@ export default function NewPurchaseRequestPage() {
                   </SelectContent>
                 </Select>
               </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>การชำระเงิน</Label>
                 <Select
                   value={purchasePaymentType}
-                  onValueChange={(v) => setPurchasePaymentType(v as PurchaseType)}
+                  onValueChange={(v) => {
+                    const next = v as PurchaseType;
+                    setPurchasePaymentType(next);
+                    if (next !== 'CREDIT') setPaymentInstallmentsEnabled(false);
+                  }}
                 >
                   <SelectTrigger className="h-11">
                     <SelectValue />
@@ -331,15 +348,6 @@ export default function NewPurchaseRequestPage() {
                   </SelectContent>
                 </Select>
               </div>
-              {purchasePaymentType === 'CREDIT' && (
-                <div className="flex items-center justify-between rounded-lg border p-3">
-                  <div>
-                    <div className="font-medium text-sm">แบ่งจ่ายหลายงวด</div>
-                    <p className="text-xs text-muted-foreground">กำหนดยอดและวันครบกำหนดแต่ละงวด (ต้องรวมเท่ายอดสุทธิ)</p>
-                  </div>
-                  <Switch checked={paymentInstallmentsEnabled} onCheckedChange={setPaymentInstallmentsEnabled} />
-                </div>
-              )}
             </div>
             <div className="space-y-2">
               <Label>หมายเหตุ / เหตุผล</Label>
@@ -347,17 +355,6 @@ export default function NewPurchaseRequestPage() {
             </div>
           </CardContent>
         </Card>
-
-        {lineEntryMode === 'SERVICE' ? (
-          <PurchaseRequestWhtCard
-            enabled={whtEnabled}
-            category={whtCategory}
-            rateInput={whtRateInput}
-            onEnabledChange={setWhtEnabled}
-            onCategoryChange={setWhtCategory}
-            onRateChange={setWhtRateInput}
-          />
-        ) : null}
 
         <Card>
           <CardHeader>
@@ -390,102 +387,27 @@ export default function NewPurchaseRequestPage() {
               </div>
             </div>
 
-            {purchasePaymentType === 'CREDIT' && paymentInstallmentsEnabled && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="text-base font-semibold">แผนงวดชำระ (ร่าง)</Label>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      setMilestones((prev) => [
-                        ...prev,
-                        { sequence: prev.length + 1, label: `งวดที่ ${prev.length + 1}`, amount: 0 },
-                      ])
-                    }
-                  >
-                    เพิ่มงวด
-                  </Button>
-                </div>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-24">งวด</TableHead>
-                      <TableHead>ชื่อเรียก</TableHead>
-                      <TableHead className="w-36">ครบกำหนด</TableHead>
-                      <TableHead className="w-36 text-right">ยอดงวด</TableHead>
-                      <TableHead className="w-12" />
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {milestones
-                      .slice()
-                      .sort((a, b) => a.sequence - b.sequence)
-                      .map((m, idx) => (
-                        <TableRow key={m.sequence}>
-                          <TableCell>{idx + 1}</TableCell>
-                          <TableCell>
-                            <Input
-                              value={m.label}
-                              onChange={(e) =>
-                                setMilestones((rows) =>
-                                  rows.map((r) => (r.sequence === m.sequence ? { ...r, label: e.target.value } : r))
-                                )
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              type="date"
-                              value={m.dueDate || ''}
-                              onChange={(e) =>
-                                setMilestones((rows) =>
-                                  rows.map((r) =>
-                                    r.sequence === m.sequence ? { ...r, dueDate: e.target.value } : r
-                                  )
-                                )
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Input
-                              className="text-right tabular-nums"
-                              inputMode="decimal"
-                              value={m.amount || ''}
-                              onChange={(e) =>
-                                setMilestones((rows) =>
-                                  rows.map((r) =>
-                                    r.sequence === m.sequence
-                                      ? { ...r, amount: parseFloat(e.target.value) || 0 }
-                                      : r
-                                  )
-                                )
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              disabled={milestones.length <= 1}
-                              onClick={() => setMilestones((rows) => rows.filter((r) => r.sequence !== m.sequence))}
-                            >
-                              ×
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                  </TableBody>
-                </Table>
-                <p className="text-xs text-muted-foreground">
-                  ผลรวมยอดงวดต้องเท่า <span className="font-mono font-semibold">฿{totals.totalAmount.toFixed(2)}</span> ตอนส่งอนุมัติ
-                </p>
-              </div>
-            )}
+            <PurchaseRequestInstallmentEditor
+              credit={purchasePaymentType === 'CREDIT'}
+              multiple={paymentInstallmentsEnabled}
+              milestones={milestones}
+              totalAmount={totals.totalAmount}
+              onMultipleChange={setPaymentInstallmentsEnabled}
+              onMilestonesChange={setMilestones}
+            />
           </CardContent>
         </Card>
+
+        {lineEntryMode === 'SERVICE' ? (
+          <PurchaseRequestWhtCard
+            enabled={whtEnabled}
+            category={whtCategory}
+            rateInput={whtRateInput}
+            onEnabledChange={setWhtEnabled}
+            onCategoryChange={setWhtCategory}
+            onRateChange={setWhtRateInput}
+          />
+        ) : null}
 
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={saving} onClick={() => void persist(false)}>
