@@ -321,7 +321,8 @@ export function employmentTenuresForWorker(worker: {
         typeof row.readyToWork === 'boolean'
           ? row.readyToWork
           : isLatest
-            ? worker.readinessManualHold !== true
+            ? worker.readinessManualHold !== true &&
+              !(normalizeStaffDateYmd(row.endDate) && normalizeStaffDateYmd(row.endDate)! < thailandTodayYmd())
             : undefined,
     };
   });
@@ -383,4 +384,34 @@ export function workerTimesheetDatePayable(
     if (kind === 'LUMP_SUM' && (!nextStart || day < nextStart)) return true;
   }
   return false;
+}
+
+export type WorkerPayrollEngagementFields = Parameters<typeof employmentTenuresForWorker>[0];
+
+/** ประเภทจ่ายค่าแรงของลูกจ้าง ณ วันนั้น (ตามรอบการจ้าง ไม่ใช่แค่ค่าในทะเบียนระดับบน) */
+export function workerPayrollEngagementKindOnYmd(
+  worker: WorkerPayrollEngagementFields,
+  dateYmd: string,
+): EmploymentKind {
+  const day = ymd(dateYmd);
+  const fallback: EmploymentKind = worker.payrollEngagementKind === 'LUMP_SUM' ? 'LUMP_SUM' : 'COMPANY';
+  if (!day) return fallback;
+  for (const row of employmentTenuresForWorker(worker)) {
+    const start = ymd(row.startDate);
+    const end = ymd(row.endDate);
+    if (start && day < start) continue;
+    if (end && day > end) continue;
+    if (row.payrollEngagementKind === 'LUMP_SUM') return 'LUMP_SUM';
+    if (row.payrollEngagementKind === 'COMPANY') return 'COMPANY';
+    return fallback;
+  }
+  return fallback;
+}
+
+/** อยู่ในขอบเขตโต๊ะ payroll ลูกจ้างบริษัท (รายวัน/เวฟ) — ไม่รวมลูกจ้างเหมา */
+export function isCompanyWorkerPayrollEngagementOnYmd(
+  worker: WorkerPayrollEngagementFields,
+  dateYmd: string,
+): boolean {
+  return workerPayrollEngagementKindOnYmd(worker, dateYmd) !== 'LUMP_SUM';
 }

@@ -21,7 +21,6 @@ import {
   Waves,
   HardHat,
   Package,
-  History,
   CheckCircle,
   Loader2,
   FileText,
@@ -33,7 +32,7 @@ import {
   Pencil,
   Printer,
 } from 'lucide-react';
-import { useFirestore, useDoc, useMemoFirebase, useCollection } from '@/firebase';
+import { useFirestore, useDoc, useMemoFirebase, useCollection, useFirebaseApp } from '@/firebase';
 import { doc, collection, getDoc, updateDoc, deleteField } from 'firebase/firestore';
 import { updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { ensureWorkerAssignedCustomerId } from '@/lib/client-portal/ensure-worker-assigned-customer';
@@ -127,6 +126,7 @@ import {
 } from '@/components/ui/dialog';
 import { isPoTimesheetScopeId } from '@/lib/constants/timesheet-po-scope';
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
+import { resolveStorageAttachmentUrl } from '@/lib/storage/open-storage-download-url';
 import { normalizePoActiveBundleId, resolvePoActiveBundleKeyForPo } from '@/lib/ops/po-active-bundle';
 import {
   AlertDialog,
@@ -160,6 +160,7 @@ import {
   buildMobRemobClearanceDeleteFields,
 } from '@/lib/timesheet/mob-finish-undo';
 import { healOneTimesheetPerWorkerPoDayInMonth } from '@/lib/timesheet/enforce-one-timesheet-per-worker-po-day';
+import { WorkerMobHistoryPanel } from './worker-mob-history-panel';
 
 export default function MobilizationDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -199,7 +200,11 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   const [tripMobDemobLocationDraft, setTripMobDemobLocationDraft] = useState('');
   const [locationSaving, setLocationSaving] = useState(false);
   const [viewingCert, setViewingCert] = useState<WorkerCertificate | null>(null);
+  const [certPreviewUrl, setCertPreviewUrl] = useState('');
+  const [certPreviewLoading, setCertPreviewLoading] = useState(false);
+  const [certPreviewError, setCertPreviewError] = useState('');
   const certPreviewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const firebaseApp = useFirebaseApp();
 
   // Standardized fetch from 'mobilizations' top-level collection
   useEffect(() => {
@@ -219,6 +224,37 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     }
     fetchMobilization();
   }, [firestore, id, canViewMobilization]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const attachment = viewingCert?.attachment;
+    const hasFile = Boolean(attachment?.downloadUrl || attachment?.storagePath);
+    if (!viewingCert || !hasFile) {
+      setCertPreviewUrl('');
+      setCertPreviewLoading(false);
+      setCertPreviewError('');
+      return;
+    }
+    setCertPreviewLoading(true);
+    setCertPreviewError('');
+    setCertPreviewUrl('');
+    void resolveStorageAttachmentUrl(firebaseApp, {
+      downloadUrl: attachment?.downloadUrl,
+      storagePath: attachment?.storagePath,
+    })
+      .then((url) => {
+        if (!cancelled) setCertPreviewUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setCertPreviewError('เปิดเอกสารไม่ได้ กรุณาลองใหม่ หรือเปิดจากทะเบียนคนงาน');
+      })
+      .finally(() => {
+        if (!cancelled) setCertPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseApp, viewingCert]);
 
   const workerRef = useMemoFirebase(() => (firestore && assignment ? doc(firestore, 'workers', assignment.workerId) : null), [firestore, assignment?.workerId]);
   const { data: worker } = useDoc<Worker>(workerRef as any);
@@ -2777,7 +2813,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                                 <p className="text-sm font-bold">{cert.certificateName}</p>
                                 <p className="text-[10px] text-muted-foreground">
                                   หมดอายุ: {formatDateThaiBE(cert.expiryDate)}
-                                  {cert.attachment?.downloadUrl ? ' · กดเพื่อดูเอกสาร' : ' · ยังไม่มีไฟล์แนบ'}
+                                  {cert.attachment?.downloadUrl || cert.attachment?.storagePath ? ' · กดเพื่อดูเอกสาร' : ' · ยังไม่มีไฟล์แนบ'}
                                 </p>
                               </div>
                             </div>
@@ -2828,21 +2864,13 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
               </TabsContent>
 
               <TabsContent value="history" className="mt-6">
-                <Card>
-                  <CardHeader><CardTitle className="text-lg flex items-center gap-2"><History className="h-5 w-5" /> ประวัติการดำเนินการ (Audit Trail)</CardTitle></CardHeader>
-                  <CardContent>
-                    <div className="text-sm space-y-6">
-                      <div className="flex gap-4 border-l-2 border-primary/20 pl-4 relative pb-2">
-                        <div className="absolute -left-[9px] top-0 h-4 w-4 rounded-full bg-primary" />
-                        <div>
-                          <p className="font-bold">MOBILIZATION PIPELINE START</p>
-                          <p className="text-xs text-muted-foreground">{formatDateTimeThaiBE(assignment.updatedAt)}</p>
-                          <p className="text-xs mt-1">Personnel entered mobilization queue</p>
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
+                {firestore ? (
+                  <WorkerMobHistoryPanel
+                    firestore={firestore}
+                    workerId={assignment.workerId}
+                    currentAssignment={assignment}
+                  />
+                ) : null}
               </TabsContent>
             </Tabs>
           </div>
@@ -3067,19 +3095,28 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/20">
-            {viewingCert?.attachment?.downloadUrl ? (
-              isPdfAttachment(viewingCert.attachment) ? (
+            {certPreviewLoading ? (
+              <div className="flex h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                กำลังเปิดเอกสาร…
+              </div>
+            ) : certPreviewError ? (
+              <div className="flex h-48 items-center justify-center px-4 text-center text-sm text-destructive">
+                {certPreviewError}
+              </div>
+            ) : certPreviewUrl ? (
+              isPdfAttachment(viewingCert?.attachment) ? (
                 <iframe
                   ref={certPreviewIframeRef}
-                  src={viewingCert.attachment.downloadUrl}
-                  title={viewingCert.certificateName}
+                  src={certPreviewUrl}
+                  title={viewingCert?.certificateName || 'เอกสารใบรับรอง'}
                   className="h-[min(70vh,720px)] w-full border-0"
                 />
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={viewingCert.attachment.downloadUrl}
-                  alt={viewingCert.certificateName}
+                  src={certPreviewUrl}
+                  alt={viewingCert?.certificateName || 'เอกสารใบรับรอง'}
                   className="mx-auto max-h-[min(70vh,720px)] w-auto max-w-full object-contain p-2"
                 />
               )
@@ -3094,9 +3131,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
             <Button
               type="button"
               variant="secondary"
-              disabled={!viewingCert?.attachment?.downloadUrl}
+              disabled={!certPreviewUrl}
               onClick={() => {
-                const url = viewingCert?.attachment?.downloadUrl;
+                const url = certPreviewUrl;
                 if (!url || !viewingCert) return;
                 const title = viewingCert.certificateName || 'certificate';
                 const isPdf = isPdfAttachment(viewingCert.attachment);

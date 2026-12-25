@@ -875,9 +875,9 @@ export function HrAttendanceManagePageContent() {
                                           onClick={(e) => e.stopPropagation()}
                                         >
                                           {canRequestCorrection || canAdminReset ? (
-                                              <div className="mx-auto inline-flex flex-row items-center justify-center gap-0.5">
-                                                {canRequestCorrection ? (
-                                                  <>
+                                              <div className="mx-auto grid w-[5.75rem] grid-cols-3 gap-0.5">
+                                                <div className="flex justify-center">
+                                                  {canRequestCorrection ? (
                                                     <Tooltip>
                                                       <TooltipTrigger asChild>
                                                         <Button
@@ -912,6 +912,12 @@ export function HrAttendanceManagePageContent() {
                                                         <p>ขอแก้ไขเวลา</p>
                                                       </TooltipContent>
                                                     </Tooltip>
+                                                  ) : (
+                                                    <span className="block h-7 w-7 shrink-0" aria-hidden />
+                                                  )}
+                                                </div>
+                                                <div className="flex justify-center">
+                                                  {canRequestCorrection ? (
                                                     <Tooltip>
                                                       <TooltipTrigger asChild>
                                                         <Button
@@ -963,39 +969,45 @@ export function HrAttendanceManagePageContent() {
                                                         </p>
                                                       </TooltipContent>
                                                     </Tooltip>
-                                                  </>
-                                                ) : null}
-                                                {canAdminReset && hasEffectiveTime ? (
-                                                  <Tooltip>
-                                                    <TooltipTrigger asChild>
-                                                      <Button
-                                                        type="button"
-                                                        variant="destructive"
-                                                        size="icon"
-                                                        className="h-7 w-7 shrink-0"
-                                                        disabled={resetBusy}
-                                                        onClick={(e) => {
-                                                          e.stopPropagation();
-                                                          openResetConfirm({
-                                                            staffId: row.staffId,
-                                                            staffName: row.name,
-                                                            workDateYmd: d.ymd,
-                                                          });
-                                                        }}
-                                                      >
-                                                        {resetBusy ? (
-                                                          <Loader2 className="h-3 w-3 animate-spin" />
-                                                        ) : (
-                                                          <RotateCcw className="h-3 w-3" />
-                                                        )}
-                                                        <span className="sr-only">รีเซ็ท ล้างค่าลงเวลา</span>
-                                                      </Button>
-                                                    </TooltipTrigger>
-                                                    <TooltipContent side="top">
-                                                      <p>รีเซ็ท ล้างค่าลงเวลา</p>
-                                                    </TooltipContent>
-                                                  </Tooltip>
-                                                ) : null}
+                                                  ) : (
+                                                    <span className="block h-7 w-7 shrink-0" aria-hidden />
+                                                  )}
+                                                </div>
+                                                <div className="flex justify-center">
+                                                  {canAdminReset && hasEffectiveTime ? (
+                                                    <Tooltip>
+                                                      <TooltipTrigger asChild>
+                                                        <Button
+                                                          type="button"
+                                                          variant="destructive"
+                                                          size="icon"
+                                                          className="h-7 w-7 shrink-0"
+                                                          disabled={resetBusy}
+                                                          onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            openResetConfirm({
+                                                              staffId: row.staffId,
+                                                              staffName: row.name,
+                                                              workDateYmd: d.ymd,
+                                                            });
+                                                          }}
+                                                        >
+                                                          {resetBusy ? (
+                                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                                          ) : (
+                                                            <RotateCcw className="h-3 w-3" />
+                                                          )}
+                                                          <span className="sr-only">รีเซ็ท ล้างค่าลงเวลา</span>
+                                                        </Button>
+                                                      </TooltipTrigger>
+                                                      <TooltipContent side="top">
+                                                        <p>รีเซ็ท ล้างค่าลงเวลา</p>
+                                                      </TooltipContent>
+                                                    </Tooltip>
+                                                  ) : (
+                                                    <span className="block h-7 w-7 shrink-0" aria-hidden />
+                                                  )}
+                                                </div>
                                               </div>
                                           ) : (
                                             <span className="text-[11px] text-muted-foreground">—</span>

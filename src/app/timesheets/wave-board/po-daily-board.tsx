@@ -327,6 +327,9 @@ export type PoDailyBoardCardProps = {
   workers: Worker[] | undefined;
   positionLabel: (id?: string) => string;
   canEditTimesheets: boolean;
+  /** เปิดจากงานค้าง payroll — โฟกัสคนเดียวและวันที่ใน URL */
+  focusWorkerId?: string | null;
+  initialRowDisplayFilter?: PoDailyBoardRowFilter;
 };
 
 /**
@@ -343,6 +346,8 @@ export function PoDailyBoardCard({
   workers,
   positionLabel,
   canEditTimesheets,
+  focusWorkerId = null,
+  initialRowDisplayFilter,
 }: PoDailyBoardCardProps) {
   const posList = useMemo(() => {
     if (scope.mode === 'single') return [scope.po];
@@ -425,7 +430,9 @@ export function PoDailyBoardCard({
   }, []);
   const [billingModesByPo, setBillingModesByPo] = useState<PoBillingModeRow[] | null>(null);
   const [billingProceedHref, setBillingProceedHref] = useState<string | null>(null);
-  const [rowDisplayFilter, setRowDisplayFilter] = useState<PoDailyBoardRowFilter>('filled');
+  const [rowDisplayFilter, setRowDisplayFilter] = useState<PoDailyBoardRowFilter>(
+    () => initialRowDisplayFilter ?? 'filled',
+  );
 
   const billingProceedCopy = useMemo(
     () => (billingModesByPo?.length ? buildBillingModeProceedCopy(billingModesByPo) : null),
@@ -719,11 +726,16 @@ export function PoDailyBoardCard({
   }, [mobsForPo, targetDate, workers, rosterFilterYm, persistedAssignmentIds, clearedRowIds]);
 
   const visibleAssignmentRows = useMemo(() => {
-    if (rowDisplayFilter === 'all') return assignmentRows;
-    return assignmentRows.filter((asgn) =>
-      poDailyBoardRowHasTimesheetOnDate(asgn.id, clearedRowIds, persistedAssignmentIds),
-    );
-  }, [assignmentRows, rowDisplayFilter, clearedRowIds, persistedAssignmentIds]);
+    let rows =
+      rowDisplayFilter === 'all'
+        ? assignmentRows
+        : assignmentRows.filter((asgn) =>
+            poDailyBoardRowHasTimesheetOnDate(asgn.id, clearedRowIds, persistedAssignmentIds),
+          );
+    const focusId = (focusWorkerId || '').trim();
+    if (focusId) rows = rows.filter((a) => a.workerId === focusId);
+    return rows;
+  }, [assignmentRows, rowDisplayFilter, clearedRowIds, persistedAssignmentIds, focusWorkerId]);
 
   const activeEligibleAssignmentIds = useMemo(
     () => assignmentRows.filter((a) => isAssignmentEligibleForPoActiveAutoDaily(a)).map((a) => a.id),
@@ -1883,6 +1895,22 @@ export function PoDailyBoardCard({
                 <AlertTitle>ไม่มีแถวที่มีข้อมูลสำหรับวันนี้</AlertTitle>
                 <AlertDescription className="text-sm">
                   ยังไม่มีใครบันทึก timesheet สำหรับ {formatYmdLocalThaiBE(targetDate)} — กด «แสดงทั้งหมด» เพื่อลงเวลา
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {focusWorkerId && visibleAssignmentRows.length === 0 ? (
+              <Alert className="mx-4 mb-2 border-amber-200 bg-amber-50/80">
+                <AlertTitle>ไม่พบแถวลงเวลาของคนนี้ในวันที่เลือก</AlertTitle>
+                <AlertDescription className="text-sm text-amber-950">
+                  งานอาจจบหรือปิดงวดแล้ว — ไม่ต้องลงเวลาวันนี้เพิ่ม ลองเลือก «แสดงทั้งหมด» หรือเปลี่ยนวันที่ หรือปิดที่ศูนย์สรุปรายเดือน PO+เดือน
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {focusWorkerId && visibleAssignmentRows.length === 1 ? (
+              <Alert className="mx-4 mb-2 border-primary/30 bg-primary/5">
+                <AlertTitle>งานค้างจากศูนย์จ่ายเงิน</AlertTitle>
+                <AlertDescription className="text-sm">
+                  เลือก <strong>ประเภทวัน</strong> ให้ครบ ตรวจชั่วโมง แล้วกด <strong>บันทึก</strong> — หลังครบทั้งเดือนไปปิดงวดที่สรุปรายเดือน PO
                 </AlertDescription>
               </Alert>
             ) : null}

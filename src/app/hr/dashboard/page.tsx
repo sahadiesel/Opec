@@ -49,6 +49,7 @@ import { getEffectiveAccessLevel, isOperationsOfficer, isPayrollOfficer, isSyste
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PayrollScopeTag } from '@/components/hr/payroll-scope-tag';
 import { employmentCycleHasEnded } from '@/lib/hr/registry-operable';
+import { workerShowsNotReadyToWorkHold } from '@/lib/hr/ended-employment-readiness';
 import { employmentTenuresForWorker } from '@/lib/hr/employment-tenure';
 
 export default function HRDashboardPage() {
@@ -202,7 +203,7 @@ export default function HRDashboardPage() {
 
     // 5b. HR manual unready (documents OK but held off assignment list)
     (workers || [])
-      .filter((w) => w.readinessManualHold && w.readinessStatus === 'READY')
+      .filter((w) => workerShowsNotReadyToWorkHold(w) && w.readinessStatus === 'READY')
       .slice(0, 10)
       .forEach((w) => {
         tasks.push({

@@ -75,6 +75,13 @@ export function formatDateTimeThaiBE(input: Date | number | string | null | unde
   return `${formatDateThaiBE(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/** วันเวลาพร้อมวินาที — dd/mm/yyyy พ.ศ. HH:mm:ss */
+export function formatDateTimeSecondsThaiBE(input: Date | number | string | null | undefined): string {
+  const d = toDate(input as Date | number | string);
+  if (!d) return '';
+  return `${formatDateThaiBE(d)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
 /** เวลาเท่านั้น — HH:mm (local) ให้สอดคล้องกับ formatDateTimeThaiBE */
 export function formatTimeThaiBE(input: Date | number | string | null | undefined): string {
   const d = toDate(input as Date | number | string);

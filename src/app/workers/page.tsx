@@ -62,6 +62,7 @@ import { cn } from '@/lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
 import { collection, doc } from 'firebase/firestore';
+import { endedEmploymentRegistryPatch, workerEmploymentNotReadyToWork } from '@/lib/hr/ended-employment-readiness';
 import { deleteDocumentNonBlocking, addDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/hooks/use-permissions';
@@ -71,7 +72,7 @@ import { assertWorkerCanBeDeleted, deleteWorkerWithAuditLog } from '@/lib/servic
 import { PayrollScopeTag } from '@/components/hr/payroll-scope-tag';
 import { useAppUser } from '@/hooks/use-app-user';
 import { sortPositionsByDisplayName } from '@/lib/position-display';
-import { effectiveWorkerJobStatus, displayWorkerRegistryJobStatus, workerRegistryJobStatusBadgeProps, resolveWorkerOnSiteAssignment, resolveWorkerAssignedAssignment, formatWorkerOnSiteCompanyLocation, type WorkerRegistryJobStatusDisplay } from '@/lib/ops/worker-effective-job-status';
+import { effectiveWorkerJobStatus, displayWorkerRegistryJobStatus, workerRegistryJobStatusBadgeProps, resolveWorkerOnSiteAssignment, resolveWorkerAssignedAssignment, formatWorkerOnSiteCompanyLocation, isMobilizationOpenForJobStatus, type WorkerRegistryJobStatusDisplay } from '@/lib/ops/worker-effective-job-status';
 import { isWorkerDispatchReady } from '@/lib/worker-readiness';
 import { formatWorkerNotReadyReasonDisplay } from '@/lib/hr/worker-not-ready-reason';
 import { openStandardPrintWindow } from '@/lib/documents/standard-document-print';
@@ -90,6 +91,15 @@ import {
 
 type WorkerSortKey = 'name' | 'hours';
 type WorkerSortDir = 'asc' | 'desc';
+
+/** แยกไปท้ายตาราง — ไม่พร้อมทำงาน / หมดสัญญา / HR hold (ไม่รวม NOT READY TO ASSIGN ที่ยังอยู่กลุ่มหลัก) */
+function workerBelongsInRegistryNotReadySection(
+  worker: Worker,
+  mobilizations: Assignment[] | null | undefined,
+): boolean {
+  if (workerEmploymentNotReadyToWork(worker)) return true;
+  return displayWorkerRegistryJobStatus(worker, mobilizations) === 'NOT_READY_TO_WORK';
+}
 
 function readinessStatusPrintLabel(status: ReadinessStatus | undefined): string {
   switch (status) {
@@ -276,6 +286,17 @@ export default function WorkersPage() {
   useEffect(() => {
     if (!firestore || !workers?.length || allMobilizations == null) return;
     for (const w of workers) {
+      const assignedNow = allMobilizations.some(
+        (m) => m.workerId === w.id && isMobilizationOpenForJobStatus(m),
+      );
+      const endedPatch = endedEmploymentRegistryPatch(w, assignedNow);
+      if (endedPatch) {
+        updateDocumentNonBlocking(doc(firestore, 'workers', w.id), {
+          ...endedPatch,
+          updatedAt: Date.now(),
+        });
+        continue;
+      }
       const derived = effectiveWorkerJobStatus(w, allMobilizations);
       if (derived === w.workerStatus) continue;
       const frozen: WorkerStatus[] = ['BLACKLISTED', 'INACTIVE', 'ON_LEAVE'];
@@ -341,11 +362,11 @@ export default function WorkersPage() {
         : compareWorkersByHours(a, b, workerSort.dir, workerHoursById),
     );
     const mobs = allMobilizations ?? [];
-    /** เอกสารไม่ครบ (NOT READY TO ASSIGN) อยู่ในรายการหลัก — เฉพาะ HR hold (TO WORK) ไปท้าย */
+    /** เอกสารไม่ครบ (NOT READY TO ASSIGN) อยู่กลุ่มหลัก — ไม่พร้อมทำงาน / หมดสัญญา / INACTIVE / HR hold ไปท้าย */
     const active: Worker[] = [];
     const notReadyToWork: Worker[] = [];
     for (const w of list) {
-      if (displayWorkerRegistryJobStatus(w, mobs) === 'NOT_READY_TO_WORK') notReadyToWork.push(w);
+      if (workerBelongsInRegistryNotReadySection(w, mobs)) notReadyToWork.push(w);
       else active.push(w);
     }
     return { active, notReadyToWork, all: [...active, ...notReadyToWork] };
@@ -364,7 +385,7 @@ export default function WorkersPage() {
       const active: Worker[] = [];
       const notReadyToWork: Worker[] = [];
       for (const w of list) {
-        if (displayWorkerRegistryJobStatus(w, mobs) === 'NOT_READY_TO_WORK') notReadyToWork.push(w);
+        if (workerBelongsInRegistryNotReadySection(w, mobs)) notReadyToWork.push(w);
         else active.push(w);
       }
       return [...active, ...notReadyToWork];
@@ -415,10 +436,9 @@ export default function WorkersPage() {
       } else if (displayJobStatus === 'NOT_READY_TO_ASSIGN') {
         assignmentDetail = 'เอกสาร/เซอร์ไม่ครบ';
       }
-      const readinessLabel =
-        worker.readinessManualHold && worker.readinessStatus === 'READY'
-          ? `NOT READY TO WORK${holdReason ? ` · ${holdReason}` : ''}`
-          : readinessStatusPrintLabel(worker.readinessStatus);
+      const readinessLabel = workerEmploymentNotReadyToWork(worker)
+        ? `ไม่พร้อมทำงาน${holdReason ? ` · ${holdReason}` : ''}`
+        : readinessStatusPrintLabel(worker.readinessStatus);
 
       return {
         workerCode: worker.workerCode || worker.id.slice(0, 8),
@@ -621,14 +641,14 @@ export default function WorkersPage() {
       (kind === 'partial' && drugText);
     return (
       <div className="flex flex-col gap-1 items-start max-w-[240px]">
-        {worker.readinessManualHold && worker.readinessStatus === 'READY' ? (
+        {workerEmploymentNotReadyToWork(worker) ? (
           <Badge variant="outline" className="border-orange-500 text-orange-900 bg-orange-50 font-semibold">
-            <AlertCircle className="h-3 w-3 mr-1" /> NOT READY TO WORK
+            <AlertCircle className="h-3 w-3 mr-1" /> ไม่พร้อมทำงาน
           </Badge>
         ) : (
           getReadinessBadge(worker.readinessStatus)
         )}
-        {worker.readinessManualHold
+        {workerEmploymentNotReadyToWork(worker)
           ? (() => {
               const reason = formatWorkerNotReadyReasonDisplay(
                 worker.readinessManualHoldReason,
@@ -637,7 +657,11 @@ export default function WorkersPage() {
               return reason ? (
                 <span className="text-[10px] leading-snug font-semibold text-orange-900">{reason}</span>
               ) : (
-                <span className="text-[10px] leading-snug text-orange-800/80 italic">ยังไม่ระบุเหตุผล</span>
+                <span className="text-[10px] leading-snug text-orange-800/80 italic">
+                  {worker.workerStatus === 'INACTIVE' || worker.workerStatus === 'BLACKLISTED'
+                    ? 'สิ้นสุดสัญญาหรือพ้นสภาพ'
+                    : 'ยังไม่ระบุเหตุผล'}
+                </span>
               );
             })()
           : null}

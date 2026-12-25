@@ -736,6 +736,16 @@ export interface CashAdvanceRequest {
   paymentProofFileName?: string;
   paymentProofStoragePath?: string;
   paymentProofSizeBytes?: number;
+  /** เอกสารแนบเพิ่มหลังจ่าย — ไฟล์รูปบีบไม่เกิน 500 KB */
+  paymentProofs?: Array<{
+    url: string;
+    fileName: string;
+    storagePath: string;
+    sizeBytes: number;
+    uploadedAt: number;
+    uploadedByUid: string;
+    uploadedByName: string;
+  }>;
   pettyCashBankAccountId?: string;
   pettyCashEntryId?: string;
   pettyCashEntryNo?: string;

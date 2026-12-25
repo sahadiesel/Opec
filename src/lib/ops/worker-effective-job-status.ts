@@ -2,6 +2,8 @@ import type { Assignment, Worker, WorkerStatus } from '@/lib/types';
 import { TERMINAL_ASSIGNMENT_DEPLOYMENT_STATUSES } from '@/lib/worker-delete-eligibility';
 import { assignmentReleasedFromPoLineQuota } from '@/lib/ops/po-fulfillment-read-model';
 import { isWorkerDispatchReady } from '@/lib/worker-readiness';
+import { employmentCycleHasEnded } from '@/lib/hr/registry-operable';
+import { workerShowsNotReadyToWorkHold } from '@/lib/hr/ended-employment-readiness';
 
 /**
  * สถานะที่แสดงในทะเบียน — แยก NOT READY เป็นสองความหมาย:
@@ -47,8 +49,11 @@ export function displayWorkerRegistryJobStatus(
   const job = effectiveWorkerJobStatus(worker, mobilizations);
   if (job !== 'AVAILABLE') return job;
 
+  // หมดสัญญาแล้วและไม่มีงานเปิด = พ้นสภาพ ไม่ค้างเป็น NOT READY TO WORK
+  if (employmentCycleHasEnded(worker)) return 'INACTIVE';
+
   // HR ปิดสวิตช์ = ไม่พร้อมทำงาน (ชนะแม้เอกสารยัง READY หรือไม่ผ่าน)
-  if (worker.readinessManualHold === true) {
+  if (workerShowsNotReadyToWorkHold(worker)) {
     return 'NOT_READY_TO_WORK';
   }
   // เอกสาร/compliance ไม่ผ่าน = ไม่พร้อมมอบหมาย (ยังอยู่ในกำลังแรงงาน)

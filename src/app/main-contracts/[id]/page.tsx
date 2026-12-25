@@ -449,7 +449,8 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
   const positionLabel = useCallback(
     (positionId: string) => {
       const pos = allPositions?.find((p) => p.id === positionId);
-      return pos?.positionName || pos?.positionNameTh || positionId;
+      const name = (pos?.positionName || pos?.positionNameTh || pos?.positionNameEn || '').trim();
+      return name || 'ยังไม่พบชื่อตำแหน่ง';
     },
     [allPositions],
   );
@@ -947,8 +948,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     const onshoreCostStr = String(sanitizedMatrix?.cost?.onshore?.workingDay ?? '').trim();
     const offshoreCostStr = String(sanitizedMatrix?.cost?.offshore?.workingDay ?? '').trim();
     if (canEditCostSide && (onshoreCostStr || offshoreCostStr)) {
-      commitLaborBaseline(newRate.positionId || '', 'onshore', onshoreCostStr, 0);
-      commitLaborBaseline(newRate.positionId || '', 'offshore', offshoreCostStr, 0);
+      commitLaborBaselines(newRate.positionId || '', onshoreCostStr, offshoreCostStr, { onshore: 0, offshore: 0 });
     }
 
     const { costBaseline: _dropCost, ...newRateFields } = newRate;
@@ -989,7 +989,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
       changedFields: ['position_rates'],
       beforeSummary: 'new_rate',
       afterSummary: JSON.stringify({
-        positionId: newRate.positionId,
+        position: positionLabel(newRate.positionId || ''),
         sellRate: normalizedSellRate,
         ...normalizeNormalWorkHoursFields(newRate),
       }),
@@ -1007,6 +1007,43 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     }
     const existing = rates?.find((r) => r.id === rateId);
     updateDocumentNonBlocking(doc(firestore, 'main_contracts', id, 'position_rates', rateId), payload);
+    const rateLogUnchanged =
+      !!existing &&
+      JSON.stringify({
+        sellRate: existing.sellRate ?? null,
+        sellRateOnshore: existing.sellRateOnshore ?? null,
+        sellRateOffshore: existing.sellRateOffshore ?? null,
+        billingUnit: existing.billingUnit ?? null,
+        normalWorkHoursOnshore: effectiveNormalWorkHoursOnshore(existing),
+        normalWorkHoursOffshore: effectiveNormalWorkHoursOffshore(existing),
+        overtimeRuleKey: existing.overtimeRuleKey ?? null,
+        notes: existing.notes || '',
+        rateMatrix: existing.rateMatrix ?? null,
+      }) ===
+        JSON.stringify({
+          sellRate: payload.sellRate ?? existing.sellRate ?? null,
+          sellRateOnshore:
+            payload.sellRateOnshore && typeof payload.sellRateOnshore === 'object'
+              ? null
+              : (payload.sellRateOnshore ?? existing.sellRateOnshore ?? null),
+          sellRateOffshore:
+            payload.sellRateOffshore && typeof payload.sellRateOffshore === 'object'
+              ? null
+              : (payload.sellRateOffshore ?? existing.sellRateOffshore ?? null),
+          billingUnit: payload.billingUnit ?? existing.billingUnit ?? null,
+          normalWorkHoursOnshore: payload.normalWorkHoursOnshore ?? effectiveNormalWorkHoursOnshore(existing),
+          normalWorkHoursOffshore: payload.normalWorkHoursOffshore ?? effectiveNormalWorkHoursOffshore(existing),
+          overtimeRuleKey: payload.overtimeRuleKey ?? existing.overtimeRuleKey ?? null,
+          notes: payload.notes ?? existing.notes ?? '',
+          rateMatrix:
+            payload.rateMatrix && typeof payload.rateMatrix === 'object' && 'rateMatrix' in (payload.rateMatrix as object)
+              ? null
+              : (payload.rateMatrix ?? existing.rateMatrix ?? null),
+        });
+    if (rateLogUnchanged) {
+      toast({ title: 'บันทึกอัตราราคาแล้ว' });
+      return;
+    }
     addContractChangeLog({
       actionType: 'UPDATE_POSITION_RATE',
       changedFields: Object.keys(payload).filter((k) => k !== 'updatedAt'),
@@ -1127,7 +1164,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         rateId,
         beforeSummary: existing
           ? JSON.stringify({
-              positionId: existing.positionId,
+              position: positionLabel(existing.positionId),
               sellRate: existing.sellRate,
             })
           : 'unknown_rate',
@@ -1137,31 +1174,56 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
     }
   };
 
-  const handleLaborBaselineBlur = (positionId: string, field: 'onshore' | 'offshore', raw: string) => {
-    if (!firestore || !canEditCostSide || !contract) return;
+  const baselineOverride = (raw: string, positionDefault: number): number | undefined => {
+    const v = parseFloat(raw.trim());
+    if (!Number.isFinite(v) || v <= 0) return undefined;
+    if (positionDefault > 0 && Math.abs(v - positionDefault) < 1e-9) return undefined;
+    return v;
+  };
+
+  const sameBaseline = (a?: number, b?: number) => {
+    const an = Number(a);
+    const bn = Number(b);
+    const aOk = Number.isFinite(an) && an > 0;
+    const bOk = Number.isFinite(bn) && bn > 0;
+    if (!aOk && !bOk) return true;
+    return aOk && bOk && Math.abs(an - bn) < 1e-9;
+  };
+
+  /** บันทึกต้นทุนสัญญาครั้งเดียวทั้ง Onshore และ Offshore — ว่างหรือเท่าฐานตำแหน่ง = ใช้ค่า Position */
+  const commitLaborBaselines = (
+    positionId: string,
+    onshoreRaw: string,
+    offshoreRaw: string,
+    defaults: { onshore: number; offshore: number },
+  ) => {
+    if (!firestore || !canEditCostSide || !contract || !positionId) return;
     if (contract.status === 'active' && !canEditActivePositionRates) return;
-    const n = parseFloat(raw.trim());
     const prev = contract.laborCostBaselinesByPositionId || {};
     const prevRow = prev[positionId] || {};
-    const row = { ...prevRow };
-    if (Number.isFinite(n) && n > 0) {
-      row[field] = n;
-    } else {
-      delete row[field];
-    }
+    const nextOnshore = baselineOverride(onshoreRaw, defaults.onshore);
+    const nextOffshore = baselineOverride(offshoreRaw, defaults.offshore);
+    const onshoreChanged = !sameBaseline(prevRow.onshore, nextOnshore);
+    const offshoreChanged = !sameBaseline(prevRow.offshore, nextOffshore);
+    if (!onshoreChanged && !offshoreChanged) return;
+
+    const row: { onshore?: number; offshore?: number } = {};
+    if (nextOnshore != null) row.onshore = nextOnshore;
+    if (nextOffshore != null) row.offshore = nextOffshore;
     const next: Record<string, { onshore?: number; offshore?: number }> = { ...prev };
-    if (Object.keys(row).length === 0) {
-      delete next[positionId];
-    } else {
-      next[positionId] = row;
-    }
+    if (Object.keys(row).length === 0) delete next[positionId];
+    else next[positionId] = row;
+
     updateDocumentNonBlocking(doc(firestore, 'main_contracts', id), {
       laborCostBaselinesByPositionId: next,
       updatedAt: Date.now(),
     });
+    const changedFields: string[] = [];
+    if (onshoreChanged) changedFields.push('onshore');
+    if (offshoreChanged) changedFields.push('offshore');
     addContractChangeLog({
       actionType: 'UPDATE_LABOR_BASELINE',
-      changedFields: [`laborCostBaselinesByPositionId.${positionId}.${field}`],
+      changedFields,
       positionId,
       beforeSummary: JSON.stringify({
         position: positionLabel(positionId),
@@ -1174,25 +1236,6 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
         offshore: row.offshore,
       }),
     });
-  };
-
-  /** บันทึกต้นทุนสัญญา — ว่างหรือเท่าฐานตำแหน่ง = ล้างทับ (ใช้ค่า Position) */
-  const commitLaborBaseline = (
-    positionId: string,
-    field: 'onshore' | 'offshore',
-    raw: string,
-    positionDefault: number,
-  ) => {
-    const v = parseFloat(raw.trim());
-    if (!Number.isFinite(v) || v <= 0) {
-      handleLaborBaselineBlur(positionId, field, '');
-      return;
-    }
-    if (positionDefault > 0 && Math.abs(v - positionDefault) < 1e-9) {
-      handleLaborBaselineBlur(positionId, field, '');
-      return;
-    }
-    handleLaborBaselineBlur(positionId, field, String(v));
   };
 
   const handleDeleteDraftContract = async () => {
@@ -2040,8 +2083,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
                           }
                           onSave={handleUpdatePositionRate}
                           onSaveLaborBaseline={(positionId, onshoreRaw, offshoreRaw, defaults) => {
-                            commitLaborBaseline(positionId, 'onshore', onshoreRaw, defaults.onshore);
-                            commitLaborBaseline(positionId, 'offshore', offshoreRaw, defaults.offshore);
+                            commitLaborBaselines(positionId, onshoreRaw, offshoreRaw, defaults);
                           }}
                         />
                       </>
@@ -2255,7 +2297,7 @@ export default function MainContractDetailPage({ params }: { params: Promise<{ i
           </TabsContent>
 
           <TabsContent value="logs" className="mt-6">
-            <ContractLogsTab changeLogs={changeLogs ?? null} />
+            <ContractLogsTab changeLogs={changeLogs ?? null} positions={allPositions ?? null} />
           </TabsContent>
         </Tabs>
       </div>

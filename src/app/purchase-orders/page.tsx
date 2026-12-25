@@ -477,7 +477,17 @@ function CustomerPOsPageContent() {
 
   const renderPoTable = (rows: PurchaseOrder[], emptyText: string) => (
               <TooltipProvider delayDuration={400}>
-              <Table>
+              <Table className="table-fixed w-full">
+                <colgroup>
+                  <col className={showShareColumn ? 'w-[11%]' : 'w-[12%]'} />
+                  <col className={showShareColumn ? 'w-[26.6%]' : 'w-[28%]'} />
+                  <col className={showShareColumn ? 'w-[17.4%]' : 'w-[19%]'} />
+                  <col className="w-[14%]" />
+                  <col className={showShareColumn ? 'w-[11%]' : 'w-[12%]'} />
+                  {showShareColumn ? <col className="w-[5%]" /> : null}
+                  <col className="w-[8%]" />
+                  <col className="w-[7%]" />
+                </colgroup>
                 <TableHeader className="bg-muted/50">
                   <TableRow>
                     <TableHead className="font-bold py-4 pl-6">รหัส PO (Code)</TableHead>
@@ -486,10 +496,10 @@ function CustomerPOsPageContent() {
                     <TableHead className="font-bold">ระยะเวลาปฏิบัติงาน (Period)</TableHead>
                     <TableHead className="font-bold">ผู้สร้าง</TableHead>
                     {showShareColumn && (
-                      <TableHead className="font-bold w-12 text-center">แชร์</TableHead>
+                      <TableHead className="font-bold text-center whitespace-nowrap">แชร์</TableHead>
                     )}
-                    <TableHead className="font-bold">สถานะ</TableHead>
-                    <TableHead className="text-right pr-6">จัดการ</TableHead>
+                    <TableHead className="font-bold whitespace-nowrap">สถานะ</TableHead>
+                    <TableHead className="text-right pr-4 whitespace-nowrap">จัดการ</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -503,14 +513,14 @@ function CustomerPOsPageContent() {
                       >
                         <TableCell className="py-4 pl-6 font-mono text-xs font-bold text-primary">{po.poCode}</TableCell>
                         <TableCell>
-                          <div className="flex items-center gap-2 text-sm text-primary font-bold">
-                            <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                            {customer?.name || 'N/A'}
+                          <div className="flex items-start gap-2 text-sm text-primary font-bold">
+                            <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 break-words">{customer?.name || 'N/A'}</span>
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-col">
-                            <span className="font-medium text-sm text-primary">{po.title}</span>
+                          <div className="flex min-w-0 flex-col">
+                            <span className="font-medium text-sm text-primary break-words">{po.title}</span>
                             <span className="text-[10px] text-muted-foreground uppercase">{po.projectName || 'General Project'}</span>
                             {po.customerPONumber && (
                               <span className="text-[10px] text-slate-500">Customer PO: {po.customerPONumber}</span>
@@ -542,13 +552,13 @@ function CustomerPOsPageContent() {
                             />
                           </TableCell>
                         )}
-                        <TableCell>
+                        <TableCell className="whitespace-nowrap">
                           <Badge variant={po.status === 'active' ? 'default' : 'secondary'} className={po.status === 'active' ? 'bg-green-600' : ''}>
                             {po.status.toUpperCase()}
                           </Badge>
                         </TableCell>
                         <TableCell
-                          className="text-right pr-6"
+                          className="text-right pr-4"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex flex-nowrap items-center justify-end gap-0.5">

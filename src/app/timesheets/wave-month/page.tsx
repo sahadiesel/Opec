@@ -689,11 +689,11 @@ export default function WaveMonthTimesheetSummaryPage() {
 
   const effectiveBundleId = useMemo(() => {
     if (bundleFilterId) return bundleFilterId;
-    if (bundleOptions.length === 1) return bundleOptions[0]!.key;
-    if (bundleOptions.length > 1) return null;
     if (urlHighlightPo && poById.has(urlHighlightPo)) {
       return resolvePoActiveBundleKeyForPo(poById.get(urlHighlightPo)!);
     }
+    if (bundleOptions.length === 1) return bundleOptions[0]!.key;
+    if (bundleOptions.length > 1) return null;
     return null;
   }, [bundleFilterId, urlHighlightPo, poById, bundleOptions]);
 

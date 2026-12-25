@@ -89,26 +89,82 @@ function isImageProofName(fileName?: string, url?: string): boolean {
   return /\.(jpe?g|png|webp|gif)(\?|$)/i.test(`${fileName || ''} ${url || ''}`);
 }
 
-function CashAdvanceProofPanel({ url, fileName }: { url?: string; fileName?: string }) {
-  const image = !!url && isImageProofName(fileName, url);
+type CashAdvanceProofItem = {
+  url: string;
+  fileName?: string;
+};
+
+function cashAdvanceProofStamp(user: User): { uploadedAt: number; uploadedByUid: string; uploadedByName: string } {
+  return {
+    uploadedAt: Date.now(),
+    uploadedByUid: user.id,
+    uploadedByName: user.displayName || user.email || user.id,
+  };
+}
+
+function cashAdvanceSlip(row: CashAdvanceRequest): CashAdvanceProofItem | null {
+  if (row.paymentProofUrl) return { url: row.paymentProofUrl, fileName: row.paymentProofFileName };
+  const first = (row.paymentProofs ?? []).find((item) => item?.url);
+  if (first?.url) return { url: first.url, fileName: first.fileName };
+  return null;
+}
+
+function CashAdvanceProofPanel({
+  slip,
+  canAttach,
+  busy,
+  onAttach,
+}: {
+  slip: CashAdvanceProofItem | null;
+  canAttach?: boolean;
+  busy?: boolean;
+  onAttach?: (file: File) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const image = !!slip && isImageProofName(slip.fileName, slip.url);
   return (
     <Card className="h-full">
       <CardHeader className="pb-2">
-        <CardTitle className="text-base">เอกสารที่แนบ</CardTitle>
-        <CardDescription>เปิดดูสลิปหรือไฟล์ที่บัญชีแนบไว้</CardDescription>
+        <CardTitle className="text-base">สลิปการโอน</CardTitle>
       </CardHeader>
-      <CardContent>
-        {url ? (
-          <a href={url} target="_blank" rel="noreferrer" className="block space-y-2">
+      <CardContent className="space-y-3">
+        {slip ? (
+          <a href={slip.url} target="_blank" rel="noreferrer" className="block space-y-2">
             {image ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={url} alt={fileName || 'เอกสารแนบ'} className="max-h-40 w-full rounded-md border object-contain" />
+              <img src={slip.url} alt={slip.fileName || 'สลิปการโอน'} className="max-h-40 w-full rounded-md border object-contain" />
             ) : null}
-            <span className="text-sm font-medium text-primary underline">{fileName || 'เปิดเอกสาร'}</span>
+            <span className="text-sm font-medium text-primary underline">{slip.fileName || 'เปิดสลิปการโอน'}</span>
           </a>
         ) : (
-          <p className="text-sm text-muted-foreground">ยังไม่มีเอกสารแนบ</p>
+          <p className="text-sm text-muted-foreground">ยังไม่มีสลิปการโอน</p>
         )}
+        {canAttach && onAttach ? (
+          <div>
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) onAttach(file);
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              disabled={busy}
+              onClick={() => inputRef.current?.click()}
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+              {busy ? 'กำลังบีบอัดไฟล์…' : slip ? 'เปลี่ยนสลิปการโอน' : 'แนบสลิปการโอน'}
+            </Button>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -433,14 +489,70 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
   };
 
   const proofFields = (uploaded: Awaited<ReturnType<typeof uploadCashAdvancePaymentProof>> | null) =>
-    uploaded
+    uploaded && currentUser
       ? {
           paymentProofUrl: uploaded.downloadUrl,
           paymentProofFileName: uploaded.fileName,
           paymentProofStoragePath: uploaded.storagePath,
           paymentProofSizeBytes: uploaded.sizeBytes,
+          paymentProofs: [
+            {
+              url: uploaded.downloadUrl,
+              fileName: uploaded.fileName,
+              storagePath: uploaded.storagePath,
+              sizeBytes: uploaded.sizeBytes,
+              ...cashAdvanceProofStamp(currentUser),
+            },
+          ],
         }
       : {};
+
+  const attachTransferSlip = async (file: File) => {
+    if (!firestore || !currentUser || !row) return;
+    if (!canAccountingPayCashAdvance(currentUser)) {
+      toast({ variant: 'destructive', title: 'แนบสลิปไม่ได้', description: 'เฉพาะผู้จัดการบัญชีหรือผู้ดูแลระบบ' });
+      return;
+    }
+    const err = validateCashAdvancePaymentProof(file);
+    if (err) {
+      toast({ variant: 'destructive', title: 'แนบไฟล์ไม่ได้', description: err });
+      return;
+    }
+    setProofBusy(true);
+    try {
+      const prepared = await prepareCashAdvancePaymentProof(file);
+      const uploaded = await uploadCashAdvancePaymentProof(firebaseApp, row.id, currentUser.id, prepared);
+      const stamp = cashAdvanceProofStamp(currentUser);
+      await updateDoc(doc(firestore, 'cash_advance_requests', row.id), {
+        paymentProofUrl: uploaded.downloadUrl,
+        paymentProofFileName: uploaded.fileName,
+        paymentProofStoragePath: uploaded.storagePath,
+        paymentProofSizeBytes: uploaded.sizeBytes,
+        paymentProofs: [
+          {
+            url: uploaded.downloadUrl,
+            fileName: uploaded.fileName,
+            storagePath: uploaded.storagePath,
+            sizeBytes: uploaded.sizeBytes,
+            ...stamp,
+          },
+        ],
+        updatedAt: stamp.uploadedAt,
+      });
+      toast({
+        title: 'แนบสลิปการโอนแล้ว',
+        description: `${uploaded.fileName} · ${(uploaded.sizeBytes / 1024).toFixed(0)} KB`,
+      });
+    } catch (e: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'แนบสลิปไม่สำเร็จ',
+        description: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setProofBusy(false);
+    }
+  };
 
   const payOther = async () => {
     if (!fromAccountingQueue) {
@@ -643,21 +755,26 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                     </CardContent>
                   ) : null}
                 </Card>
-                <CashAdvanceProofPanel url={row.paymentProofUrl} fileName={row.paymentProofFileName} />
+                <CashAdvanceProofPanel slip={cashAdvanceSlip(row)} />
               </div>
             ) : null}
 
-            {(row.status === 'PAID_PETTY_CASH' || row.status === 'PAID_OTHER') && !fromAccountingQueue ? (
+            {row.status === 'PAID_PETTY_CASH' || row.status === 'PAID_OTHER' ? (
               <div className="grid gap-3 md:grid-cols-[7fr_3fr]">
                 <Card>
                   <CardHeader>
                     <CardTitle className="text-base">จ่ายแล้ว</CardTitle>
                     <CardDescription>
-                      {row.paymentNote?.trim() || 'บัญชีบันทึกการจ่ายแล้ว เอกสารที่แนบเปิดดูได้ทางขวา'}
+                      {row.paymentNote?.trim() || 'บัญชีบันทึกการจ่ายแล้ว สลิปการโอนเปิดดูได้ทางขวา'}
                     </CardDescription>
                   </CardHeader>
                 </Card>
-                <CashAdvanceProofPanel url={row.paymentProofUrl} fileName={row.paymentProofFileName} />
+                <CashAdvanceProofPanel
+                  slip={cashAdvanceSlip(row)}
+                  canAttach={canAccountingPayCashAdvance(currentUser)}
+                  busy={proofBusy}
+                  onAttach={(file) => void attachTransferSlip(file)}
+                />
               </div>
             ) : null}
 
@@ -783,7 +900,7 @@ export default function CashAdvanceDetailPage({ params }: { params: Promise<{ id
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>แนบเอกสาร (เช่น สลิปการโอน)</Label>
+                      <Label>แนบสลิปการโอน</Label>
                       <div className="flex min-h-[8.5rem] flex-col rounded-md border border-dashed bg-muted/20 p-3">
                         <input
                           ref={proofInputRef}

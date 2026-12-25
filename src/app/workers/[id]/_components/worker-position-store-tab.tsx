@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
@@ -10,9 +10,11 @@ import type {
   Assignment,
   PositionPPERequirement,
   PositionToolRequirement,
+  Position,
   PositionRequirementKind,
   Worker,
 } from '@/lib/types';
+import { positionListPrimaryName } from '@/lib/position-display';
 import {
   fulfillmentLineDocId,
   isMobilizationInStoreFulfillmentScope,
@@ -37,10 +39,12 @@ export function WorkerPositionStoreTab(props: {
   worker: Worker;
   mobilizations: Assignment[] | undefined;
   kind: PositionRequirementKind;
+  positions?: Position[] | null;
 }) {
-  const { firestore, worker, mobilizations, kind } = props;
+  const { firestore, worker, mobilizations, kind, positions } = props;
   const [rows, setRows] = useState<LineRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [positionLabel, setPositionLabel] = useState('—');
 
   const scopedMobs = useMemo(
     () => (mobilizations || []).filter((m) => isMobilizationInStoreFulfillmentScope(m)),
@@ -74,7 +78,7 @@ export function WorkerPositionStoreTab(props: {
             if (!appliesPpeRequirement(p)) continue;
             reqs.push({
               id: p.id,
-              label: p.itemName || p.itemCode || p.id,
+              label: p.itemName || p.itemCode || 'รายการ PPE',
               qty: Number(p.quantityDefault || 1),
               kind: 'ppe',
             });
@@ -84,7 +88,7 @@ export function WorkerPositionStoreTab(props: {
             if (!appliesToolRequirement(t)) continue;
             reqs.push({
               id: t.id,
-              label: t.itemName || t.itemCode || t.id,
+              label: t.itemName || t.itemCode || 'รายการอุปกรณ์',
               qty: Number(t.quantityDefault || 1),
               kind: 'tool',
             });
@@ -106,7 +110,7 @@ export function WorkerPositionStoreTab(props: {
                   : 'PENDING';
           out.push({
             mobilizationId: m.id,
-            projectLabel: `${m.projectName} (${m.assignmentNo || m.id.slice(0, 6)})`,
+            projectLabel: m.assignmentNo ? `${m.projectName} (${m.assignmentNo})` : m.projectName || 'งานมอบหมาย',
             deploymentStatus: m.deploymentStatus,
             requirementLabel: r.label,
             quantityRequired: r.qty,
@@ -125,6 +129,44 @@ export function WorkerPositionStoreTab(props: {
       cancelled = true;
     };
   }, [firestore, scopedMobs, kind]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function resolvePositionName() {
+      const positionId = (worker.currentPositionId || '').trim();
+      if (!positionId) {
+        setPositionLabel('—');
+        return;
+      }
+      const fromList = (positions ?? []).find((p) => p.id === positionId);
+      if (fromList) {
+        const name = positionListPrimaryName(fromList);
+        setPositionLabel(name && name !== positionId ? name : fromList.positionCode || 'ยังไม่พบชื่อตำแหน่ง');
+        return;
+      }
+      if (!firestore) {
+        setPositionLabel('ยังไม่พบชื่อตำแหน่ง');
+        return;
+      }
+      try {
+        const snap = await getDoc(doc(firestore, 'positions', positionId));
+        if (cancelled) return;
+        if (!snap.exists()) {
+          setPositionLabel('ยังไม่พบชื่อตำแหน่ง');
+          return;
+        }
+        const pos = { ...(snap.data() as Position), id: snap.id };
+        const name = positionListPrimaryName(pos);
+        setPositionLabel(name && name !== positionId ? name : pos.positionCode || 'ยังไม่พบชื่อตำแหน่ง');
+      } catch {
+        if (!cancelled) setPositionLabel('ยังไม่พบชื่อตำแหน่ง');
+      }
+    }
+    void resolvePositionName();
+    return () => {
+      cancelled = true;
+    };
+  }, [firestore, worker.currentPositionId, positions]);
 
   const positionOnlyHint =
     scopedMobs.length === 0 ? (
@@ -185,7 +227,7 @@ export function WorkerPositionStoreTab(props: {
             </Table>
           )}
           <p className="text-xs text-muted-foreground">
-            ตำแหน่งหลักในประวัติ: {worker.currentPositionId ? worker.currentPositionId : '—'} (สถานะเบิกผูกกับแต่ละงานมอบหมาย)
+            ตำแหน่งหลัก: {positionLabel} (สถานะเบิกผูกกับแต่ละงานมอบหมาย)
           </p>
         </CardContent>
       </Card>

@@ -13,6 +13,7 @@ export function matchesStoreCatalogSearch(item: StoreItem, qRaw: string): boolea
     (item.itemName || '').toLowerCase().includes(q) ||
     (item.itemCode || '').toLowerCase().includes(q) ||
     (item.variantSpecification || '').toLowerCase().includes(q) ||
+    (item.productSpecification || '').toLowerCase().includes(q) ||
     (item.variantGroupKey || '').toLowerCase().includes(q)
   );
 }

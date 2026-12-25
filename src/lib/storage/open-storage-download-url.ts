@@ -73,7 +73,6 @@ export async function resolveStorageAttachmentUrl(
     lastErr = e;
   }
 
-  if (rawUrl) return rawUrl;
   throw lastErr instanceof Error ? lastErr : new Error('เปิดไฟล์จาก Storage ไม่สำเร็จ');
 }
 

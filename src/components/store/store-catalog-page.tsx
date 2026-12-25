@@ -21,6 +21,7 @@ import {
   type LucideProps,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import {
   StoreItem,
   STORE_ITEM_CATEGORIES,
@@ -195,7 +196,7 @@ export const PPE_STORE_CATALOG_CONFIG: StoreCatalogPageConfig = {
     standalone: 'ลงทะเบียน — รายการเดี่ยว',
   },
   createDescriptions: {
-    main: 'เมนไม่ถือสต็อก — ใช้เพื่อชื่อหลักและรหัสกลุ่มโควต้า · จากนั้นเพิ่มรุ่นย่อยแต่ละไซส์ (รหัส PPE-####)',
+    main: 'เมนไม่ถือสต็อก — ใช้เพื่อชื่อหลัก · จากนั้นเพิ่มรุ่นย่อยแต่ละไซส์ (รหัส PPE-####)',
     variant: 'เลือกเมน PPE ที่มีอยู่แล้ว แล้วระบุขนาด/รุ่นและสต็อก',
     standalone: 'หนึ่งแถวครบทุกฟิลด์ (ข้อมูลเก่าในระบบ) — ไม่ผูกเมนหลัก',
   },
@@ -251,7 +252,7 @@ export const EQUIPMENT_STORE_CATALOG_CONFIG: StoreCatalogPageConfig = {
     standalone: 'ลงทะเบียน — รายการเดี่ยว',
   },
   createDescriptions: {
-    main: 'เมนไม่ถือสต็อก — ใช้เพื่อชื่อหลักและรหัสกลุ่มโควต้า · จากนั้นเพิ่มรุ่นย่อยแต่ละไซส์',
+    main: 'เมนไม่ถือสต็อก — ใช้เพื่อชื่อหลัก · จากนั้นเพิ่มรุ่นย่อยแต่ละไซส์',
     variant: 'เลือกเมนที่มีอยู่แล้ว แล้วระบุขนาด/รุ่นและสต็อก',
     standalone: 'หนึ่งแถวครบทุกฟิลด์ (ข้อมูลเก่าในระบบ) — ไม่ผูกเมนหลัก',
   },
@@ -432,6 +433,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     itemName: '',
     variantSpecification: '',
     variantGroupKey: '',
+    productSpecification: '',
     category: config.defaultCategory,
     unit: 'Unit',
     minimumStock: 5,
@@ -515,6 +517,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             isPPE: parentFlags.isPPE,
             isTool: parentFlags.isTool,
             isConsumable: newItem.isConsumable === true,
+            productSpecification: (newItem.productSpecification || '').trim(),
             active: newItem.active !== false,
             createdAt: Date.now(),
             updatedAt: Date.now(),
@@ -548,6 +551,8 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             minimumStock: 0,
             currentStock: 0,
             ...flags(newItem.category),
+            productSpecification: (newItem.productSpecification || '').trim(),
+            isConsumable: newItem.isConsumable === true,
             active: newItem.active !== false,
             createdAt: Date.now(),
             updatedAt: Date.now(),
@@ -572,6 +577,8 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
           sanitizeFirestorePayload({
             ...newItem,
             itemCode,
+            variantGroupKey: ((newItem.variantGroupKey || '').trim() || itemCode) as string,
+            productSpecification: (newItem.productSpecification || '').trim(),
             ...flags(newItem.category),
             category: newItem.category || config.defaultCategory,
             createdAt: Date.now(),
@@ -600,8 +607,10 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
         const headerPatch = sanitizeFirestorePayload({
           itemName: (newItem.itemName || '').trim(),
           variantGroupKey: ((newItem.variantGroupKey || '').trim() || newItem.itemCode || '').trim(),
+          productSpecification: (newItem.productSpecification || '').trim(),
           category: categoryNext,
           unit: newItem.unit,
+          isConsumable: newItem.isConsumable === true,
           active: newItem.active !== false,
           ...flags(categoryNext),
           updatedAt: Date.now(),
@@ -615,6 +624,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
         const childSyncPatch = sanitizeFirestorePayload({
           category: categoryNext,
           unit: newItem.unit,
+          isConsumable: newItem.isConsumable === true,
           ...flags(categoryNext),
           updatedAt: Date.now(),
         });
@@ -627,6 +637,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
           doc(firestore, 'store_items', editingItemId),
           sanitizeFirestorePayload({
             variantSpecification: (newItem.variantSpecification || '').trim(),
+            productSpecification: (newItem.productSpecification || '').trim(),
             minimumStock: Number(newItem.minimumStock) || 0,
             currentStock: Number(newItem.currentStock) || 0,
             isConsumable: newItem.isConsumable === true,
@@ -641,6 +652,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             ...newItem,
             ...flags(newItem.category),
             isConsumable: newItem.isConsumable === true,
+            productSpecification: (newItem.productSpecification || '').trim(),
             category: newItem.category || config.defaultCategory,
             updatedAt: Date.now(),
           }),
@@ -654,7 +666,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
         title: config.updateSuccessToast,
         ...(syncChildrenCount > 0
           ? {
-              description: `ปรับหมวดหมู่และหน่วยของรุ่นย่อย ${syncChildrenCount} แถวให้ตรงเมน`,
+              description: `ปรับหมวดหมู่ หน่วย และวัสดุสิ้นเปลืองของรุ่นย่อย ${syncChildrenCount} แถวให้ตรงเมน`,
             }
           : {}),
       });
@@ -677,11 +689,19 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
       setEditingParentId(undefined);
     }
     const baseFlags = config.flagsFromCategory(item.category);
+    const headerChildren =
+      item.catalogGroupRole === 'header'
+        ? catalogItems.filter((c) => c.parentStoreItemId === item.id)
+        : [];
+    const headerConsumable =
+      item.isConsumable === true ||
+      (headerChildren.length > 0 && headerChildren.every((c) => c.isConsumable === true));
     setNewItem({
       itemCode: item.itemCode,
       itemName: item.itemName,
       variantSpecification: item.variantSpecification ?? '',
       variantGroupKey: item.variantGroupKey ?? '',
+      productSpecification: item.productSpecification ?? '',
       category: item.category || config.defaultCategory,
       unit: item.unit,
       minimumStock: item.minimumStock,
@@ -689,7 +709,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
       isPPE: baseFlags.isPPE,
       // Equipment preserves stored isTool on edit form; PPE always false via flags.
       isTool: config.variant === 'equipment' ? item.isTool : baseFlags.isTool,
-      isConsumable: item.isConsumable === true,
+      isConsumable: item.catalogGroupRole === 'header' ? headerConsumable : item.isConsumable === true,
       active: item.active,
     });
     setIsEditOpen(true);
@@ -851,7 +871,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             if (!o) resetNewItemForm();
           }}
         >
-          <DialogContent className="max-w-xl">
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{config.createTitles[createMode]}</DialogTitle>
               <DialogDescription>{config.createDescriptions[createMode]}</DialogDescription>
@@ -873,7 +893,20 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
               {createMode === 'variant' && (
                 <div className="grid gap-2 col-span-2">
                   <Label>{config.variantParentLabel}</Label>
-                  <Select value={variantParentId || undefined} onValueChange={setVariantParentId}>
+                  <Select
+                    value={variantParentId || undefined}
+                    onValueChange={(id) => {
+                      setVariantParentId(id);
+                      const parent = catalogHeaders.find((h) => h.id === id);
+                      if (parent) {
+                        const siblings = catalogItems.filter((c) => c.parentStoreItemId === parent.id);
+                        const inherited =
+                          parent.isConsumable === true ||
+                          (siblings.length > 0 && siblings.every((c) => c.isConsumable === true));
+                        setNewItem((prev) => ({ ...prev, isConsumable: inherited }));
+                      }
+                    }}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder={catalogHeaders.length ? 'เลือกเมน…' : 'ยังไม่มีเมน — สร้างรายการหลักก่อน'} />
                     </SelectTrigger>
@@ -910,6 +943,19 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                 </div>
               )}
 
+              {createMode === 'variant' && (
+                <div className="grid gap-2 col-span-2">
+                  <Label>คุณสมบัติ / ข้อกำหนดของผลิตภัณฑ์</Label>
+                  <Textarea
+                    rows={5}
+                    className="min-h-[7.5rem] resize-y"
+                    placeholder="บันทึกสเปก ขนาด วัสดุ หรือข้อกำหนดของสินค้า"
+                    value={newItem.productSpecification || ''}
+                    onChange={(e) => setNewItem({ ...newItem, productSpecification: e.target.value })}
+                  />
+                </div>
+              )}
+
               {createMode === 'standalone' && (
                 <>
                   <div className="grid gap-2 col-span-2">
@@ -921,40 +967,69 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                     />
                   </div>
                   <div className="grid gap-2 col-span-2">
-                    <Label>รหัสกลุ่มโควต้า (ไม่บังคับ)</Label>
-                    <Input
-                      placeholder={
-                        config.variant === 'ppe'
-                          ? 'เช่น SHIRT-SHOP — หลายไซส์ใช้รหัสเดียวกันเพื่อนับโควต้ารวม'
-                          : 'เช่น SHIRT-WORK'
-                      }
-                      value={newItem.variantGroupKey || ''}
-                      onChange={(e) => setNewItem({ ...newItem, variantGroupKey: e.target.value })}
+                    <Label>คุณสมบัติ / ข้อกำหนดของผลิตภัณฑ์</Label>
+                    <Textarea
+                      rows={5}
+                      className="min-h-[7.5rem] resize-y"
+                      placeholder="บันทึกสเปก ขนาด วัสดุ หรือข้อกำหนดของสินค้า"
+                      value={newItem.productSpecification || ''}
+                      onChange={(e) => setNewItem({ ...newItem, productSpecification: e.target.value })}
                     />
-                    {config.variant === 'ppe' ? (
-                      <p className="text-[11px] text-muted-foreground">
-                        ชื่อหลักเหมือนกัน + รหัสกลุ่มเดียวกันทุกไซส์ — สต็อกแยกตามแถว SKU · ตำแหน่งงานกำหนดจำนวนรวม · หน้าเบิกเลือกตัดจากไซส์ไหนก็ได้ให้ครบยอด
-                      </p>
-                    ) : null}
                   </div>
                 </>
               )}
 
               {createMode === 'main' && (
                 <div className="grid gap-2 col-span-2">
-                  <Label>รหัสกลุ่มโควต้า (ไม่บังคับ)</Label>
-                  <Input
-                    placeholder={config.mainQuotaKeyPlaceholder}
-                    value={newItem.variantGroupKey || ''}
-                    onChange={(e) => setNewItem({ ...newItem, variantGroupKey: e.target.value })}
+                  <Label>คุณสมบัติ / ข้อกำหนดของผลิตภัณฑ์</Label>
+                  <Textarea
+                    rows={5}
+                    className="min-h-[7.5rem] resize-y"
+                    placeholder="บันทึกสเปก ขนาด วัสดุ หรือข้อกำหนดของสินค้า"
+                    value={newItem.productSpecification || ''}
+                    onChange={(e) => setNewItem({ ...newItem, productSpecification: e.target.value })}
                   />
-                  <p className="text-[11px] text-muted-foreground">
-                    รุ่นย่อยใต้เมนนี้จะใช้รหัสกลุ่มเดียวกันอัตโนมัติ — ใช้ผูกโควต้าตำแหน่งงาน / เบิกรวมหลายไซส์
-                  </p>
                 </div>
               )}
 
-              {(createMode === 'main' || createMode === 'standalone') && (
+              {createMode === 'standalone' && (
+                <div className="col-span-2 grid grid-cols-4 gap-3">
+                  <div className="grid gap-2">
+                    <Label>หมวดหมู่</Label>
+                    {renderCategoryField('create')}
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>หน่วยนับ</Label>
+                    <Input
+                      placeholder={config.variant === 'ppe' ? 'ตัว, ชุด, คู่' : 'ชุด, ตัว, EA'}
+                      value={newItem.unit}
+                      onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })}
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>สต็อกขั้นต่ำ</Label>
+                    <Input
+                      type="number"
+                      value={newItem.minimumStock ?? 0}
+                      onChange={(e) =>
+                        setNewItem({ ...newItem, minimumStock: parseInt(e.target.value, 10) || 0 })
+                      }
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>สต็อกเริ่มต้น</Label>
+                    <Input
+                      type="number"
+                      value={newItem.currentStock ?? 0}
+                      onChange={(e) =>
+                        setNewItem({ ...newItem, currentStock: parseInt(e.target.value, 10) || 0 })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {createMode === 'main' && (
                 <>
                   <div className="grid gap-2">
                     <Label>หมวดหมู่</Label>
@@ -968,15 +1043,10 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                       onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })}
                     />
                   </div>
-                  {config.showToolCategoryHint ? (
-                    <p className="text-[11px] text-muted-foreground col-span-2">
-                      หมวดหมู่ครอบคลุมทั้งรายการ — เลือก <strong>Tool</strong> เมื่อเป็นเครื่องมือ (ใช้กฎเบิกคืนก่อนลบ)
-                    </p>
-                  ) : null}
                 </>
               )}
 
-              {(createMode === 'variant' || createMode === 'standalone') && (
+              {createMode === 'variant' && (
                 <>
                   <div className="grid gap-2">
                     <Label>สต็อกขั้นต่ำ</Label>
@@ -1001,7 +1071,20 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                 </>
               )}
 
-              {(createMode === 'variant' || createMode === 'standalone') && (
+              {createMode === 'standalone' && config.showToolCategoryHint ? (
+                <p className="text-[11px] text-muted-foreground col-span-2">
+                  หมวดหมู่ครอบคลุมทั้งรายการ — เลือก <strong>Tool</strong> เมื่อเป็นเครื่องมือ (ใช้กฎเบิกคืนก่อนลบ)
+                </p>
+              ) : null}
+              {createMode === 'main' && config.showToolCategoryHint ? (
+                <p className="text-[11px] text-muted-foreground col-span-2">
+                  หมวดหมู่ครอบคลุมทั้งรายการ — เลือก <strong>Tool</strong> เมื่อเป็นเครื่องมือ (ใช้กฎเบิกคืนก่อนลบ)
+                </p>
+              ) : null}
+
+              {(createMode === 'variant' ||
+                createMode === 'standalone' ||
+                (createMode === 'main' && config.variant === 'ppe')) && (
                 <StoreItemConsumableField
                   id={`consumable-create-${config.variant}`}
                   checked={newItem.isConsumable === true}
@@ -1034,7 +1117,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             }
           }}
         >
-          <DialogContent className="max-w-xl">
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>{editTitle}</DialogTitle>
               <DialogDescription>
@@ -1079,32 +1162,51 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                 </div>
               )}
 
-              {editingCatalogRole === 'header' && (
-                <div className="grid gap-2 col-span-2">
-                  <Label>รหัสกลุ่มโควต้า</Label>
-                  <Input
-                    value={newItem.variantGroupKey || ''}
-                    onChange={(e) => setNewItem({ ...newItem, variantGroupKey: e.target.value })}
-                  />
-                </div>
-              )}
+              <div className="grid gap-2 col-span-2">
+                <Label>คุณสมบัติ / ข้อกำหนดของผลิตภัณฑ์</Label>
+                <Textarea
+                  rows={5}
+                  className="min-h-[7.5rem] resize-y"
+                  placeholder="บันทึกสเปก ขนาด วัสดุ หรือข้อกำหนดของสินค้า"
+                  value={newItem.productSpecification || ''}
+                  onChange={(e) => setNewItem({ ...newItem, productSpecification: e.target.value })}
+                />
+              </div>
 
               {editingCatalogRole === 'standalone' && (
-                <div className="grid gap-2 col-span-2">
-                  <Label>รหัสกลุ่มโควต้า</Label>
-                  <Input
-                    value={newItem.variantGroupKey || ''}
-                    onChange={(e) => setNewItem({ ...newItem, variantGroupKey: e.target.value })}
-                  />
-                  {config.variant === 'ppe' ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      หลาย SKU ไซส์ต่างกันใช้รหัสเดียวกัน → เบิกรวมเป็นชื่อหลักได้
-                    </p>
-                  ) : null}
+                <div className="col-span-2 grid grid-cols-4 gap-3">
+                  <div className="grid gap-2">
+                    <Label>หมวดหมู่</Label>
+                    {renderCategoryField('edit')}
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>หน่วยนับ</Label>
+                    <Input value={newItem.unit || ''} onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })} />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>สต็อกขั้นต่ำ</Label>
+                    <Input
+                      type="number"
+                      value={newItem.minimumStock ?? 0}
+                      onChange={(e) =>
+                        setNewItem({ ...newItem, minimumStock: parseInt(e.target.value, 10) || 0 })
+                      }
+                    />
+                  </div>
+                  <div className="grid gap-2">
+                    <Label>สต็อกปัจจุบัน</Label>
+                    <Input
+                      type="number"
+                      value={newItem.currentStock ?? 0}
+                      onChange={(e) =>
+                        setNewItem({ ...newItem, currentStock: parseInt(e.target.value, 10) || 0 })
+                      }
+                    />
+                  </div>
                 </div>
               )}
 
-              {editingCatalogRole !== 'line' && (
+              {editingCatalogRole === 'header' && (
                 <>
                   <div className="grid gap-2">
                     <Label>หมวดหมู่</Label>
@@ -1117,7 +1219,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                 </>
               )}
 
-              {(editingCatalogRole === 'standalone' || editingCatalogRole === 'line') && (
+              {editingCatalogRole === 'line' && (
                 <>
                   <div className="grid gap-2">
                     <Label>สต็อกขั้นต่ำ</Label>
@@ -1159,7 +1261,9 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                 </Label>
               </div>
 
-              {(editingCatalogRole === 'line' || editingCatalogRole === 'standalone') && (
+              {(editingCatalogRole === 'line' ||
+                editingCatalogRole === 'standalone' ||
+                (editingCatalogRole === 'header' && config.variant === 'ppe')) && (
                 <StoreItemConsumableField
                   id={`consumable-edit-${config.variant}`}
                   checked={newItem.isConsumable === true}

@@ -34,14 +34,17 @@ import {
   Worker,
   ExceptionRequest,
   PayrollRunStatus,
+  PurchaseOrder,
+  Customer,
 } from '@/lib/types';
+import { normalizePoActiveBundleId, resolvePoActiveBundleKeyForPo } from '@/lib/ops/po-active-bundle';
 import { isHRStaff, canView } from '@/lib/permissions';
 import { isPayrollOfficer, isSystemAdmin } from '@/lib/permission-core';
 import { isSimpleAdmin } from '@/lib/simple-tier-model';
 import { canViewHrApprovalSubsection } from '@/lib/navigation/nav-access';
 import { PayrollScopeTag } from '@/components/hr/payroll-scope-tag';
 import { useFirestore, useCollection, useMemoFirebase } from '@/firebase';
-import { collection, query, where, orderBy, limit } from 'firebase/firestore';
+import { collection, query, where, orderBy, limit, doc, getDoc } from 'firebase/firestore';
 import { formatPayrollYearMonthEnAbbrev, formatStoredDateRangeThaiBE } from '@/lib/date-thai';
 import { fetchUniqueOfficeStaffIdsForPayrollMonth } from '@/lib/payroll/office-month-staff-aggregate';
 import {
@@ -49,20 +52,39 @@ import {
   assignmentOverlapsPeriod,
   buildOfficeLineStaffIdSet,
   isActiveOfficePayrollStaff,
+  isTimesheetPayrollPendingWorkbenchAction,
   isTimesheetPayrollReady,
+  waveBoardHrefForTimesheet,
+  payrollWorkbenchPendingTimesheetLabel,
   officeMasterDataComplete,
   officeStaffHasBank,
   officeStaffHasSalary,
   officeStaffHasTax,
   officeStaffNotInPayrollMonth,
   workerWaveHasTimesheet,
-  workerWavePayrollComplete,
+  workerWavePayrollWorkbenchComplete,
+  workerCountsAsWavePayrollPending,
+  firstActionableTimesheetInWave,
+  waveBoardHrefForWaveWorkbench,
+  timesheetInCompanyPayrollWorkbenchScope,
+  workerInCompanyPayrollWorkbenchScope,
+  type WorkbenchWorkerEngagement,
 } from '@/lib/hr/payroll-workbench-stats';
+import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import { waveRoundMonthLabel } from '@/lib/constants/timesheet-ui';
+import {
+  workerEmploymentNotReadyToWork,
+  workerNeedsActivePayrollFollowUp,
+} from '@/lib/hr/ended-employment-readiness';
 
 const OFFICE_FINANCE_READY: PayrollRunStatus[] = ['HR_APPROVED', 'FINANCE_APPROVED', 'PAID', 'LOCKED'];
 const BATCH_FINANCE_READY = ['HR_APPROVED', 'FINANCE_PREPARED', 'PAYMENT_EXPORTED', 'PAID', 'LOCKED'] as const;
 const BATCH_INCOMPLETE = ['DRAFT', 'GENERATED', 'HR_REVIEWED'] as const;
+
+/** ปุ่มลิงก์ด้านล่างการ์ด — 4 ช่องเท่ากัน (2×2 มือถือ · 1×4 จอใหญ่) */
+const WORKBENCH_ACTION_GRID = 'grid grid-cols-2 gap-2 sm:grid-cols-4';
+const WORKBENCH_ACTION_BTN =
+  'h-auto min-h-9 w-full justify-center whitespace-normal px-2 py-2 text-center text-[11px] leading-snug sm:text-xs';
 
 function StatLine({ label, value, variant }: { label: string; value: string | number; variant?: 'default' | 'muted' | 'warn' | 'ok' }) {
   const cls =
@@ -146,6 +168,24 @@ export default function HrPayrollWorkbenchPage() {
   );
   const { data: workers } = useCollection<Worker>(workersQuery as any);
 
+  const posQuery = useMemoFirebase(() => {
+    if (!firestore || !canTimesheets) return null;
+    return query(collection(firestore, 'purchase_orders'), where('status', 'in', ['pending', 'active', 'closed']));
+  }, [firestore, canTimesheets]);
+  const { data: purchaseOrders } = useCollection<PurchaseOrder>(posQuery as any);
+
+  const customersQuery = useMemoFirebase(
+    () => (firestore && canTimesheets ? collection(firestore, 'customers') : null),
+    [firestore, canTimesheets],
+  );
+  const { data: customers } = useCollection<Customer>(customersQuery as any);
+
+  const customerNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of customers ?? []) m.set(c.id, c.name);
+    return m;
+  }, [customers]);
+
   const correctionTsQuery = useMemoFirebase(() => {
     if (!firestore || !canTimesheets) return null;
     return query(collection(firestore, 'daily_timesheets'), where('status', '==', 'CORRECTION_REQUIRED'), limit(15));
@@ -222,6 +262,53 @@ export default function HrPayrollWorkbenchPage() {
   }, [firestore, canTimesheets, focusPeriod?.startDate, focusPeriod?.endDate]);
   const { data: periodTimesheets, isLoading: loadingPeriodTs } = useCollection<DailyTimesheet>(periodTimesheetsQuery as any);
 
+  const periodPoIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const t of periodTimesheets ?? []) {
+      const id = (t.purchaseOrderId || '').trim();
+      if (id) s.add(id);
+    }
+    return [...s];
+  }, [periodTimesheets]);
+
+  const [extraPurchaseOrders, setExtraPurchaseOrders] = useState<Map<string, PurchaseOrder>>(() => new Map());
+
+  useEffect(() => {
+    if (!firestore || !canTimesheets || periodPoIds.length === 0) {
+      setExtraPurchaseOrders(new Map());
+      return;
+    }
+    const inQuery = new Set((purchaseOrders ?? []).map((p) => p.id));
+    const missing = periodPoIds.filter((id) => !inQuery.has(id));
+    if (missing.length === 0) {
+      setExtraPurchaseOrders(new Map());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const map = new Map<string, PurchaseOrder>();
+      for (let i = 0; i < missing.length; i += 10) {
+        const chunk = missing.slice(i, i + 10);
+        const snaps = await Promise.all(chunk.map((id) => getDoc(doc(firestore, 'purchase_orders', id))));
+        for (const snap of snaps) {
+          if (!snap.exists()) continue;
+          map.set(snap.id, { id: snap.id, ...(snap.data() as Omit<PurchaseOrder, 'id'>) });
+        }
+      }
+      if (!cancelled) setExtraPurchaseOrders(map);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [firestore, canTimesheets, periodPoIds, purchaseOrders]);
+
+  const poByIdWorkbench = useMemo(() => {
+    const m = new Map<string, PurchaseOrder>();
+    for (const p of purchaseOrders ?? []) m.set(p.id, p);
+    for (const [id, p] of extraPurchaseOrders) m.set(id, p);
+    return m;
+  }, [purchaseOrders, extraPurchaseOrders]);
+
   const officeStats = useMemo(() => {
     const staff = (officeStaff || []).filter((s) => isActiveOfficePayrollStaff(s, focusOfficeRun));
     const total = staff.length;
@@ -291,6 +378,7 @@ export default function HrPayrollWorkbenchPage() {
           withTs: number;
           complete: number;
           pending: number;
+          href: string;
         }[],
         poMonthRows: [] as { poId: string; yearMonth: string; label: string; workers: number; href: string }[],
       };
@@ -298,6 +386,9 @@ export default function HrPayrollWorkbenchPage() {
     const pStart = focusPeriod.startDate;
     const pEnd = focusPeriod.endDate;
     const tsList = periodTimesheets || [];
+    const engagementById = new Map<string, WorkbenchWorkerEngagement>(
+      (workers ?? []).map((w) => [w.id, w]),
+    );
 
     const workersToWaves = new Map<string, Set<string>>();
     const addPair = (workerId: string, waveId: string) => {
@@ -307,9 +398,13 @@ export default function HrPayrollWorkbenchPage() {
 
     (assignments || []).forEach((a) => {
       if (!assignmentInWaveBoard(a) || !assignmentOverlapsPeriod(a, pStart, pEnd)) return;
+      if (!workerInCompanyPayrollWorkbenchScope(engagementById.get(a.workerId), a.endDate || pEnd)) return;
       addPair(a.workerId, a.waveId);
     });
-    tsList.forEach((t) => addPair(t.workerId, t.waveId));
+    tsList.forEach((t) => {
+      if (!timesheetInCompanyPayrollWorkbenchScope(t, engagementById)) return;
+      addPair(t.workerId, t.waveId);
+    });
 
     const totalWorkerCount = workersToWaves.size;
 
@@ -327,9 +422,9 @@ export default function HrPayrollWorkbenchPage() {
         bucket.workers.add(workerId);
         if (workerWaveHasTimesheet(tsList, waveId, workerId)) {
           bucket.withTs.add(workerId);
-          if (workerWavePayrollComplete(tsList, waveId, workerId)) {
-            bucket.complete.add(workerId);
-          }
+        }
+        if (workerWavePayrollWorkbenchComplete(tsList, waveId, workerId, assignments)) {
+          bucket.complete.add(workerId);
         }
       }
     }
@@ -344,7 +439,7 @@ export default function HrPayrollWorkbenchPage() {
         if (has) anyTs = true;
         if (!has) {
           everyWaveReady = false;
-        } else if (!workerWavePayrollComplete(tsList, waveId, workerId)) {
+        } else if (!workerWavePayrollWorkbenchComplete(tsList, waveId, workerId, assignments)) {
           everyWaveReady = false;
         }
       }
@@ -361,32 +456,84 @@ export default function HrPayrollWorkbenchPage() {
         const total = b.workers.size;
         const withTs = b.withTs.size;
         const complete = b.complete.size;
-        const pending = withTs - complete + (total - withTs);
-        return { waveId, label, poId: w?.poId ?? '', total, withTs, complete, pending };
+        let pending = 0;
+        for (const wid of b.workers) {
+          if (workerCountsAsWavePayrollPending(tsList, waveId, wid, assignments)) pending += 1;
+        }
+        const poId = w?.poId ?? '';
+        const sampleTs = firstActionableTimesheetInWave(tsList, waveId, assignments);
+        const href =
+          sampleTs && poId
+            ? waveBoardHrefForTimesheet(sampleTs, { poId, waveId })
+            : poId
+              ? waveBoardHrefForWaveWorkbench({ poId, waveId, periodStart: pStart })
+              : '/timesheets/wave-board';
+        return { waveId, label, poId, total, withTs, complete, pending, href };
       })
+      .filter((row) => row.total > 0)
       .sort((a, b) => a.label.localeCompare(b.label, 'th'));
 
     const poMonthRows: { poId: string; yearMonth: string; label: string; workers: number; href: string }[] = [];
     const monthKey = (d: string) => d.slice(0, 7);
     const poMonthWorkerSets = new Map<string, Set<string>>();
+    const poMonthHint = new Map<string, { customerId?: string; waveId?: string }>();
     for (const t of tsList) {
+      if (!timesheetInCompanyPayrollWorkbenchScope(t, engagementById)) continue;
       const poId = t.purchaseOrderId;
       if (!poId) continue;
       const ym = monthKey(t.date);
       const k = `${poId}|${ym}`;
       if (!poMonthWorkerSets.has(k)) poMonthWorkerSets.set(k, new Set());
       poMonthWorkerSets.get(k)!.add(t.workerId);
+      if (!poMonthHint.has(k)) {
+        poMonthHint.set(k, { customerId: t.customerId, waveId: t.waveId });
+      }
     }
+    const workerById = new Map((workers ?? []).map((w) => [w.id, w]));
+
     for (const [k, wset] of poMonthWorkerSets) {
       const [poId, yearMonth] = k.split('|');
-      const wv0 = (waves || []).find((w) => w.poId === poId);
-      const name = wv0?.projectName || poId.slice(0, 8);
+      const allEndedInRow = [...wset].every((wid) => {
+        const w = workerById.get(wid);
+        return w ? workerEmploymentNotReadyToWork(w) : false;
+      });
+      if (allEndedInRow && wset.size > 0) {
+        const anyPayrollOpen = tsList.some(
+          (t) =>
+            t.purchaseOrderId === poId &&
+            monthKey(t.date) === yearMonth &&
+            wset.has(t.workerId) &&
+            !isTimesheetPayrollReady(t),
+        );
+        if (!anyPayrollOpen) continue;
+      }
+
+      const po = poByIdWorkbench.get(poId);
+      const hint = poMonthHint.get(k);
+      const wv0 =
+        (waves || []).find((w) => w.poId === poId) ||
+        (hint?.waveId ? waveMap.get(hint.waveId) : undefined);
+      const poCode =
+        (po?.poCode || '').trim() ||
+        (po?.title || '').trim() ||
+        (po?.projectName || '').trim() ||
+        (wv0?.waveCode || '').trim() ||
+        `PO…${poId.slice(-6)}`;
+      const customerId = (po?.customerId || hint?.customerId || '').trim();
+      const customer = customerId ? customerNameById.get(customerId) : undefined;
+      const site = (wv0?.projectName || po?.projectName || '').trim();
+      const head = [poCode, customer || site].filter(Boolean).join(' · ');
+      const monthLabel = formatPayrollYearMonthEnAbbrev(yearMonth, yearMonth);
+      const qs = new URLSearchParams({ month: yearMonth, highlightPo: poId });
+      if (po) {
+        qs.set('poActiveBundleId', normalizePoActiveBundleId(resolvePoActiveBundleKeyForPo(po)));
+      }
       poMonthRows.push({
         poId,
         yearMonth,
-        label: `${name} · ${formatPayrollYearMonthEnAbbrev(yearMonth, yearMonth)}`,
+        label: `${head} · ${monthLabel}`,
         workers: wset.size,
-        href: `/timesheets/wave-month?month=${encodeURIComponent(yearMonth)}&highlightPo=${encodeURIComponent(poId)}`,
+        href: `/timesheets/wave-month?${qs.toString()}`,
       });
     }
     poMonthRows.sort((a, b) => (a.yearMonth < b.yearMonth ? 1 : a.yearMonth > b.yearMonth ? -1 : a.label.localeCompare(b.label, 'th')));
@@ -402,7 +549,16 @@ export default function HrPayrollWorkbenchPage() {
       waves: waveRows,
       poMonthRows,
     };
-  }, [focusPeriod, periodTimesheets, assignments, waveMap, waves]);
+  }, [
+    focusPeriod,
+    periodTimesheets,
+    assignments,
+    waveMap,
+    waves,
+    workers,
+    poByIdWorkbench,
+    customerNameById,
+  ]);
 
   const pendingItems = useMemo(() => {
     const items: { id: string; label: string; href: string; kind: string }[] = [];
@@ -470,7 +626,10 @@ export default function HrPayrollWorkbenchPage() {
           kind: 'office',
         });
       });
+    const todayYmd = thailandTodayYmd();
     (workers || [])
+      .filter((w) => workerNeedsActivePayrollFollowUp(w))
+      .filter((w) => workerInCompanyPayrollWorkbenchScope(w, todayYmd))
       .filter((w) => !(w.bankAccountNumber?.trim() && w.bankName?.trim()))
       .slice(0, 6)
       .forEach((w) => {
@@ -482,26 +641,24 @@ export default function HrPayrollWorkbenchPage() {
         });
       });
 
+    const engagementMap = new Map<string, WorkbenchWorkerEngagement>(
+      (workers ?? []).map((w) => [w.id, w]),
+    );
     const unverified = (periodTimesheets || []).filter(
-      (t) => t.status !== 'LOCKED' && !isTimesheetPayrollReady(t)
+      (t) =>
+        timesheetInCompanyPayrollWorkbenchScope(t, engagementMap) &&
+        isTimesheetPayrollPendingWorkbenchAction(t, assignments),
     );
     const sample = unverified.slice(0, 6);
     sample.forEach((ts) => {
       const wv = waveMap.get(ts.waveId);
+      const boardHref = waveBoardHrefForTimesheet(ts, { poId: wv?.poId, waveId: wv?.id ?? ts.waveId });
       items.push({
         id: `unver-${ts.id}`,
-        label: `Timesheet ยังไม่พร้อมจ่าย: ${ts.workerNameSnapshot} · ${ts.date}`,
-        href: `/timesheets/daily/${ts.id}`,
+        label: payrollWorkbenchPendingTimesheetLabel(ts),
+        href: boardHref,
         kind: 'unverified',
       });
-      if (wv?.poId) {
-        items.push({
-          id: `unver-wave-${ts.id}`,
-          label: `ตรวจเวฟ ${wv.waveCode || ts.waveId}`,
-          href: `/timesheets/wave-board?poId=${encodeURIComponent(wv.poId)}&waveId=${encodeURIComponent(ts.waveId)}`,
-          kind: 'wave',
-        });
-      }
     });
 
     const dedup = new Map<string, (typeof items)[0]>();
@@ -516,6 +673,7 @@ export default function HrPayrollWorkbenchPage() {
     officeStaff,
     workers,
     periodTimesheets,
+    assignments,
     waveMap,
     currentUser,
     focusOfficeRun,
@@ -676,13 +834,13 @@ export default function HrPayrollWorkbenchPage() {
                 <StatLine label="ไม่มีเลขภาษี" value={officeStats.missingTax} variant={officeStats.missingTax ? 'warn' : 'ok'} />
                 <StatLine label="เงินเดือนยังไม่กำหนด (0)" value={officeStats.missingSalary} variant={officeStats.missingSalary ? 'warn' : 'ok'} />
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" asChild>
+              <div className={WORKBENCH_ACTION_GRID}>
+                <Button size="sm" variant="secondary" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/office-payroll">
-                    <CalendarDays className="mr-1.5 h-3.5 w-3.5" /> งวดจ่ายพนักงานออฟฟิศ
+                    <CalendarDays className="mr-1 h-3.5 w-3.5 shrink-0" /> งวดจ่ายพนักงานออฟฟิศ
                   </Link>
                 </Button>
-                <Button size="sm" variant="outline" asChild>
+                <Button size="sm" variant="outline" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/office-staff">ทะเบียนพนักงานออฟฟิศ</Link>
                 </Button>
               </div>
@@ -723,9 +881,10 @@ export default function HrPayrollWorkbenchPage() {
                 </div>
               </div>
               <div className="space-y-2">
-                <p className="text-xs font-semibold text-primary">เอกสาร / อ้างอิง: PO + งวด (timesheet รายเดือน)</p>
+                <p className="text-xs font-semibold text-primary">อ้างอิงเอกสาร: PO + เดือน (timesheet รายเดือน)</p>
                 <p className="text-[11px] text-muted-foreground leading-snug">
-                  ใบจ่าย payroll / ใบกำกับ แนะนำอ้างอิงงวด <strong>PO+เดือน</strong> ที่ manager อนุมัติแล้ว ไม่ใช่ราย wave เท่านั้น
+                  รายการนี้บอกว่าในรอบ payroll <strong>ลูกจ้างบริษัท</strong> ลงเวลาผูกกับ <strong>เลข PO + เดือน</strong> ไหนบ้าง — ใช้เปิดเอกสารสรุป/ปิดงวด/แนบไฟล์
+                  (ไม่รวมลูกจ้างเหมา — จ่ายแยกคนละเส้นทาง) ไม่ใช่งานค้างถ้า «ยังไม่ครบ = 0»
                 </p>
                 <div className="max-h-32 space-y-1.5 overflow-y-auto rounded-md border border-primary/15 bg-primary/5 p-2 text-sm">
                   {workerStats.poMonthRows.length === 0 ? (
@@ -740,8 +899,8 @@ export default function HrPayrollWorkbenchPage() {
                           {r.workers} คนในงวด
                         </Badge>
                         <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" asChild>
-                          <Link href={r.href}>
-                            งวด PO
+                          <Link href={r.href} title="เปิดเอกสาร timesheet รายเดือนของชุด PO นี้">
+                            เปิดเอกสารงวด
                           </Link>
                         </Button>
                       </div>
@@ -763,8 +922,8 @@ export default function HrPayrollWorkbenchPage() {
                         </Badge>
                         {w.poId ? (
                           <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" asChild>
-                            <Link href={`/timesheets/wave-board?poId=${encodeURIComponent(w.poId)}&waveId=${encodeURIComponent(w.waveId)}`}>
-                              ไปเวฟ
+                            <Link href={w.href}>
+                              {w.pending > 0 ? 'ไปแก้วันนี้' : 'ไปเวฟ'}
                             </Link>
                           </Button>
                         ) : null}
@@ -773,25 +932,25 @@ export default function HrPayrollWorkbenchPage() {
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="default" asChild>
+              <div className={WORKBENCH_ACTION_GRID}>
+                <Button size="sm" variant="default" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/timesheets/wave-month">
-                    <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" /> งวด timesheet ราย PO+เดือน
+                    <FileSpreadsheet className="mr-1 h-3.5 w-3.5 shrink-0" /> งวด timesheet ราย PO+เดือน
                   </Link>
                 </Button>
-                <Button size="sm" variant="outline" asChild>
+                <Button size="sm" variant="outline" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/timesheets">
-                    <Grid3X3 className="mr-1.5 h-3.5 w-3.5" /> ศูนย์เวลา (PO)
+                    <Grid3X3 className="mr-1 h-3.5 w-3.5 shrink-0" /> ศูนย์เวลา (PO)
                   </Link>
                 </Button>
-                <Button size="sm" variant="outline" asChild>
+                <Button size="sm" variant="outline" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/timesheets/daily">
-                    <Clock className="mr-1.5 h-3.5 w-3.5" /> ตรวจ Timesheet
+                    <Clock className="mr-1 h-3.5 w-3.5 shrink-0" /> ตรวจ Timesheet
                   </Link>
                 </Button>
-                <Button size="sm" variant="outline" asChild>
+                <Button size="sm" variant="outline" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/payroll/batches">
-                    <Coins className="mr-1.5 h-3.5 w-3.5" /> งวดจ่ายลูกจ้าง (Batches)
+                    <Coins className="mr-1 h-3.5 w-3.5 shrink-0" /> งวดจ่ายลูกจ้าง (Batches)
                   </Link>
                 </Button>
               </div>
@@ -825,8 +984,8 @@ export default function HrPayrollWorkbenchPage() {
                 )}
               </div>
               <Separator />
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" asChild>
+              <div className={WORKBENCH_ACTION_GRID}>
+                <Button size="sm" variant="outline" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/hr/payroll-approval">Payroll Approval Center</Link>
                 </Button>
               </div>
@@ -897,22 +1056,22 @@ export default function HrPayrollWorkbenchPage() {
                   </ul>
                 </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" className="font-semibold" asChild>
+              <div className={WORKBENCH_ACTION_GRID}>
+                <Button size="sm" className={`font-semibold ${WORKBENCH_ACTION_BTN}`} asChild>
                   <Link href="/payroll/batches">
-                    <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5" /> ส่งต่อ / Export (งวดลูกจ้าง)
+                    <FileSpreadsheet className="mr-1 h-3.5 w-3.5 shrink-0" /> ส่งต่อ / Export (งวดลูกจ้าง)
                   </Link>
                 </Button>
-                <Button size="sm" variant="secondary" asChild>
+                <Button size="sm" variant="secondary" className={WORKBENCH_ACTION_BTN} asChild>
                   <Link href="/office-payroll">งวดออฟฟิศ</Link>
                 </Button>
-                {canOpenPayrollApprovalCenter && (
-                  <Button size="sm" variant="outline" asChild>
+                {canOpenPayrollApprovalCenter ? (
+                  <Button size="sm" variant="outline" className={WORKBENCH_ACTION_BTN} asChild>
                     <Link href="/hr/payroll-approval">
-                      Payroll Approval Center <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
+                      Payroll Approval Center <ArrowRight className="ml-1 h-3.5 w-3.5 shrink-0" />
                     </Link>
                   </Button>
-                )}
+                ) : null}
               </div>
             </CardContent>
           </Card>

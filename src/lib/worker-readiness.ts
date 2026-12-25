@@ -1,7 +1,10 @@
 import type { ReadinessStatus, Worker } from '@/lib/types';
 
 /** พร้อมให้มอบหมาย/ส่งตัว — ผ่านเกณฑ์ readiness และไม่ถูก HR ปิดสวิตช์ */
-export function isWorkerDispatchReady(w: Pick<Worker, 'readinessStatus' | 'readinessManualHold'>): boolean {
+export function isWorkerDispatchReady(
+  w: Pick<Worker, 'readinessStatus' | 'readinessManualHold' | 'workerStatus'>,
+): boolean {
+  if (w.workerStatus === 'INACTIVE' || w.workerStatus === 'BLACKLISTED') return false;
   return w.readinessStatus === 'READY' && w.readinessManualHold !== true;
 }
 

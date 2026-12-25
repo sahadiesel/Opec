@@ -22,6 +22,8 @@ export interface StoreItem {
   variantSpecification?: string;
   /** รหัสกลุ่มเดียวกันสำหรับโควต้าเบิกรวม (เช่น เสื้อ M กับ L ใช้คีย์เดียวกัน) */
   variantGroupKey?: string;
+  /** คุณสมบัติ / ข้อกำหนดของผลิตภัณฑ์ — สเปกสินค้าที่บันทึกในทะเบียน */
+  productSpecification?: string;
   category: string;
   unit: string;
   minimumStock: number;

@@ -74,7 +74,8 @@ import {
   resolveDrugTestValidityDays,
 } from '@/lib/drug-test-panel';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
-import { effectiveWorkerJobStatus } from '@/lib/ops/worker-effective-job-status';
+import { effectiveWorkerJobStatus, isMobilizationOpenForJobStatus } from '@/lib/ops/worker-effective-job-status';
+import { endedEmploymentRegistryPatch } from '@/lib/hr/ended-employment-readiness';
 import {
   EMPLOYMENT_STILL_OPEN_MESSAGE,
   employmentTenuresForWorker,
@@ -601,19 +602,22 @@ function WorkerDetailContent({ id }: { id: string }) {
       employmentEndReasonNote: latest?.endReasonNote || '',
       payrollEngagementKind: kind,
     };
-    if (!ready) {
+    if (!ready && pastEnd) {
+      // สิ้นสุดการจ้างแล้ว — ไม่พร้อมทำงาน และตั้ง INACTIVE เมื่อไม่มีงานเปิดอยู่
       patch.readinessManualHold = true;
       patch.readinessManualHoldReason = latest?.endReason === 'RESIGNED' ? 'RESIGNED' : 'OTHER';
-      patch.readinessManualHoldReasonNote = pastEnd ? 'หมดสัญญาหรือสิ้นสุดการทำงาน' : 'ไม่พร้อมทำงาน';
+      patch.readinessManualHoldReasonNote = 'หมดสัญญาหรือสิ้นสุดการทำงาน';
       patch.readinessManualHoldReasonAt = Date.now();
       patch.readinessManualHoldReasonByUserId = currentUser?.id || '';
-      if (
-        pastEnd &&
-        !assignedNow &&
-        (worker?.workerStatus === 'AVAILABLE' || worker?.workerStatus === 'INACTIVE' || worker?.workerStatus === 'ON_LEAVE')
-      ) {
+      if (!assignedNow && worker?.workerStatus !== 'BLACKLISTED') {
         patch.workerStatus = 'INACTIVE';
       }
+    } else if (!ready) {
+      patch.readinessManualHold = true;
+      patch.readinessManualHoldReason = latest?.endReason === 'RESIGNED' ? 'RESIGNED' : 'OTHER';
+      patch.readinessManualHoldReasonNote = 'ไม่พร้อมทำงาน';
+      patch.readinessManualHoldReasonAt = Date.now();
+      patch.readinessManualHoldReasonByUserId = currentUser?.id || '';
     } else {
       patch.readinessManualHold = false;
       patch.readinessManualHoldReason = deleteField() as unknown as Worker['readinessManualHoldReason'];
@@ -944,6 +948,24 @@ function WorkerDetailContent({ id }: { id: string }) {
   );
 
   useEffect(() => {
+    if (!workerRef || !worker || !canEditWorker || workerMobilizations == null) return;
+    const assignedNow = workerMobilizations.some((m) => isMobilizationOpenForJobStatus(m));
+    const patch = endedEmploymentRegistryPatch(worker, assignedNow);
+    if (!patch) return;
+    updateDocumentNonBlocking(workerRef, { ...patch, updatedAt: Date.now() });
+  }, [
+    workerRef,
+    worker,
+    canEditWorker,
+    workerMobilizations,
+    worker?.workerStatus,
+    worker?.readinessManualHold,
+    worker?.readinessManualHoldReasonNote,
+    worker?.employmentEndDate,
+    worker?.employmentTenures,
+  ]);
+
+  useEffect(() => {
     if (worker && certs && medicals && drugTests) {
       calculateAndStoreReadiness();
     }
@@ -1174,6 +1196,7 @@ function WorkerDetailContent({ id }: { id: string }) {
               worker={worker}
               mobilizations={workerMobilizations ?? undefined}
               kind="ppe"
+              positions={allPositions}
             />
           </TabsContent>
 
@@ -1183,6 +1206,7 @@ function WorkerDetailContent({ id }: { id: string }) {
               worker={worker}
               mobilizations={workerMobilizations ?? undefined}
               kind="tool"
+              positions={allPositions}
             />
           </TabsContent>
         </Tabs>

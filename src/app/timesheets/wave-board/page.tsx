@@ -74,6 +74,9 @@ function WaveTimesheetBoardContent() {
   const filterPoActiveBundleIdRaw = (searchParams.get('poActiveBundleId') || '').trim() || null;
   const filterPoActiveBundleId = filterPoActiveBundleIdRaw ? normalizePoActiveBundleId(filterPoActiveBundleIdRaw) : null;
   const monthFromQuery = (searchParams.get('month') || '').trim() || null;
+  const dateFromQuery = (searchParams.get('date') || '').trim() || null;
+  const workerIdFromQuery = (searchParams.get('workerId') || '').trim() || null;
+  const rowsFromQuery = (searchParams.get('rows') || '').trim().toLowerCase();
 
   /**
    * เปิดจากศูนย์ลงเวลา (?month=) แล้วรายชื่อตามเดือนของวันที่ที่เลือก
@@ -86,12 +89,22 @@ function WaveTimesheetBoardContent() {
     return monthFromQuery;
   }, [monthFromQuery, targetDate]);
 
+  const boardRowDisplayFilter = useMemo((): 'all' | 'filled' | undefined => {
+    if (rowsFromQuery === 'all') return 'all';
+    if (rowsFromQuery === 'filled') return 'filled';
+    return workerIdFromQuery ? 'all' : undefined;
+  }, [rowsFromQuery, workerIdFromQuery]);
+
   useEffect(() => {
+    if (dateFromQuery && /^\d{4}-\d{2}-\d{2}$/.test(dateFromQuery)) {
+      setTargetDate(dateFromQuery);
+      return;
+    }
     if (!monthFromQuery || !/^\d{4}-\d{2}$/.test(monthFromQuery)) return;
     const today = thailandTodayYmd();
     /** เดือนที่เปิดตรงเดือนปัจจุบัน → โฟกัสวันนี้; เดือนอื่น → วันแรกของเดือนนั้น */
     setTargetDate(today.startsWith(monthFromQuery) ? today : `${monthFromQuery}-01`);
-  }, [monthFromQuery]);
+  }, [monthFromQuery, dateFromQuery]);
 
   const firestore = useFirestore();
 
@@ -399,6 +412,8 @@ function WaveTimesheetBoardContent() {
                 workers={workers ?? undefined}
                 positionLabel={positionLabel}
                 canEditTimesheets={canEditTimesheets}
+                focusWorkerId={workerIdFromQuery}
+                initialRowDisplayFilter={boardRowDisplayFilter}
               />
             </div>
           )
@@ -419,6 +434,8 @@ function WaveTimesheetBoardContent() {
                 workers={workers ?? undefined}
                 positionLabel={positionLabel}
                 canEditTimesheets={canEditTimesheets}
+                focusWorkerId={workerIdFromQuery}
+                initialRowDisplayFilter={boardRowDisplayFilter}
               />
             ))}
           </div>

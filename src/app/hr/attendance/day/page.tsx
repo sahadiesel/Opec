@@ -292,7 +292,7 @@ function AttendanceDayDetailPageContent() {
 
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
-      <div className="max-w-3xl mx-auto space-y-6 pb-12">
+      <div className="max-w-5xl mx-auto space-y-6 pb-12">
         <div className="flex items-start gap-3">
           <Button variant="ghost" size="icon" asChild className="shrink-0 mt-0.5">
             <Link href={backHref} aria-label="ย้อนกลับ">
@@ -378,147 +378,156 @@ function AttendanceDayDetailPageContent() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">การลา</CardTitle>
-                <CardDescription>ใบลาที่ทับกับวันนี้</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {leaveItems.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">ไม่มีใบลาสำหรับวันนี้</p>
-                ) : (
-                  leaveItems.map((r) => (
-                    <div key={r.id} className="rounded-lg border p-4 space-y-2 text-sm">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="outline">{OFFICE_LEAVE_TYPE_LABELS[r.leaveType]}</Badge>
-                        <Badge>{OFFICE_LEAVE_STATUS_LABELS[r.status]}</Badge>
-                        {r.isHalfDay ? (
-                          <Badge variant="secondary">
-                            ครึ่ง{r.halfDaySession === 'MORNING' ? 'เช้า' : 'บ่าย'}
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <p>
-                        <span className="text-muted-foreground">ช่วงลา:</span>{' '}
-                        {officeLeaveDateRangeLabelTh(r)}
-                      </p>
-                      <p>
-                        <span className="text-muted-foreground">เหตุผล:</span> {r.reason || '—'}
-                      </p>
-                      {r.rejectReason ? (
-                        <p className="text-destructive">
-                          <span className="text-muted-foreground">เหตุผลไม่อนุมัติ:</span> {r.rejectReason}
-                        </p>
-                      ) : null}
-                      <p className="text-xs text-muted-foreground">
-                        ผู้จัดทำ: {officeLeaveCreatedByLabelTh(r)}
-                        {' · '}
-                        ผู้อนุมัติ: {officeLeaveApproverLabelTh(r)}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">แก้ไขเวลา</CardTitle>
-                <CardDescription>ประวัติคำขอแก้ไขเวลาเข้า–ออก</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {correctionItems.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">ไม่มีคำขอแก้ไขเวลาสำหรับวันนี้</p>
-                ) : (
-                  correctionItems.map((r) => (
-                    <div key={r.id} className="rounded-lg border p-4 space-y-2 text-sm">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={r.status === 'REJECTED' ? 'destructive' : 'secondary'}>
-                          {attendanceCorrectionStatusLabelTh(r.status)}
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">
-                          {new Date(r.requestedAt).toLocaleString('th-TH', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
-                        </span>
-                      </div>
-                      <p className="text-xs leading-relaxed">
-                        <span className="text-muted-foreground">เดิม:</span>{' '}
-                        {formatFourSlotTimesLabelTh(previousFourSlotTimesFromCorrectionRequest(r), '')}
-                      </p>
-                      <p className="text-xs leading-relaxed">
-                        <span className="text-muted-foreground">ขอแก้เป็น:</span>{' '}
-                        {formatFourSlotTimesLabelTh(proposedFourSlotTimesFromCorrectionRequest(r), '')}
-                      </p>
-                      <p>
-                        <span className="text-muted-foreground">เหตุผล:</span> {r.reason || '—'}
-                      </p>
-                      {r.rejectReason ? (
-                        <p className="text-destructive">
-                          <span className="text-muted-foreground">เหตุผลไม่อนุมัติ:</span> {r.rejectReason}
-                        </p>
-                      ) : null}
-                      <p className="text-xs text-muted-foreground">
-                        ผู้ขอ: {r.requestedByName || r.requestedByUid || '—'}
-                        {r.reviewedByName || r.reviewedByUid
-                          ? ` · ผู้พิจารณา: ${r.reviewedByName || r.reviewedByUid}`
-                          : ''}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-
-            {overtimeItems.length > 0 ? (
-              <Card>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
+              <Card className="min-h-[8rem]">
                 <CardHeader>
-                  <CardTitle className="text-base">โอที (OT)</CardTitle>
+                  <CardTitle className="text-base">การลา</CardTitle>
+                  <CardDescription>ใบลาที่ทับกับวันนี้</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {overtimeItems.map((r) => {
-                    const ot = attendanceOvertimeHoursForRequest(r);
-                    return (
+                  {leaveItems.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">ไม่มีใบลาสำหรับวันนี้</p>
+                  ) : (
+                    leaveItems.map((r) => (
                       <div key={r.id} className="rounded-lg border p-4 space-y-2 text-sm">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant="secondary">{r.status}</Badge>
-                          {ot.hours != null ? (
-                            <span className="font-mono font-semibold">
-                              {formatAttendanceOvertimeHours(ot.hours)}
-                            </span>
+                          <Badge variant="outline">{OFFICE_LEAVE_TYPE_LABELS[r.leaveType]}</Badge>
+                          <Badge>{OFFICE_LEAVE_STATUS_LABELS[r.status]}</Badge>
+                          {r.isHalfDay ? (
+                            <Badge variant="secondary">
+                              ครึ่ง{r.halfDaySession === 'MORNING' ? 'เช้า' : 'บ่าย'}
+                            </Badge>
                           ) : null}
                         </div>
+                        <p>
+                          <span className="text-muted-foreground">ช่วงลา:</span>{' '}
+                          {officeLeaveDateRangeLabelTh(r)}
+                        </p>
                         <p>
                           <span className="text-muted-foreground">เหตุผล:</span> {r.reason || '—'}
                         </p>
                         {r.rejectReason ? (
-                          <p className="text-destructive">{r.rejectReason}</p>
+                          <p className="text-destructive">
+                            <span className="text-muted-foreground">เหตุผลไม่อนุมัติ:</span> {r.rejectReason}
+                          </p>
                         ) : null}
+                        <p className="text-xs text-muted-foreground">
+                          ผู้จัดทำ: {officeLeaveCreatedByLabelTh(r)}
+                          {' · '}
+                          ผู้อนุมัติ: {officeLeaveApproverLabelTh(r)}
+                        </p>
                       </div>
-                    );
-                  })}
+                    ))
+                  )}
                 </CardContent>
               </Card>
-            ) : null}
 
-            {dayPunches.length > 0 ? (
-              <Card>
+              <Card className="min-h-[8rem]">
+                <CardHeader>
+                  <CardTitle className="text-base">แก้ไขเวลา</CardTitle>
+                  <CardDescription>ประวัติคำขอแก้ไขเวลาเข้า–ออก</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {correctionItems.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">ไม่มีคำขอแก้ไขเวลาสำหรับวันนี้</p>
+                  ) : (
+                    correctionItems.map((r) => (
+                      <div key={r.id} className="rounded-lg border p-4 space-y-2 text-sm">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant={r.status === 'REJECTED' ? 'destructive' : 'secondary'}>
+                            {attendanceCorrectionStatusLabelTh(r.status)}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">
+                            {new Date(r.requestedAt).toLocaleString('th-TH', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            })}
+                          </span>
+                        </div>
+                        <p className="text-xs leading-relaxed">
+                          <span className="text-muted-foreground">เดิม:</span>{' '}
+                          {formatFourSlotTimesLabelTh(previousFourSlotTimesFromCorrectionRequest(r), '')}
+                        </p>
+                        <p className="text-xs leading-relaxed">
+                          <span className="text-muted-foreground">ขอแก้เป็น:</span>{' '}
+                          {formatFourSlotTimesLabelTh(proposedFourSlotTimesFromCorrectionRequest(r), '')}
+                        </p>
+                        <p>
+                          <span className="text-muted-foreground">เหตุผล:</span> {r.reason || '—'}
+                        </p>
+                        {r.rejectReason ? (
+                          <p className="text-destructive">
+                            <span className="text-muted-foreground">เหตุผลไม่อนุมัติ:</span> {r.rejectReason}
+                          </p>
+                        ) : null}
+                        <p className="text-xs text-muted-foreground">
+                          ผู้ขอ: {r.requestedByName || r.requestedByUid || '—'}
+                          {r.reviewedByName || r.reviewedByUid
+                            ? ` · ผู้พิจารณา: ${r.reviewedByName || r.reviewedByUid}`
+                            : ''}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
+              <Card className="min-h-[8rem]">
+                <CardHeader>
+                  <CardTitle className="text-base">โอที (OT)</CardTitle>
+                  <CardDescription>คำขอโอทีของวันนี้</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {overtimeItems.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">ไม่มีคำขอโอทีสำหรับวันนี้</p>
+                  ) : (
+                    overtimeItems.map((r) => {
+                      const ot = attendanceOvertimeHoursForRequest(r);
+                      return (
+                        <div key={r.id} className="rounded-lg border p-4 space-y-2 text-sm">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant="secondary">{r.status}</Badge>
+                            {ot.hours != null ? (
+                              <span className="font-mono font-semibold">
+                                {formatAttendanceOvertimeHours(ot.hours)}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p>
+                            <span className="text-muted-foreground">เหตุผล:</span> {r.reason || '—'}
+                          </p>
+                          {r.rejectReason ? (
+                            <p className="text-destructive">{r.rejectReason}</p>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="min-h-[8rem]">
                 <CardHeader>
                   <CardTitle className="text-base">บันทึกสแกน Kiosk</CardTitle>
                   <CardDescription>เวลาดิบจากระบบ (Asia/Bangkok)</CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <ul className="space-y-1 text-sm font-mono">
-                    {dayPunches.map((p) => (
-                      <li key={p.id}>
-                        {p.direction === 'IN' ? 'เข้า' : 'ออก'} {formatBangkokHmFromUtcMs(p.punchedAt)}
-                      </li>
-                    ))}
-                  </ul>
+                  {dayPunches.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">ไม่มีการสแกนสำหรับวันนี้</p>
+                  ) : (
+                    <ul className="space-y-1 text-sm font-mono">
+                      {dayPunches.map((p) => (
+                        <li key={p.id}>
+                          {p.direction === 'IN' ? 'เข้า' : 'ออก'} {formatBangkokHmFromUtcMs(p.punchedAt)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </CardContent>
               </Card>
-            ) : null}
+            </div>
 
             <div className="flex justify-start">
               <Button variant="outline" asChild>

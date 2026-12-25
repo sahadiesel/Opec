@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -790,6 +791,7 @@ export default function MyProfilePage() {
 
   const [companyHolidayView, setCompanyHolidayView] = useState<OfficeOnshoreLaborContext | null>(null);
   const [companyHolidayLoad, setCompanyHolidayLoad] = useState(false);
+  const [holidayYear, setHolidayYear] = useState(() => String(new Date().getFullYear()));
 
   useEffect(() => {
     if (!firestore || !linked) {
@@ -813,6 +815,21 @@ export default function MyProfilePage() {
       }
     })();
   }, [firestore, linked]);
+
+  const holidayYearOptions = useMemo(() => {
+    const years = new Set<string>([String(new Date().getFullYear()), holidayYear]);
+    for (const holiday of companyHolidayView?.calendarHolidays ?? []) {
+      const year = String(holiday.date || '').slice(0, 4);
+      if (/^\d{4}$/.test(year)) years.add(year);
+    }
+    return [...years].sort((a, b) => Number(b) - Number(a));
+  }, [companyHolidayView, holidayYear]);
+
+  const holidaysInSelectedYear = useMemo(() => {
+    return (companyHolidayView?.calendarHolidays ?? [])
+      .filter((holiday) => String(holiday.date || '').startsWith(`${holidayYear}-`))
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  }, [companyHolidayView, holidayYear]);
 
   const officeSelfPayrollEnabled = linked?.kind === 'office_staff';
 
@@ -1526,25 +1543,46 @@ export default function MyProfilePage() {
                     </div>
                   ) : companyHolidayView ? (
                     <>
-                      <div className="rounded-lg border bg-muted/30 p-3 space-y-1 text-xs">
-                        <p className="font-semibold text-foreground">รูปแบบวันหยุดประจำสัปดาห์</p>
-                        <p className="text-muted-foreground">
-                          {WEEKLY_REST_OPTIONS.find((o) => o.value === companyHolidayView.weeklyRestPattern)?.label ??
-                            companyHolidayView.weeklyRestPattern}
-                        </p>
-                        {linked.kind === 'worker' ? (
-                          <p className="text-muted-foreground pt-2">
-                            ตัวคูณ OT / Standby / วันหยุดจ่ายของลูกจ้างภาคสนามกำหนดในสัญญาหลัก
-                            (ตารางเงินเดือนหรือแบบเหมาค่าแรง) ตามประเภทลูกจ้างและสัญญาที่ทำงาน
-                          </p>
-                        ) : (
-                          <p className="text-muted-foreground pt-2">
-                            พนักงานออฟฟิศใช้ตารางวันหยุดด้านล่างเป็นองค์ความรู้ทั่วไป — ตัวคูณ OT ออฟฟิศอยู่ในตั้งค่า HR
-                          </p>
-                        )}
+                      <div className="rounded-lg border bg-muted/30 p-3 text-xs">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="space-y-1">
+                            <p className="font-semibold text-foreground">รูปแบบวันหยุดประจำสัปดาห์</p>
+                            <p className="text-muted-foreground">
+                              {WEEKLY_REST_OPTIONS.find((o) => o.value === companyHolidayView.weeklyRestPattern)?.label ??
+                                companyHolidayView.weeklyRestPattern}
+                            </p>
+                            {linked.kind === 'worker' ? (
+                              <p className="text-muted-foreground pt-2">
+                                ตัวคูณ OT / Standby / วันหยุดจ่ายของลูกจ้างภาคสนามกำหนดในสัญญาหลัก
+                                (ตารางเงินเดือนหรือแบบเหมาค่าแรง) ตามประเภทลูกจ้างและสัญญาที่ทำงาน
+                              </p>
+                            ) : (
+                              <p className="text-muted-foreground pt-2">
+                                พนักงานออฟฟิศใช้ตารางวันหยุดด้านล่างเป็นองค์ความรู้ทั่วไป — ตัวคูณ OT ออฟฟิศอยู่ในตั้งค่า HR
+                              </p>
+                            )}
+                          </div>
+                          <div className="w-full space-y-1 sm:w-[140px] sm:shrink-0">
+                            <Label className="text-xs text-muted-foreground">ปี</Label>
+                            <Select value={holidayYear} onValueChange={setHolidayYear}>
+                              <SelectTrigger className="h-9 bg-background" aria-label="กรองปี">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {holidayYearOptions.map((year) => (
+                                  <SelectItem key={year} value={year}>
+                                    พ.ศ. {Number(year) + 543}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
                       </div>
                       {companyHolidayView.calendarHolidays.length === 0 ? (
                         <p className="text-muted-foreground">ยังไม่มีวันที่เพิ่มในปฏิทิน — ติดต่อ HR หากต้องการตรวจสอบ</p>
+                      ) : holidaysInSelectedYear.length === 0 ? (
+                        <p className="text-muted-foreground">ไม่มีวันหยุดในปี พ.ศ. {Number(holidayYear) + 543}</p>
                       ) : (
                         <Table>
                           <TableHeader>
@@ -1554,7 +1592,7 @@ export default function MyProfilePage() {
                             </TableRow>
                           </TableHeader>
                           <TableBody>
-                            {companyHolidayView.calendarHolidays.map((h, i) => (
+                            {holidaysInSelectedYear.map((h, i) => (
                               <TableRow key={`${h.date}-${i}`}>
                                 <TableCell className="font-mono text-xs">
                                   {formatYmdLocalThaiBE(h.date, h.date)}

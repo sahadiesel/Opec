@@ -481,8 +481,7 @@ export default function AccountingDashboardPage() {
           </div>
         </div>
 
-        {/* Top KPI Row */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
           <StatCard title="ลูกหนี้ค้างรับ" value={`฿${stats.outstandingAR.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Total AR Portfolio" icon={ArrowUpRight} colorClass="border-l-blue-600" />
           <StatCard title="เจ้าหนี้ค้างจ่าย" value={`฿${stats.pendingAP.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`} sub="Total AP Liability" icon={ArrowDownLeft} colorClass="border-l-red-600" />
           <StatCard title="ใบแจ้งหนี้ค้าง" value={stats.pendingBilling} sub="Draft / รอลูกค้า" icon={Receipt} colorClass="border-l-amber-500" />
@@ -495,31 +494,24 @@ export default function AccountingDashboardPage() {
             icon={Wallet}
             colorClass="border-l-green-600"
           />
-        </div>
-
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-            <StatCard title="ยอดขาย" value={monitorBaht(monitorTotals.salesBeforeTax, tradeMonitorLoading)} sub="ก่อนภาษี · ใบกำกับที่ออกแล้ว" icon={Receipt} colorClass="border-l-blue-600" />
-            <StatCard title="ภาษีขาย" value={monitorBaht(monitorTotals.salesVat, tradeMonitorLoading)} sub="ภาษีมูลค่าเพิ่มขาออก" icon={FileBadge} colorClass="border-l-indigo-500" />
-            <StatCard title="ยอดซื้อ" value={monitorBaht(monitorTotals.purchaseBeforeTax, tradeMonitorLoading)} sub="สินค้า · ค่าเช่า · ใบสั่งซื้อ · เหมา" icon={ArrowDownLeft} colorClass="border-l-amber-500" />
-            <StatCard title="ภาษีซื้อ" value={monitorBaht(monitorTotals.purchaseVat, tradeMonitorLoading)} sub="ภาษีมูลค่าเพิ่มขาเข้า" icon={FileText} colorClass="border-l-orange-500" />
-            <StatCard title="หัก ณ ที่จ่ายคู่ค้า" value={monitorBaht(monitorTotals.whtWithheldFromVendors, tradeMonitorLoading)} sub="ยอดที่เราหักคู่ค้า" icon={Coins} colorClass="border-l-rose-500" />
-            <StatCard title="ถูกหัก ณ ที่จ่าย" value={monitorBaht(monitorTotals.whtWithheldFromUs, tradeMonitorLoading)} sub="ยอดที่ลูกค้าหักเรา" icon={ArrowUpRight} colorClass="border-l-sky-600" />
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-            <StatCard title="เงินเดือนออฟฟิศ" value={monitorBaht(monitorTotals.officeSalary, payrollMonitorLoading)} sub="พนักงานออฟฟิศ + ผู้บริหาร · ก่อนหัก" icon={Building2} colorClass="border-l-violet-600" />
-            <StatCard title="เงินเดือนลูกจ้าง" value={monitorBaht(monitorTotals.workerSalary, payrollMonitorLoading)} sub="บริษัท + เหมา · ก่อนหัก" icon={Coins} colorClass="border-l-fuchsia-600" />
-            <StatCard title="ประกันสังคม" value={monitorBaht(monitorTotals.socialSecurity, payrollMonitorLoading)} sub="ลูกจ้าง + นายจ้าง" icon={Wallet} colorClass="border-l-teal-600" />
-            <StatCard title="หัก ณ ที่จ่าย" value={monitorBaht(monitorTotals.payrollWht, payrollMonitorLoading)} sub="ออฟฟิศ · ลูกจ้างบริษัท · ลูกจ้างเหมา · นายจ้าง" icon={FileBadge} colorClass="border-l-red-600" />
-            <StatCard title="หักเข้ากองทุน" value={monitorBaht(monitorTotals.assistanceFund, payrollMonitorLoading)} sub="กองทุนสงเคราะห์ลูกจ้าง" icon={History} colorClass="border-l-slate-600" />
-            <StatCard
-              title="ส่วนต่างภาษี"
-              value={monitorBaht(monitorTotals.vatDifference, tradeMonitorLoading)}
-              sub="ภาษีขาย − ภาษีซื้อ"
-              icon={Calculator}
-              colorClass={monitorTotals.vatDifference < 0 ? 'border-l-red-600' : 'border-l-green-600'}
-            />
-          </div>
+          <StatCard title="ยอดขาย" value={monitorBaht(monitorTotals.salesBeforeTax, tradeMonitorLoading)} sub="ก่อนภาษี · ใบกำกับที่ออกแล้ว" icon={Receipt} colorClass="border-l-blue-600" />
+          <StatCard title="ภาษีขาย" value={monitorBaht(monitorTotals.salesVat, tradeMonitorLoading)} sub="ภาษีมูลค่าเพิ่มขาออก" icon={FileBadge} colorClass="border-l-indigo-500" />
+          <StatCard title="ยอดซื้อ" value={monitorBaht(monitorTotals.purchaseBeforeTax, tradeMonitorLoading)} sub="สินค้า · ค่าเช่า · ใบสั่งซื้อ · เหมา" icon={ArrowDownLeft} colorClass="border-l-amber-500" />
+          <StatCard title="ภาษีซื้อ" value={monitorBaht(monitorTotals.purchaseVat, tradeMonitorLoading)} sub="ภาษีมูลค่าเพิ่มขาเข้า" icon={FileText} colorClass="border-l-orange-500" />
+          <StatCard title="หัก ณ ที่จ่ายคู่ค้า" value={monitorBaht(monitorTotals.whtWithheldFromVendors, tradeMonitorLoading)} sub="ยอดที่เราหักคู่ค้า" icon={Coins} colorClass="border-l-rose-500" />
+          <StatCard title="ถูกหัก ณ ที่จ่าย" value={monitorBaht(monitorTotals.whtWithheldFromUs, tradeMonitorLoading)} sub="ยอดที่ลูกค้าหักเรา" icon={ArrowUpRight} colorClass="border-l-sky-600" />
+          <StatCard title="เงินเดือนออฟฟิศ" value={monitorBaht(monitorTotals.officeSalary, payrollMonitorLoading)} sub="พนักงานออฟฟิศ + ผู้บริหาร · ก่อนหัก" icon={Building2} colorClass="border-l-violet-600" />
+          <StatCard title="เงินเดือนลูกจ้าง" value={monitorBaht(monitorTotals.workerSalary, payrollMonitorLoading)} sub="บริษัท + เหมา · ก่อนหัก" icon={Coins} colorClass="border-l-fuchsia-600" />
+          <StatCard title="ประกันสังคม" value={monitorBaht(monitorTotals.socialSecurity, payrollMonitorLoading)} sub="ลูกจ้าง + นายจ้าง" icon={Wallet} colorClass="border-l-teal-600" />
+          <StatCard title="หัก ณ ที่จ่าย" value={monitorBaht(monitorTotals.payrollWht, payrollMonitorLoading)} sub="ออฟฟิศ · ลูกจ้างบริษัท · ลูกจ้างเหมา · นายจ้าง" icon={FileBadge} colorClass="border-l-red-600" />
+          <StatCard title="หักเข้ากองทุน" value={monitorBaht(monitorTotals.assistanceFund, payrollMonitorLoading)} sub="กองทุนสงเคราะห์ลูกจ้าง" icon={History} colorClass="border-l-slate-600" />
+          <StatCard
+            title="ส่วนต่างภาษี"
+            value={monitorBaht(monitorTotals.vatDifference, tradeMonitorLoading)}
+            sub="ภาษีขาย − ภาษีซื้อ"
+            icon={Calculator}
+            colorClass={monitorTotals.vatDifference < 0 ? 'border-l-red-600' : 'border-l-green-600'}
+          />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -637,7 +629,7 @@ export default function AccountingDashboardPage() {
                   <ShieldAlert className="h-4 w-4" /> ทางลัดงานบัญชี (Accounting Shortcuts)
                 </CardTitle>
               </CardHeader>
-              <CardContent className="pt-4 space-y-2">
+              <CardContent className="grid grid-cols-2 gap-2 pt-4">
                 <ShortcutItem href="/draft-invoices" label="การออกใบแจ้งหนี้ (Invoice)" sub="Timesheet หรือ PO ใบเสนอราคา" icon={FileText} />
                 <ShortcutItem
                   href="/tax-invoices"
@@ -687,14 +679,20 @@ function monitorBaht(amount: number, loading: boolean): string {
 
 function StatCard({ title, value, sub, icon: Icon, colorClass }: any) {
   return (
-    <Card className={`hover:shadow-md transition-all border-l-8 ${colorClass} shadow-sm bg-white`}>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-[10px] font-black uppercase tracking-wider text-muted-foreground">{title}</CardTitle>
-        <Icon className="h-4 w-4 opacity-30 text-primary" />
+    <Card
+      className={`hover:shadow-md transition-all border-l-[5px] ${colorClass} shadow-sm bg-white h-full`}
+    >
+      <CardHeader className="flex flex-row items-start justify-between space-y-0 p-2 pb-0">
+        <CardTitle className="text-[9px] font-black uppercase leading-tight tracking-wide text-muted-foreground line-clamp-2 pr-1">
+          {title}
+        </CardTitle>
+        <Icon className="h-3.5 w-3.5 shrink-0 opacity-30 text-primary" />
       </CardHeader>
-      <CardContent>
-        <div className="text-xl font-black text-primary truncate">{value}</div>
-        <p className="text-[10px] font-medium text-muted-foreground mt-1 uppercase tracking-tighter">{sub}</p>
+      <CardContent className="p-2 pt-1">
+        <div className="text-base font-black leading-tight text-primary truncate">{value}</div>
+        <p className="text-[9px] font-medium leading-tight text-muted-foreground mt-0.5 line-clamp-2 uppercase tracking-tighter">
+          {sub}
+        </p>
       </CardContent>
     </Card>
   );
@@ -702,15 +700,17 @@ function StatCard({ title, value, sub, icon: Icon, colorClass }: any) {
 
 function ShortcutItem({ href, label, sub, icon: Icon }: any) {
   return (
-    <Link href={href} className="flex items-center justify-between p-2.5 rounded-lg hover:bg-slate-50 transition-colors group">
-      <div className="flex items-center gap-3">
-        <Icon className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
-        <div className="flex flex-col">
-          <span className="text-xs font-bold text-primary">{label}</span>
-          <span className="text-[9px] text-muted-foreground uppercase">{sub}</span>
-        </div>
+    <Link
+      href={href}
+      className="flex min-h-[3.5rem] min-w-0 flex-col justify-center gap-1 rounded-lg border border-transparent p-2 hover:border-border hover:bg-slate-50 transition-colors group"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" />
+        <span className="text-[11px] font-bold leading-snug text-primary line-clamp-2">{label}</span>
       </div>
-      <ArrowRight className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-all translate-x-[-4px] group-hover:translate-x-0" />
+      <span className="pl-[1.375rem] text-[8px] leading-snug text-muted-foreground line-clamp-2 uppercase">
+        {sub}
+      </span>
     </Link>
   );
 }

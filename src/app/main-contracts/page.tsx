@@ -427,7 +427,17 @@ export default function MainContractsPage() {
             {isLoading ? (
               <div className="py-20 text-center text-muted-foreground italic animate-pulse">กำลังโหลดข้อมูลสัญญาหลัก (Loading Contracts)...</div>
             ) : (
-              <Table>
+              <Table className="table-fixed w-full">
+                <colgroup>
+                  <col className="w-[13%]" />
+                  <col className="w-[18%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[21.8%]" />
+                  <col className="w-[13.2%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[7%]" />
+                </colgroup>
                 <TableHeader className="bg-muted/50">
                   <TableRow>
                     <TableHead className="font-bold py-4 pl-6">รหัสสัญญา (Contract Code)</TableHead>
@@ -468,12 +478,12 @@ export default function MainContractsPage() {
                           )}
                         </TableCell>
                         <TableCell>
-                          <div className="flex items-center gap-2 text-sm text-muted-foreground font-medium">
-                            <Building2 className="h-3.5 w-3.5" />
-                            {customer?.name || 'N/A'}
+                          <div className="flex items-start gap-2 text-sm text-muted-foreground font-medium">
+                            <Building2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span className="min-w-0 break-words">{customer?.name || 'N/A'}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-xs font-medium text-muted-foreground">
+                        <TableCell className="text-xs font-medium text-muted-foreground whitespace-nowrap">
                           {formatDateRangeThaiBE(contract.startDate, contract.endDate)}
                         </TableCell>
                         <TableCell>
