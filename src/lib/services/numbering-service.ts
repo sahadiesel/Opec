@@ -18,6 +18,29 @@ export interface SequenceConfig {
   fieldName: string;      // Target field for uniqueness safeguard
 }
 
+/** ลำดับเอกสารรูปแบบใหม่ — 3 หลักเสมอ (เกิน 999 ใช้จำนวนหลักตามจริงเพื่อไม่ให้เลขชน) */
+export const DOCUMENT_SEQUENCE_DIGITS = 3;
+
+function formatRunningNumber(runningNumber: number): string {
+  const n = Math.max(0, Math.floor(Number(runningNumber) || 0));
+  const raw = String(n);
+  return raw.length >= DOCUMENT_SEQUENCE_DIGITS ? raw : raw.padStart(DOCUMENT_SEQUENCE_DIGITS, '0');
+}
+
+function yearMonthToken(date: Date): string {
+  const yy = String(date.getFullYear()).slice(-2);
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  return `${yy}${mm}`;
+}
+
+/** ตัดท้าย revision เช่น R1 / ` R1` ก่อนอ่านลำดับ */
+export function stripDocumentRevisionSuffix(code: string): string {
+  return String(code || '')
+    .replace(/\s+R\d+$/i, '')
+    .replace(/R\d+$/i, '')
+    .trim();
+}
+
 /**
  * Registry of standard sequence configurations for the platform.
  * Includes metadata for automated uniqueness validation.
@@ -215,25 +238,20 @@ export async function isCodeInUse(
 }
 
 /**
- * Utility to format a document code string based on configuration and context.
+ * รูปแบบใหม่: PREFIX + YY + MM + ลำดับ 3 หลัก เช่น QT-2612003
+ * รหัสที่ไม่มีรอบปี/เดือน (resetPolicy none) คงเป็น PREFIX + ลำดับ 3 หลัก เช่น CUS-013
+ * เลขรูปแบบเดิมที่ออกไปแล้วยังใช้ต่อได้ — ฟังก์ชันนี้ออกเฉพาะเลขใหม่
  */
 export function formatDocumentCode(
   config: SequenceConfig,
   runningNumber: number,
   date: Date = new Date()
 ): string {
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  
-  let dynamicPart = '';
-  if (config.resetPolicy === 'yearly') {
-    dynamicPart = `${year}-`;
-  } else if (config.resetPolicy === 'monthly') {
-    dynamicPart = `${year}-${month.toString().padStart(2, '0')}-`;
+  const paddedNum = formatRunningNumber(runningNumber);
+  if (config.resetPolicy === 'none') {
+    return `${config.prefix}${paddedNum}`;
   }
-
-  const paddedNum = runningNumber.toString().padStart(config.padding, '0');
-  return `${config.prefix}${dynamicPart}${paddedNum}`;
+  return `${config.prefix}${yearMonthToken(date)}${paddedNum}`;
 }
 
 /**
@@ -242,19 +260,12 @@ export function formatDocumentCode(
 export function getPreviewPattern(sequenceKey: string): string {
   const config = SEQUENCE_REGISTRY[sequenceKey];
   if (!config) return "(Auto-generated)";
-  
-  const year = new Date().getFullYear();
-  const month = new Date().getMonth() + 1;
-  
-  let dynamicPart = '';
-  if (config.resetPolicy === 'yearly') {
-    dynamicPart = `${year}-`;
-  } else if (config.resetPolicy === 'monthly') {
-    dynamicPart = `${year}-${month.toString().padStart(2, '0')}-`;
-  }
 
-  const placeholder = 'X'.repeat(config.padding);
-  return `${config.prefix}${dynamicPart}${placeholder}`;
+  const placeholder = 'X'.repeat(DOCUMENT_SEQUENCE_DIGITS);
+  if (config.resetPolicy === 'none') {
+    return `${config.prefix}${placeholder}`;
+  }
+  return `${config.prefix}${yearMonthToken(new Date())}${placeholder}`;
 }
 
 /**
@@ -267,20 +278,31 @@ async function syncMonthlyReleasedSlots(db: Firestore, sequenceKey: string, date
 
   const year = date.getFullYear();
   const month = date.getMonth() + 1;
-  const prefix = `${config.prefix}${year}-${String(month).padStart(2, '0')}-`;
+  const oldPrefix = `${config.prefix}${year}-${String(month).padStart(2, '0')}-`;
   const nextMonth = new Date(year, month, 1);
-  const endPrefix = `${config.prefix}${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-`;
+  const oldEndPrefix = `${config.prefix}${nextMonth.getFullYear()}-${String(nextMonth.getMonth() + 1).padStart(2, '0')}-`;
+  const newPrefix = `${config.prefix}${yearMonthToken(date)}`;
+  const newEndPrefix = `${config.prefix}${yearMonthToken(nextMonth)}`;
 
-  const snap = await getDocs(
-    query(
-      collection(db, config.collectionName),
-      where(config.fieldName, '>=', prefix),
-      where(config.fieldName, '<', endPrefix),
+  const [oldSnap, newSnap] = await Promise.all([
+    getDocs(
+      query(
+        collection(db, config.collectionName),
+        where(config.fieldName, '>=', oldPrefix),
+        where(config.fieldName, '<', oldEndPrefix),
+      ),
     ),
-  );
+    getDocs(
+      query(
+        collection(db, config.collectionName),
+        where(config.fieldName, '>=', newPrefix),
+        where(config.fieldName, '<', newEndPrefix),
+      ),
+    ),
+  ]);
   const used = new Set<number>();
-  for (const d of snap.docs) {
-    const raw = String(d.get(config.fieldName) || '').replace(/\s+R\d+$/i, '').trim();
+  for (const d of [...oldSnap.docs, ...newSnap.docs]) {
+    const raw = stripDocumentRevisionSuffix(String(d.get(config.fieldName) || ''));
     const parsed = parseMonthlySequenceCode(config, raw);
     if (parsed && parsed.year === year && parsed.month === month && parsed.runningNumber > 0) {
       used.add(parsed.runningNumber);
@@ -396,7 +418,7 @@ export async function generateNextDocumentCode(
         resetPolicy: config.resetPolicy,
         year: currentYear,
         month: currentMonth,
-        paddingLength: config.padding,
+        paddingLength: DOCUMENT_SEQUENCE_DIGITS,
         lastNumber: tipLastNumber,
         lastIssuedCode: code,
         isActive: true,
@@ -444,20 +466,35 @@ export async function generateNextDocumentCode(
   throw new Error(`Critical: Could not generate a unique code for ${sequenceKey}.`);
 }
 
-/** Parse INV-YYYY-MM-NNNN style codes for monthly sequences (must match {@link formatDocumentCode}). */
+/**
+ * อ่านลำดับรายเดือน — รับทั้งรูปแบบเดิม INV-YYYY-MM-NNNN และรูปแบบใหม่ INV-YYMMNNN
+ */
 export function parseMonthlySequenceCode(
   config: SequenceConfig,
   code: string,
 ): { year: number; month: number; runningNumber: number } | null {
   if (config.resetPolicy !== 'monthly') return null;
-  if (!code.startsWith(config.prefix)) return null;
-  const rest = code.slice(config.prefix.length);
-  const m = rest.match(/^(\d{4})-(\d{2})-(\d+)$/);
-  if (!m) return null;
+  const normalized = stripDocumentRevisionSuffix(code);
+  if (!normalized.startsWith(config.prefix)) return null;
+  const rest = normalized.slice(config.prefix.length);
+
+  const legacy = rest.match(/^(\d{4})-(\d{2})-(\d+)$/);
+  if (legacy) {
+    return {
+      year: parseInt(legacy[1], 10),
+      month: parseInt(legacy[2], 10),
+      runningNumber: parseInt(legacy[3], 10),
+    };
+  }
+
+  const next = rest.match(/^(\d{2})(\d{2})(\d{3,})$/);
+  if (!next) return null;
+  const month = parseInt(next[2], 10);
+  if (month < 1 || month > 12) return null;
   return {
-    year: parseInt(m[1], 10),
-    month: parseInt(m[2], 10),
-    runningNumber: parseInt(m[3], 10),
+    year: 2000 + parseInt(next[1], 10),
+    month,
+    runningNumber: parseInt(next[3], 10),
   };
 }
 
@@ -534,19 +571,34 @@ export async function releaseSequenceSlotIfLastIssued(
   });
 }
 
-/** e.g. AR-YYYY-NNNNN — must match {@link formatDocumentCode} for yearly sequences */
+/**
+ * อ่านลำดับรายปี — รับทั้งรูปแบบเดิม AR-YYYY-NNNNN และรูปแบบใหม่ AR-YYMMNNN
+ * รูปแบบใหม่ยังฝังเดือนที่ออกเลข แต่ตัวนับรีเซ็ตตามปี
+ */
 export function parseYearlySequenceCode(
   config: SequenceConfig,
   code: string,
 ): { year: number; runningNumber: number } | null {
   if (config.resetPolicy !== 'yearly') return null;
-  if (!code.startsWith(config.prefix)) return null;
-  const rest = code.slice(config.prefix.length);
-  const m = rest.match(/^(\d{4})-(\d+)$/);
-  if (!m) return null;
+  const normalized = stripDocumentRevisionSuffix(code);
+  if (!normalized.startsWith(config.prefix)) return null;
+  const rest = normalized.slice(config.prefix.length);
+
+  const legacy = rest.match(/^(\d{4})-(\d+)$/);
+  if (legacy) {
+    return {
+      year: parseInt(legacy[1], 10),
+      runningNumber: parseInt(legacy[2], 10),
+    };
+  }
+
+  const next = rest.match(/^(\d{2})(\d{2})(\d{3,})$/);
+  if (!next) return null;
+  const month = parseInt(next[2], 10);
+  if (month < 1 || month > 12) return null;
   return {
-    year: parseInt(m[1], 10),
-    runningNumber: parseInt(m[2], 10),
+    year: 2000 + parseInt(next[1], 10),
+    runningNumber: parseInt(next[3], 10),
   };
 }
 

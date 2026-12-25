@@ -39,7 +39,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { usePermissions } from '@/hooks/use-permissions';
-import { SEQUENCE_REGISTRY } from '@/lib/services/numbering-service';
+import { DOCUMENT_SEQUENCE_DIGITS, SEQUENCE_REGISTRY, getPreviewPattern } from '@/lib/services/numbering-service';
 import { writeAuditLog } from '@/lib/services/audit-service';
 
 /** ชื่อที่แสดง: ยึด registry ก่อน (อัปเดตรุ่นใหม่) หากไม่มีค่อยใช้ label ที่เก็บใน Firestore */
@@ -164,7 +164,7 @@ export default function NumberingAdminPage() {
           resetPolicy: config.resetPolicy,
           year: currentYear,
           month: currentMonth,
-          paddingLength: config.padding,
+          paddingLength: DOCUMENT_SEQUENCE_DIGITS,
           lastNumber: 0,
           lastIssuedCode: null,
           isActive: true,
@@ -306,7 +306,10 @@ export default function NumberingAdminPage() {
                       <TableCell className="font-mono text-xs font-black text-primary">{s.prefix}</TableCell>
                       <TableCell className="text-center font-black text-lg">{s.lastNumber}</TableCell>
                       <TableCell className="font-mono text-xs text-blue-700 font-bold">{s.lastIssuedCode || '-'}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{s.paddingLength} digits</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {DOCUMENT_SEQUENCE_DIGITS} digits
+                        <span className="block font-mono text-[10px] text-blue-700">{getPreviewPattern(s.sequenceKey)}</span>
+                      </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="text-[9px] uppercase font-bold bg-white">
                           {s.resetPolicy}
@@ -343,6 +346,7 @@ export default function NumberingAdminPage() {
             <p>1. <b>ห้ามแก้ไขลำดับล่าสุด (Last Number) ให้มีค่าน้อยลง</b> โดยไม่จำเป็น หากมีข้อมูลเก่าใช้เลขนั้นไปแล้ว ระบบจะติดลูป Uniqueness Safeguard ทำให้ไม่สามารถบันทึกข้อมูลใหม่ได้</p>
             <p>2. การเปลี่ยน <b>Prefix</b> จะมีผลกับเอกสารใบถัดไปทันที</p>
             <p>3. <b>Reset Policy</b> จะตรวจสอบการเปลี่ยน ปี/เดือน อัตโนมัติเมื่อมีการออกเลขที่ใหม่</p>
+            <p>4. เลขใหม่ใช้รูปแบบ <b>PREFIX + ปี 2 หลัก + เดือน 2 หลัก + ลำดับ 3 หลัก</b> เช่น QT-2612004 — เลขรูปแบบเดิมที่ออกไปแล้วยังคงอยู่ และลำดับเดินต่อจากตัวนับเดิม</p>
           </CardContent>
         </Card>
 
