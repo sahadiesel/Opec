@@ -38,6 +38,13 @@ import {
 } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { useCollection, useFirestore, useDoc, useMemoFirebase, useUser, useFirebaseApp } from '@/firebase';
+import { useWorkersByIds } from '@/hooks/use-workers-by-ids';
+import {
+  loadWorkerDisplayNames,
+  replaceWorkerIdsWithDisplayNames,
+  workerIdsInInvoiceText,
+  workerRegistryDisplayName,
+} from '@/lib/commercial/invoice-worker-display-name';
 import { useAppUser } from '@/hooks/use-app-user';
 import { canCreate, canEdit, canView, isSystemAdmin } from '@/lib/permissions';
 import { isSimpleAccounting, isSimpleAdmin } from '@/lib/simple-tier-model';
@@ -270,6 +277,20 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
     return raw.filter((w) => !shouldOmitCommercialInvoiceGenerationWarning(w));
   }, [invoice?.generationWarnings]);
 
+  const noteWorkerIds = useMemo(
+    () => workerIdsInInvoiceText(invoice?.notes, invoice?.coveredWorkerIds),
+    [invoice?.notes, invoice?.coveredWorkerIds],
+  );
+  const noteWorkersById = useWorkersByIds(firestore, noteWorkerIds);
+  const noteWorkerNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const [id, worker] of noteWorkersById) {
+      const name = workerRegistryDisplayName(worker);
+      if (name) m.set(id, name);
+    }
+    return m;
+  }, [noteWorkersById]);
+
   useEffect(() => {
     if (!invoice) return;
     setDraftLines(prepareCommercialBillingLines((invoice.lines ?? []).map((l) => ({ ...l }))));
@@ -277,6 +298,16 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
     setLinesEditing(false);
     setNotesOnlyEditing(false);
   }, [invoice?.id, invoice?.updatedAt]);
+
+  useEffect(() => {
+    if (!invoice || noteWorkerNameById.size === 0) return;
+    setNotesDraft((prev) => {
+      const stored = invoice.notes ?? '';
+      const resolved = replaceWorkerIdsWithDisplayNames(stored, noteWorkerNameById);
+      if (prev !== stored && prev !== resolved) return prev;
+      return resolved;
+    });
+  }, [invoice?.id, invoice?.notes, noteWorkerNameById]);
 
   useEffect(() => {
     setVerifyEntryDate((d) => (d ? d : timestampToHtmlDateValue(Date.now())));
@@ -490,8 +521,17 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
     if (withStamp && !images.stamp) {
       toast({ title: 'ยังไม่มีตรายาง', description: 'พิมพ์โดยไม่มีตรายาง — ตั้งได้ที่หัวเอกสารบริษัท' });
     }
-    const invoiceForPrint =
-      invoice.status === 'DRAFT' && canAct ? { ...invoice, notes: notesDraft } : invoice;
+    const printNameById =
+      noteWorkerNameById.size > 0 || !firestore
+        ? noteWorkerNameById
+        : await loadWorkerDisplayNames(firestore, noteWorkerIds);
+    const invoiceForPrint = {
+      ...(invoice.status === 'DRAFT' && canAct ? { ...invoice, notes: notesDraft } : invoice),
+      notes: replaceWorkerIdsWithDisplayNames(
+        invoice.status === 'DRAFT' && canAct ? notesDraft : invoice.notes,
+        printNameById,
+      ),
+    };
     const body = buildCommercialInvoicePrintHtml({
       company: companyProfile ?? undefined,
       invoice: invoiceForPrint,
@@ -785,7 +825,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
   const cancelLinesEditing = () => {
     if (!invoice) return;
     setDraftLines(prepareCommercialBillingLines((invoice.lines ?? []).map((l) => ({ ...l }))));
-    setNotesDraft(invoice.notes ?? '');
+    setNotesDraft(replaceWorkerIdsWithDisplayNames(invoice.notes ?? '', noteWorkerNameById));
     setLinesEditing(false);
   };
 
@@ -1431,7 +1471,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                   variant="outline"
                   className="gap-2 bg-white"
                   onClick={() => {
-                    setNotesDraft(invoice.notes ?? '');
+                    setNotesDraft(replaceWorkerIdsWithDisplayNames(invoice.notes ?? '', noteWorkerNameById));
                     setNotesOnlyEditing(true);
                     window.setTimeout(() => {
                       notesCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2092,7 +2132,7 @@ export default function DraftInvoiceDetailPage({ params }: { params: Promise<{ i
                       variant="outline"
                       disabled={saveBusy}
                       onClick={() => {
-                        setNotesDraft(invoice.notes ?? '');
+                        setNotesDraft(replaceWorkerIdsWithDisplayNames(invoice.notes ?? '', noteWorkerNameById));
                         setNotesOnlyEditing(false);
                       }}
                     >

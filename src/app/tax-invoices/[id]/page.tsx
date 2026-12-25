@@ -27,6 +27,13 @@ import {
   Plus,
 } from 'lucide-react';
 import { useFirestore, useDoc, useMemoFirebase, useUser, useFirebaseApp, useCollection } from '@/firebase';
+import { useWorkersByIds } from '@/hooks/use-workers-by-ids';
+import {
+  loadWorkerDisplayNames,
+  replaceWorkerIdsWithDisplayNames,
+  workerIdsInInvoiceText,
+  workerRegistryDisplayName,
+} from '@/lib/commercial/invoice-worker-display-name';
 import { doc, collection, updateDoc, addDoc } from 'firebase/firestore';
 import { updateDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import {
@@ -247,6 +254,20 @@ export default function TaxInvoiceDetailPage({ params }: { params: Promise<{ id:
   );
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data: sourceCommercial } = useDoc<CommercialInvoice>(sourceCommercialRef as any);
+  const taxNoteWorkerIds = useMemo(
+    () => workerIdsInInvoiceText(invoice?.notes, sourceCommercial?.coveredWorkerIds),
+    [invoice?.notes, sourceCommercial?.coveredWorkerIds],
+  );
+  const taxNoteWorkersById = useWorkersByIds(firestore, taxNoteWorkerIds);
+  const taxNoteWorkerNameById = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const [id, worker] of taxNoteWorkersById) {
+      const name = workerRegistryDisplayName(worker);
+      if (name) m.set(id, name);
+    }
+    return m;
+  }, [taxNoteWorkersById]);
+  const taxNotesForDisplay = replaceWorkerIdsWithDisplayNames(invoice?.notes, taxNoteWorkerNameById);
 
   const billingNoteRef = useMemoFirebase(
     () => (firestore && invoice ? doc(firestore, 'billing_notes', invoice.billingNoteId) : null),
@@ -714,9 +735,16 @@ export default function TaxInvoiceDetailPage({ params }: { params: Promise<{ id:
     if (includeStamp && !stampImage) {
       toast({ title: 'ยังไม่มีตรายาง', description: 'พิมพ์โดยไม่มีตรายาง — ตั้งได้ที่หัวเอกสารบริษัท' });
     }
+    const printNameById =
+      taxNoteWorkerNameById.size > 0 || !firestore
+        ? taxNoteWorkerNameById
+        : await loadWorkerDisplayNames(firestore, taxNoteWorkerIds);
     const body = buildTaxInvoicePrintHtml({
       company: companyProfile ?? undefined,
-      invoice,
+      invoice: {
+        ...invoice,
+        notes: replaceWorkerIdsWithDisplayNames(invoice.notes, printNameById),
+      },
       billingNote: billingNote ?? undefined,
       billingLines: billingLines ?? [],
       customer: customer ?? undefined,
@@ -1312,8 +1340,8 @@ export default function TaxInvoiceDetailPage({ params }: { params: Promise<{ id:
                   <Info className="h-3 w-3" /> Term &amp; Note (เงื่อนไขและหมายเหตุ)
                 </Label>
                 <div className="rounded-md border bg-muted/20 px-3 py-2.5">
-                  {invoice.notes?.trim() ? (
-                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{invoice.notes.trim()}</p>
+                  {taxNotesForDisplay.trim() ? (
+                    <p className="text-sm whitespace-pre-wrap leading-relaxed">{taxNotesForDisplay.trim()}</p>
                   ) : (
                     <p className="text-sm italic text-muted-foreground">ยังไม่มีเงื่อนไข/หมายเหตุ</p>
                   )}
@@ -1466,7 +1494,7 @@ export default function TaxInvoiceDetailPage({ params }: { params: Promise<{ id:
                     className="w-full border-white/40 bg-white/10 text-white hover:bg-white/20 font-semibold"
                     type="button"
                     onClick={() => {
-                      setNotesDraft(invoice.notes ?? '');
+                      setNotesDraft(taxNotesForDisplay);
                       setEditNotesOpen(true);
                     }}
                   >

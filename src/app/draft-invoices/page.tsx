@@ -461,6 +461,13 @@ export default function DraftInvoicesPage() {
     return m;
   }, [allWorkers]);
 
+  const resolveInvoiceWorkerName = (workerId: string, storedName: string) => {
+    const fromRegistry = workerLabelById.get(workerId);
+    if (fromRegistry) return fromRegistry;
+    const stored = storedName.trim();
+    return stored || workerId;
+  };
+
   const contractsLookupQuery = useMemoFirebase(
     () => (firestore && isAuthorized ? collection(firestore, 'main_contracts') : null),
     [firestore, isAuthorized],
@@ -745,7 +752,14 @@ export default function DraftInvoicesPage() {
     setInvoiceWorkersLoading(true);
     void listWorkersReadyForInvoice(firestore, customerId, createYm)
       .then((rows) => {
-        if (!cancelled) setInvoiceWorkers(rows);
+        if (!cancelled) {
+          setInvoiceWorkers(
+            rows.map((row) => ({
+              ...row,
+              workerName: resolveInvoiceWorkerName(row.workerId, row.workerName),
+            })),
+          );
+        }
       })
       .catch(() => {
         if (!cancelled) setInvoiceWorkers([]);
@@ -756,7 +770,7 @@ export default function DraftInvoicesPage() {
     return () => {
       cancelled = true;
     };
-  }, [dialogOpen, createSource, firestore, customerId, createYm]);
+  }, [dialogOpen, createSource, firestore, customerId, createYm, workerLabelById]);
 
   const selectedInvoiceWorkers = useMemo(
     () => expandTripWorkerSelection(invoiceWorkers, selectedWorkerKeys),
@@ -882,16 +896,20 @@ export default function DraftInvoicesPage() {
   ) => {
     if (!firestore || !currentUser) return;
     if (!lockedCustomerId) throw new Error('เลือกลูกค้า');
+    const namedPicked = picked.map((row) => ({
+      ...row,
+      workerName: resolveInvoiceWorkerName(row.workerId, row.workerName),
+    }));
     invoiceCreateLockRef.current = true;
     try {
-      const step = await nextTripMobLocationPrompt(firestore, picked, decided, keys);
+      const step = await nextTripMobLocationPrompt(firestore, namedPicked, decided, keys);
       if (!step.done) {
         setTripMobPrompt({
           batchId: step.batchId,
           label: step.label,
           options: step.options,
           selectedKey: step.options[0]?.key ?? '',
-          workers: picked,
+          workers: namedPicked,
           keys: step.keys,
           decided,
           customerId: lockedCustomerId,
@@ -903,7 +921,7 @@ export default function DraftInvoicesPage() {
       }
       const { id, invoiceNo } = await createCommercialInvoiceForReadyWorkers(firestore, {
         customerId: lockedCustomerId,
-        workers: picked,
+        workers: namedPicked,
         issueDate: timestampToHtmlDateValue(issueDateMs),
         actor: currentUser,
         tripMobDemobByBatch: step.keys,
@@ -913,7 +931,7 @@ export default function DraftInvoicesPage() {
       });
       toast({
         title: 'สร้างใบแจ้งหนี้แล้ว',
-        description: `เลขที่ ${invoiceNo} — รวม ${picked.length} คนในใบเดียว`,
+        description: `เลขที่ ${invoiceNo} — รวม ${namedPicked.length} คนในใบเดียว`,
       });
       invoiceCreateLockRef.current = false;
       setTripMobPrompt(null);
@@ -1696,7 +1714,7 @@ export default function DraftInvoicesPage() {
                                 }}
                               />
                               <span className="flex items-baseline gap-x-1.5 text-sm">
-                                <span className="font-medium">{w.workerName}</span>
+                                <span className="font-medium">{resolveInvoiceWorkerName(w.workerId, w.workerName)}</span>
                                 <span className="text-muted-foreground">· {w.poCode}</span>
                                 <span className="text-muted-foreground">
                                   · {w.kind === 'trip' && w.tripStartYmd && w.tripEndYmd

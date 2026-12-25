@@ -29,6 +29,7 @@ import { uploadCommercialPaymentProof } from '@/lib/storage/commercial-payment-p
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { DisputeService } from '@/lib/services/dispute-service';
 import { buildCommercialInvoicePrintHtml, openStandardPrintWindow } from '@/lib/documents/standard-document-print';
+import { resolveInvoiceNotesWorkerNames } from '@/lib/commercial/invoice-worker-display-name';
 import { prepareCommercialBillingLines } from '@/lib/commercial/mob-demob-invoice-lines';
 import { stripCommercialLinePoPrefix, translateCommercialLineDescriptionToEn, translateCommercialWaveCodeToEn } from '@/lib/documents/commercial-line-description-en';
 import { presentDocumentLineUnit } from '@/lib/documents/line-unit';
@@ -130,9 +131,12 @@ export default function ClientCommercialInvoicePage({ params }: { params: Promis
 
   const handlePrintCommercial = async () => {
     if (!invoice) return;
+    const notes = firestore
+      ? await resolveInvoiceNotesWorkerNames(firestore, invoice.notes, invoice.coveredWorkerIds)
+      : invoice.notes;
     const body = buildCommercialInvoicePrintHtml({
       company: companyProfile ?? undefined,
-      invoice,
+      invoice: { ...invoice, notes },
       customer: customerRecord ?? undefined,
       customerPartyNameOverride:
         !customerRecord?.name?.trim() && currentUser

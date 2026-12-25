@@ -24,6 +24,7 @@ import { isConfirmedLatestCommercialInvoice } from '@/lib/commercial/commercial-
 import { htmlDateValueToTimestampMs, timestampToHtmlDateValue } from '@/lib/date-thai';
 import { roundMoney2 } from '@/lib/ops/purchase-payment-milestones';
 import { supplierWhtCategoryDefaultRate } from '@/lib/ops/supplier-wht-category';
+import { resolveInvoiceNotesWorkerNames } from '@/lib/commercial/invoice-worker-display-name';
 
 function newLineId(): string {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -131,7 +132,9 @@ export async function createTaxInvoiceDraftFromIssuedCommercial(
   const showWht = options?.showWithholdingOnDocument === true;
   const withholdingForDocs = showWht ? roundMoney2((com.amountBeforeTax * ratePct) / 100) : 0;
 
-  const termNotes = (com.notes ?? '').trim();
+  const termNotes = (
+    (await resolveInvoiceNotesWorkerNames(db, com.notes, com.coveredWorkerIds)) ?? ''
+  ).trim();
 
   const billingNotePayload: Omit<BillingNote, 'id'> = {
     billingNoteNo,
@@ -257,7 +260,9 @@ export async function updateLinkedInvoiceTermNotes(
     throw new Error('ใบกำกับภาษีไม่ได้ผูกกับใบเรียกเก็บนี้');
   }
 
-  const notes = notesRaw.trim();
+  const notes = (
+    (await resolveInvoiceNotesWorkerNames(db, notesRaw, commercial.coveredWorkerIds)) ?? ''
+  ).trim();
   const now = Date.now();
   const actorName = (actor.displayName || actor.email || actor.id).trim();
   const batch = writeBatch(db);

@@ -29,6 +29,7 @@ import type {
   TripBillingBatch,
   User,
   WaveMonthTimesheetReview,
+  Worker,
   WorkerMonthTimesheetClosure,
 } from '@/lib/types';
 import { MAX_COMMERCIAL_INVOICE_ATTACHMENTS } from '@/lib/storage/commercial-invoice-attachments';
@@ -47,6 +48,13 @@ import {
   parseCommercialInvoiceBaseNo,
 } from '@/lib/commercial/commercial-invoice-revision';
 import { resolveBillingMode } from '@/lib/commercial/resolve-billing-mode';
+import {
+  loadWorkerDisplayNames,
+  replaceWorkerIdsWithDisplayNames,
+  resolveInvoiceNotesWorkerNames,
+  workerIdsInInvoiceText,
+  workerRegistryDisplayName,
+} from '@/lib/commercial/invoice-worker-display-name';
 import { sellSnapshotForWorkMode } from '@/lib/commercial/position-rate-sell';
 import {
   normalizeQuotationTaxTerms,
@@ -198,8 +206,24 @@ async function writeCommercialDraftInvoiceCore(
   const taxTerms =
     params.fields.taxTerms ??
     normalizeQuotationTaxTerms(undefined, params.fields.vatPercent);
+  const resolvedNotes = await resolveInvoiceNotesWorkerNames(
+    db,
+    params.fields.notes,
+    params.fields.coveredWorkerIds,
+  );
+  const memberNameIds = workerIdsInInvoiceText(
+    (params.fields.memberWorkerNames ?? []).join(' '),
+    params.fields.coveredWorkerIds,
+  );
+  const memberNamesById =
+    memberNameIds.length > 0 ? await loadWorkerDisplayNames(db, memberNameIds) : new Map<string, string>();
+  const resolvedMemberWorkerNames = params.fields.memberWorkerNames?.map((name) =>
+    replaceWorkerIdsWithDisplayNames(name, memberNamesById),
+  );
   const payload: Omit<CommercialInvoice, 'id'> = {
     ...params.fields,
+    ...(resolvedNotes !== undefined ? { notes: resolvedNotes } : {}),
+    ...(resolvedMemberWorkerNames ? { memberWorkerNames: resolvedMemberWorkerNames } : {}),
     taxTerms,
     invoiceNo,
     status: 'DRAFT',
@@ -1019,6 +1043,35 @@ async function listFinishedTripWorkersForInvoice(
   return out;
 }
 
+/** ชื่อในรายการสร้างใบต้องเป็นชื่อคน ไม่ใช่รหัสเอกสาร เมื่อทะเบียนมีชื่อ */
+async function fillInvoiceWorkerNames(db: Firestore, rows: InvoiceReadyWorker[]): Promise<void> {
+  const missingIds = [
+    ...new Set(
+      rows
+        .filter((row) => !row.workerName.trim() || row.workerName.trim() === row.workerId)
+        .map((row) => row.workerId),
+    ),
+  ];
+  if (missingIds.length === 0) return;
+  const nameById = new Map<string, string>();
+  await Promise.all(
+    missingIds.map(async (workerId) => {
+      try {
+        const snap = await getDoc(doc(db, 'workers', workerId));
+        if (!snap.exists()) return;
+        const name = workerRegistryDisplayName(snap.data() as Worker);
+        if (name) nameById.set(workerId, name);
+      } catch {
+        /* อ่านทะเบียนไม่ได้ — คงชื่อที่มีอยู่ */
+      }
+    }),
+  );
+  for (const row of rows) {
+    const name = nameById.get(row.workerId);
+    if (name) row.workerName = name;
+  }
+}
+
 /** คนที่ demob แล้วและยังไม่มีใบแจ้งหนี้ครอบรอบนั้น */
 export async function listWorkersReadyForInvoice(
   db: Firestore,
@@ -1109,6 +1162,7 @@ export async function listWorkersReadyForInvoice(
     /* index อาจยังไม่มี — ราย monthly ยังใช้ได้ */
   }
 
+  await fillInvoiceWorkerNames(db, out);
   out.sort((a, b) => a.workerName.localeCompare(b.workerName, 'th', { sensitivity: 'base' }) || a.detail.localeCompare(b.detail));
   return out;
 }
@@ -1261,6 +1315,8 @@ export async function createCommercialInvoiceForReadyWorkers(
     }
     workers = normalized;
   }
+
+  await fillInvoiceWorkerNames(db, workers);
 
   const lines: GeneratedBillingLine[] = [];
   const warnings: string[] = [];
@@ -2038,8 +2094,16 @@ export async function tryEnsurePartialCommercialDraftForCompletedBatch(
     if (dup?.id) continue;
 
     const issueDate = timestampToHtmlDateValue(Date.now());
+    const batchNameById = await loadWorkerDisplayNames(
+      db,
+      inBatch.map((c) => c.workerId),
+    );
     const workerNames = inBatch
-      .map((c) => c.workerName || c.workerId)
+      .map((c) => {
+        const stored = (c.workerName || '').trim();
+        if (stored && stored !== c.workerId) return stored;
+        return batchNameById.get(c.workerId) || stored || c.workerId;
+      })
       .filter(Boolean)
       .join(', ');
     try {
@@ -2080,7 +2144,14 @@ export async function tryEnsurePartialCommercialDraftForCompletedBatch(
           actor,
           sourcePoMonthReviewId: reviewId,
           workerIds,
-          notes: c.workerName ? `Partial: ${c.workerName}` : undefined,
+          notes: await (async () => {
+            const stored = (c.workerName || '').trim();
+            const name =
+              stored && stored !== c.workerId
+                ? stored
+                : (await loadWorkerDisplayNames(db, [c.workerId])).get(c.workerId) || stored;
+            return name ? `Partial: ${name}` : undefined;
+          })(),
         });
         return { kind: 'created', id, invoiceNo, workerCount: 1 };
       } catch (e: unknown) {
@@ -2147,8 +2218,13 @@ export async function ensureCommercialDraftInvoiceForWorkerSet(
   }
 
   const issueDate = timestampToHtmlDateValue(Date.now());
+  const manualNameById = await loadWorkerDisplayNames(db, workerIds);
   const names = workerIds
-    .map((wid) => closures.find((c) => c.workerId === wid)?.workerName || wid)
+    .map((wid) => {
+      const stored = (closures.find((c) => c.workerId === wid)?.workerName || '').trim();
+      if (stored && stored !== wid) return stored;
+      return manualNameById.get(wid) || stored || wid;
+    })
     .join(', ');
   try {
     const { id, invoiceNo } = await createCommercialDraftInvoiceForPoMonth(db, {
@@ -3036,7 +3112,9 @@ export async function updateCommercialDraftInvoice(
     updatedByName: actor.displayName || actor.email || actor.id,
   };
   if (extra && 'notes' in extra) {
-    payload.notes = (extra.notes ?? '').trim();
+    payload.notes = (
+      (await resolveInvoiceNotesWorkerNames(db, extra.notes, cur.coveredWorkerIds)) ?? ''
+    ).trim();
   }
 
   await updateDoc(ref, sanitizeFirestorePayload(payload as Record<string, unknown>) as any);
@@ -3106,7 +3184,12 @@ export async function saveCommercialDraftInvoiceAsNewRevision(
     amountBeforeTax,
     vatAmount,
     totalAmount,
-    notes: extra && 'notes' in extra ? (extra.notes ?? '').trim() : cur.notes,
+    notes:
+      (await resolveInvoiceNotesWorkerNames(
+        db,
+        extra && 'notes' in extra ? extra.notes : cur.notes,
+        cur.coveredWorkerIds,
+      )) ?? '',
     createdAt: now,
     createdByUid: actor.id,
     createdByName: actorName,
