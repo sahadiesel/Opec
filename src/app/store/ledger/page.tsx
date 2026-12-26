@@ -410,8 +410,8 @@ export default function InventoryLedgerPage() {
         {/* Filters Card */}
         <Card className="shadow-sm border-none bg-card">
           <CardContent className="p-6">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
-              <div className="space-y-2">
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-end">
+              <div className="space-y-2 xl:w-[7.75rem] xl:shrink-0">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   ปี (Year)
                 </Label>
@@ -430,7 +430,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2 xl:w-[8.75rem] xl:shrink-0">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   เดือน (Month)
                 </Label>
@@ -448,7 +448,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2 xl:flex-1">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   ค้นหาอุปกรณ์ (Item)
                 </Label>
@@ -463,7 +463,7 @@ export default function InventoryLedgerPage() {
                 </div>
               </div>
 
-              <div className="space-y-2" ref={holderWrapRef}>
+              <div className="min-w-0 space-y-2 xl:flex-[1.7]" ref={holderWrapRef}>
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   ผู้เบิก / ผู้ถือครอง (Requester)
                 </Label>
@@ -513,24 +513,9 @@ export default function InventoryLedgerPage() {
                     </ul>
                   ) : null}
                 </div>
-                {selectedHolder ? (
-                  <p className="text-[10px] text-muted-foreground">
-                    กรองเฉพาะรายการของ <strong className="text-foreground">{selectedHolder.displayName}</strong>{' '}
-                    <button
-                      type="button"
-                      className="text-primary underline font-medium"
-                      onClick={() => {
-                        setSelectedHolder(null);
-                        setHolderSearchInput('');
-                      }}
-                    >
-                      ล้างการเลือก
-                    </button>
-                  </p>
-                ) : null}
               </div>
 
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2 xl:flex-1">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">ประเภทรายการ (Type)</Label>
                 <Select value={typeFilter} onValueChange={setTypeFilter}>
                   <SelectTrigger>
@@ -548,7 +533,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="space-y-2">
+              <div className="min-w-0 space-y-2 xl:flex-1">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">หมวดหมู่ (Category)</Label>
                 <Select value={categoryFilter} onValueChange={setCategoryFilter}>
                   <SelectTrigger>
@@ -563,7 +548,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="flex items-end">
+              <div className="flex items-end xl:shrink-0">
                 <Button
                   variant="ghost"
                   className="w-full gap-2 text-muted-foreground"
@@ -582,6 +567,21 @@ export default function InventoryLedgerPage() {
                 </Button>
               </div>
             </div>
+            {selectedHolder ? (
+              <p className="mt-3 text-[10px] text-muted-foreground">
+                กรองเฉพาะรายการของ <strong className="text-foreground">{selectedHolder.displayName}</strong>{' '}
+                <button
+                  type="button"
+                  className="text-primary underline font-medium"
+                  onClick={() => {
+                    setSelectedHolder(null);
+                    setHolderSearchInput('');
+                  }}
+                >
+                  ล้างการเลือก
+                </button>
+              </p>
+            ) : null}
           </CardContent>
         </Card>
 

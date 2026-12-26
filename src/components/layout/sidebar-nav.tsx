@@ -573,18 +573,28 @@ export function SidebarNav({
   return (
     <Sidebar variant="sidebar" collapsible="icon" panelStyle={companySidebarPanelStyle()}>
       <SidebarHeader
-        className="shrink-0 justify-center border-b-0 bg-transparent px-3 py-2 text-[#10233f] group-data-[collapsible=icon]:px-1"
+        className="opec-header-box shrink-0 justify-center border-b-0 px-3 py-2 text-[#10233f] group-data-[collapsible=icon]:px-1"
         style={{ height: COMPANY_NAV_BAR_HEIGHT }}
       >
-        <div className="flex items-center gap-2.5 font-bold">
+        <video
+          className="opec-header-video"
+          src="/videos/SeaWave.mp4"
+          autoPlay
+          muted
+          loop
+          playsInline
+          aria-hidden
+        />
+        <div className="opec-header-content flex items-center gap-2.5 font-bold">
           <CompanyLogoMark
             fallbackSrc="/company/logo-compass.jpg"
             className="h-[76px] w-[76px] shrink-0 object-contain group-data-[collapsible=icon]:h-8 group-data-[collapsible=icon]:w-8"
           />
           <div className="flex min-w-0 flex-col leading-none group-data-[collapsible=icon]:hidden">
             <span className="text-[28px] font-black tracking-tight text-[#10233f]">OPEC</span>
-            <span className="mt-1 text-[10px] font-semibold tracking-wide text-[#5a6b80]">Platform Version 15.2.008</span>
-            <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#5a6b80]">Copyright 11.2026 By Joe</span>
+            <span className="mt-1 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Platform version 15.2.009</span>
+            <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Copyright 02.2026 By Joe</span>
+            <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Update 26.12.2026</span>
           </div>
           {isMobile ? (
             <button
