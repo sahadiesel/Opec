@@ -52,9 +52,12 @@ import { openStandardPrintWindow } from '@/lib/documents/standard-document-print
 import {
   buildInventoryLedgerPrintHtml,
   describeLedgerPrintFilters,
+  LEDGER_MONTH_FILTER_ALL,
+  LEDGER_MONTH_FILTER_OPTIONS,
+  LEDGER_YEAR_FILTER_ALL,
   ledgerBangkokYyyyMmNow,
-  ledgerMonthSelectOptions,
-  storeTransactionInLedgerMonth,
+  ledgerTransactionYearMonth,
+  storeTransactionMatchesLedgerYearMonth,
   type LedgerPrintContext,
 } from '@/lib/store/inventory-ledger-print';
 import { formatYmdLocalThaiBE, formatTimeThaiBE } from '@/lib/date-thai';
@@ -83,11 +86,10 @@ export default function InventoryLedgerPage() {
 
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
-  const [monthFilter, setMonthFilter] = useState(() => ledgerBangkokYyyyMmNow());
+  const [yearFilter, setYearFilter] = useState(LEDGER_YEAR_FILTER_ALL);
+  const [monthFilter, setMonthFilter] = useState(LEDGER_MONTH_FILTER_ALL);
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
-
-  const monthOptions = useMemo(() => ledgerMonthSelectOptions(36), []);
 
   useEffect(() => {
     const onDocMouseDown = (e: MouseEvent) => {
@@ -166,7 +168,7 @@ export default function InventoryLedgerPage() {
     const holderQ = normalizeLedgerSearch(holderSearchInput);
 
     return transactions.filter((tx) => {
-      if (!storeTransactionInLedgerMonth(tx, monthFilter)) return false;
+      if (!storeTransactionMatchesLedgerYearMonth(tx, yearFilter, monthFilter)) return false;
 
       const item = items?.find((i) => i.id === tx.itemId);
       const matchesItem =
@@ -200,6 +202,7 @@ export default function InventoryLedgerPage() {
     selectedHolder,
     typeFilter,
     categoryFilter,
+    yearFilter,
     monthFilter,
     requesterDisplayLabel,
   ]);
@@ -209,15 +212,25 @@ export default function InventoryLedgerPage() {
     return Array.from(new Set(items.map(i => i.category))).sort();
   }, [items]);
 
+  const yearOptionsCe = useMemo(() => {
+    const years = new Set<number>([Number(ledgerBangkokYyyyMmNow().slice(0, 4))]);
+    for (const tx of transactions || []) {
+      const year = Number(ledgerTransactionYearMonth(tx).slice(0, 4));
+      if (Number.isFinite(year) && year >= 2000 && year <= 2100) years.add(year);
+    }
+    return Array.from(years).sort((a, b) => b - a);
+  }, [transactions]);
+
   const printFilterSummary = useMemo(
     () => ({
-      monthYyyyMm: monthFilter,
+      yearFilter,
+      monthFilter,
       itemSearch: itemSearchTerm,
       holderLabel: selectedHolder?.displayName ?? holderSearchInput,
       typeFilter,
       categoryFilter,
     }),
-    [monthFilter, itemSearchTerm, selectedHolder, holderSearchInput, typeFilter, categoryFilter],
+    [yearFilter, monthFilter, itemSearchTerm, selectedHolder, holderSearchInput, typeFilter, categoryFilter],
   );
 
   const printContext: LedgerPrintContext = useMemo(
@@ -227,14 +240,15 @@ export default function InventoryLedgerPage() {
 
   const hasActiveFilters = useMemo(() => {
     return (
-      monthFilter !== ledgerBangkokYyyyMmNow() ||
+      yearFilter !== LEDGER_YEAR_FILTER_ALL ||
+      monthFilter !== LEDGER_MONTH_FILTER_ALL ||
       itemSearchTerm.trim() !== '' ||
       holderSearchInput.trim() !== '' ||
       selectedHolder !== null ||
       typeFilter !== 'ALL' ||
       categoryFilter !== 'ALL'
     );
-  }, [monthFilter, itemSearchTerm, holderSearchInput, selectedHolder, typeFilter, categoryFilter]);
+  }, [yearFilter, monthFilter, itemSearchTerm, holderSearchInput, selectedHolder, typeFilter, categoryFilter]);
 
   const runLedgerPrint = useCallback(
     async (scope: 'filtered' | 'all') => {
@@ -396,8 +410,27 @@ export default function InventoryLedgerPage() {
         {/* Filters Card */}
         <Card className="shadow-sm border-none bg-card">
           <CardContent className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <div className="space-y-2 md:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-4">
+              <div className="space-y-2">
+                <Label className="text-xs font-bold uppercase text-muted-foreground">
+                  ปี (Year)
+                </Label>
+                <Select value={yearFilter} onValueChange={setYearFilter}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={LEDGER_YEAR_FILTER_ALL}>ทุกปี</SelectItem>
+                    {yearOptionsCe.map((yearCe) => (
+                      <SelectItem key={yearCe} value={String(yearCe)}>
+                        พ.ศ. {yearCe + 543}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   เดือน (Month)
                 </Label>
@@ -406,7 +439,7 @@ export default function InventoryLedgerPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {monthOptions.map((opt) => (
+                    {LEDGER_MONTH_FILTER_OPTIONS.map((opt) => (
                       <SelectItem key={opt.value} value={opt.value}>
                         {opt.label}
                       </SelectItem>
@@ -415,7 +448,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="space-y-2 md:col-span-2">
+              <div className="space-y-2">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   ค้นหาอุปกรณ์ (Item)
                 </Label>
@@ -430,7 +463,7 @@ export default function InventoryLedgerPage() {
                 </div>
               </div>
 
-              <div className="space-y-2 md:col-span-2" ref={holderWrapRef}>
+              <div className="space-y-2" ref={holderWrapRef}>
                 <Label className="text-xs font-bold uppercase text-muted-foreground">
                   ผู้เบิก / ผู้ถือครอง (Requester)
                 </Label>
@@ -497,7 +530,7 @@ export default function InventoryLedgerPage() {
                 ) : null}
               </div>
 
-              <div className="space-y-2 md:col-span-2">
+              <div className="space-y-2">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">ประเภทรายการ (Type)</Label>
                 <Select value={typeFilter} onValueChange={setTypeFilter}>
                   <SelectTrigger>
@@ -515,7 +548,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="space-y-2 md:col-span-2">
+              <div className="space-y-2">
                 <Label className="text-xs font-bold uppercase text-muted-foreground">หมวดหมู่ (Category)</Label>
                 <Select value={categoryFilter} onValueChange={setCategoryFilter}>
                   <SelectTrigger>
@@ -530,7 +563,7 @@ export default function InventoryLedgerPage() {
                 </Select>
               </div>
 
-              <div className="flex items-end md:col-span-2">
+              <div className="flex items-end">
                 <Button
                   variant="ghost"
                   className="w-full gap-2 text-muted-foreground"
@@ -541,7 +574,8 @@ export default function InventoryLedgerPage() {
                     setHolderSuggestOpen(false);
                     setTypeFilter('ALL');
                     setCategoryFilter('ALL');
-                    setMonthFilter(ledgerBangkokYyyyMmNow());
+                    setYearFilter(LEDGER_YEAR_FILTER_ALL);
+                    setMonthFilter(LEDGER_MONTH_FILTER_ALL);
                   }}
                 >
                   <Filter className="h-4 w-4" /> ล้างตัวกรอง (Clear)
@@ -557,16 +591,16 @@ export default function InventoryLedgerPage() {
             {isTxLoading ? (
               <div className="py-20 text-center text-muted-foreground italic animate-pulse">กำลังโหลดข้อมูลประวัติ...</div>
             ) : (
-              <Table className="table-fixed w-full">
+              <Table className="table-fixed w-full [&_th]:h-9 [&_th]:py-2 [&_td]:py-2.5">
                 <TableHeader className="bg-muted/50">
                   <TableRow>
-                    <TableHead className="font-bold py-4 pl-6 w-[132px]">วันที่ / เวลา</TableHead>
-                    <TableHead className="font-bold w-[88px]">ประเภท</TableHead>
-                    <TableHead className="font-bold w-[168px]">รหัส & ชื่ออุปกรณ์</TableHead>
-                    <TableHead className="font-bold text-center w-[72px]">จำนวน</TableHead>
-                    <TableHead className="font-bold w-[96px]">อ้างอิง (Ref)</TableHead>
-                    <TableHead className="font-bold w-[38%] min-w-[300px]">ผู้เบิก / รายละเอียด</TableHead>
-                    <TableHead className="text-right pr-6 w-[96px]">ผู้บันทึก</TableHead>
+                    <TableHead className="font-bold pl-6 w-[11%]">วันที่ / เวลา</TableHead>
+                    <TableHead className="font-bold w-[8%]">ประเภท</TableHead>
+                    <TableHead className="font-bold w-[24%]">รหัส & ชื่ออุปกรณ์</TableHead>
+                    <TableHead className="font-bold text-center w-[7%]">จำนวน</TableHead>
+                    <TableHead className="font-bold w-[11%]">อ้างอิง (Ref)</TableHead>
+                    <TableHead className="font-bold w-[24%]">ผู้เบิก / รายละเอียด</TableHead>
+                    <TableHead className="text-right pr-6 w-[15%]">ผู้บันทึก</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -583,7 +617,7 @@ export default function InventoryLedgerPage() {
 
                     return (
                       <TableRow key={tx.id} className="hover:bg-muted/20 transition-colors group">
-                        <TableCell className="pl-6 py-4">
+                        <TableCell className="pl-6">
                           <div className="flex flex-col text-[10px]">
                             <span className="font-bold text-primary flex items-center gap-1">
                               <Calendar className="h-2.5 w-2.5" /> {formatYmdLocalThaiBE(tx.transactionDate, tx.transactionDate || '—')}
@@ -596,7 +630,7 @@ export default function InventoryLedgerPage() {
                         <TableCell>
                           {getTransactionBadge(tx.transactionType)}
                         </TableCell>
-                        <TableCell className="max-w-[168px]">
+                        <TableCell className="min-w-0">
                           <div className="flex flex-col min-w-0">
                             <span className="font-black text-sm text-primary flex items-center gap-1 min-w-0">
                               <Package className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -607,7 +641,7 @@ export default function InventoryLedgerPage() {
                             <span className="text-[10px] font-mono text-muted-foreground truncate">{item?.itemCode || 'N/A'}</span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-center font-black text-lg">
+                        <TableCell className="text-center font-black text-base leading-none">
                           <span className={tx.transactionType === 'ISSUE' || tx.transactionType === 'WRITEOFF' ? 'text-red-600' : 'text-green-700'}>
                             {tx.transactionType === 'ISSUE' || tx.transactionType === 'WRITEOFF' ? '-' : '+'}{tx.quantity}
                           </span>
@@ -616,11 +650,21 @@ export default function InventoryLedgerPage() {
                         <TableCell>
                           <div className="flex flex-col text-[10px]">
                             <span className="font-bold text-muted-foreground uppercase">{tx.referenceType || 'Direct'}</span>
-                            <span className="font-mono text-primary font-bold">{tx.referenceId?.substring(0, 12) || '-'}</span>
+                            {tx.referenceType === 'RECEIPT' && tx.referenceId ? (
+                              <Link href={`/store/receipts/${tx.referenceId}`} className="font-mono text-primary font-bold underline">
+                                เปิดใบรับของ
+                              </Link>
+                            ) : tx.referenceType === 'WRITEOFF' && tx.referenceId ? (
+                              <Link href={`/store/writeoff/${tx.referenceId}`} className="font-mono text-primary font-bold underline">
+                                เปิดใบตัดของ
+                              </Link>
+                            ) : (
+                              <span className="font-mono text-primary font-bold">{tx.referenceId?.substring(0, 12) || '-'}</span>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell className="min-w-0 align-top">
-                          <div className="flex flex-col gap-0.5 min-w-0">
+                          <div className="flex flex-col gap-0 min-w-0 leading-tight">
                             {requesterName ? (
                               <span className="font-bold text-sm text-primary flex items-center gap-1.5 min-w-0">
                                 {(tx.officeStaffId || '').trim() ? (
@@ -660,7 +704,9 @@ export default function InventoryLedgerPage() {
                         </TableCell>
                         <TableCell className="text-right pr-6">
                           <div className="flex flex-col items-end">
-                            <span className="text-[10px] font-bold text-primary">{tx.createdBy}</span>
+                            <span className="whitespace-nowrap text-[10px] font-bold text-primary" title={tx.createdBy}>
+                              {tx.createdBy}
+                            </span>
                             <span className="text-[9px] text-muted-foreground uppercase tracking-widest">Inventory Staff</span>
                           </div>
                         </TableCell>

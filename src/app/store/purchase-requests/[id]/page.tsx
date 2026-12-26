@@ -62,6 +62,7 @@ import {
   type SupplierWithholdingCategory,
 } from '@/lib/ops/supplier-wht-category';
 import { computePurchaseTotalsFromLines, sumLineAmounts } from '@/lib/purchase/pr-totals';
+import { PurchaseRequestTotalsSummary } from '@/components/store/purchase-request-totals-summary';
 import { replacePurchaseRequestLines } from '@/lib/purchase/pr-lines-repo';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
 import { htmlDateValueToTimestampMs, timestampToHtmlDateValue } from '@/lib/date-thai';
@@ -689,6 +690,18 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
 
   const displayLines = formEditable ? lines : readonlyLines;
   const displayMode = formEditable ? lineEntryMode : pr.lineEntryMode || 'SERVICE';
+  const displayTotals = formEditable
+    ? totals
+    : readonlyLines.length > 0
+      ? computePurchaseTotalsFromLines(
+          sumLineAmounts(readonlyLines.map((l) => ({ amount: l.amount }))),
+          pr.vatTreatment,
+        )
+      : {
+          amountBeforeTax: pr.amountBeforeTax ?? 0,
+          vatAmount: pr.vatAmount ?? 0,
+          totalAmount: pr.totalAmount ?? pr.estimatedAmount ?? 0,
+        };
   const displayStatus: PurchaseRequestStatus =
     pr.status === 'APPROVED' && pr.linkedPurchaseId ? 'PO_ISSUED' : pr.status;
 
@@ -994,26 +1007,11 @@ export default function PurchaseRequestDetailPage({ params }: { params: Promise<
                   disabled={!formEditable}
                 />
               </div>
-              <div className="flex flex-wrap justify-end gap-6 rounded-lg bg-muted/30 p-4 text-sm">
-                <div className="text-right">
-                  <div className="text-muted-foreground">ภาษี 7%</div>
-                  <div className="font-mono font-semibold">
-                    ฿{(formEditable ? totals.vatAmount : pr.vatAmount ?? 0).toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-                    })}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-muted-foreground">ยอดสุทธิ</div>
-                  <div className="font-mono font-bold text-lg text-primary">
-                    ฿{(formEditable ? totals.totalAmount : pr.totalAmount ?? pr.estimatedAmount ?? 0).toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-                    })}
-                  </div>
-                </div>
-              </div>
+              <PurchaseRequestTotalsSummary
+                amountBeforeTax={displayTotals.amountBeforeTax}
+                vatAmount={displayTotals.vatAmount}
+                totalAmount={displayTotals.totalAmount}
+              />
             </div>
 
             {formEditable ? (

@@ -12,12 +12,39 @@ export type LedgerPrintContext = {
 };
 
 export type LedgerPrintFilterSummary = {
-  monthYyyyMm: string;
+  yearFilter: string;
+  monthFilter: string;
   itemSearch: string;
   holderLabel: string;
   typeFilter: string;
   categoryFilter: string;
 };
+
+export const LEDGER_YEAR_FILTER_ALL = 'ALL';
+export const LEDGER_MONTH_FILTER_ALL = 'ALL';
+
+const LEDGER_TH_MONTH_FULL = [
+  'มกราคม',
+  'กุมภาพันธ์',
+  'มีนาคม',
+  'เมษายน',
+  'พฤษภาคม',
+  'มิถุนายน',
+  'กรกฎาคม',
+  'สิงหาคม',
+  'กันยายน',
+  'ตุลาคม',
+  'พฤศจิกายน',
+  'ธันวาคม',
+] as const;
+
+export const LEDGER_MONTH_FILTER_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: LEDGER_MONTH_FILTER_ALL, label: 'ทุกเดือน' },
+  ...LEDGER_TH_MONTH_FULL.map((label, i) => ({
+    value: String(i + 1).padStart(2, '0'),
+    label,
+  })),
+];
 
 const TYPE_LABELS: Record<string, string> = {
   RECEIVE: 'รับเข้า (RECEIVE)',
@@ -99,21 +126,51 @@ export function ledgerMonthSelectOptions(countBack = 36): { value: string; label
   return out;
 }
 
-export function storeTransactionInLedgerMonth(tx: StoreTransaction, yyyyMm: string): boolean {
+export function ledgerTransactionYearMonth(tx: StoreTransaction): string {
   const ymd = (tx.transactionDate || '').slice(0, 10);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
-    return ymd.slice(0, 7) === yyyyMm;
-  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return ymd.slice(0, 7);
   if (tx.createdAt) {
-    const bangkokYmd = new Date(tx.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
-    return bangkokYmd.slice(0, 7) === yyyyMm;
+    return new Date(tx.createdAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }).slice(0, 7);
   }
-  return false;
+  return '';
+}
+
+export function storeTransactionInLedgerMonth(tx: StoreTransaction, yyyyMm: string): boolean {
+  return ledgerTransactionYearMonth(tx) === yyyyMm;
+}
+
+export function storeTransactionMatchesLedgerYearMonth(
+  tx: StoreTransaction,
+  yearFilter: string,
+  monthFilter: string,
+): boolean {
+  if (yearFilter === LEDGER_YEAR_FILTER_ALL && monthFilter === LEDGER_MONTH_FILTER_ALL) return true;
+  const ym = ledgerTransactionYearMonth(tx);
+  if (!/^\d{4}-\d{2}$/.test(ym)) return false;
+  const year = ym.slice(0, 4);
+  const month = ym.slice(5, 7);
+  if (yearFilter !== LEDGER_YEAR_FILTER_ALL && year !== yearFilter) return false;
+  if (monthFilter !== LEDGER_MONTH_FILTER_ALL && month !== monthFilter) return false;
+  return true;
+}
+
+export function describeLedgerYearFilter(yearFilter: string): string {
+  if (yearFilter === LEDGER_YEAR_FILTER_ALL) return 'ทุกปี';
+  const yearCe = Number(yearFilter);
+  if (!Number.isFinite(yearCe)) return yearFilter;
+  return `พ.ศ. ${yearCe + 543}`;
+}
+
+export function describeLedgerMonthFilter(monthFilter: string): string {
+  if (monthFilter === LEDGER_MONTH_FILTER_ALL) return 'ทุกเดือน';
+  const idx = Number(monthFilter) - 1;
+  return LEDGER_TH_MONTH_FULL[idx] || monthFilter;
 }
 
 export function describeLedgerPrintFilters(f: LedgerPrintFilterSummary): string[] {
   const lines: string[] = [];
-  lines.push(`เดือน: ${formatLedgerMonthLabel(f.monthYyyyMm)}`);
+  lines.push(`ปี: ${describeLedgerYearFilter(f.yearFilter)}`);
+  lines.push(`เดือน: ${describeLedgerMonthFilter(f.monthFilter)}`);
   if (f.itemSearch.trim()) lines.push(`อุปกรณ์: "${f.itemSearch.trim()}"`);
   if (f.holderLabel.trim()) lines.push(`ผู้เบิก/ผู้ถือครอง: ${f.holderLabel.trim()}`);
   if (f.typeFilter !== 'ALL') {

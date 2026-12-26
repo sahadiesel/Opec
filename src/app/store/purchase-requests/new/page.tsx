@@ -46,6 +46,7 @@ import {
 } from '@/components/store/purchase-request-wht-card';
 import type { SupplierWithholdingCategory } from '@/lib/ops/supplier-wht-category';
 import { computePurchaseTotalsFromLines, sumLineAmounts } from '@/lib/purchase/pr-totals';
+import { PurchaseRequestTotalsSummary } from '@/components/store/purchase-request-totals-summary';
 import { roundMoney2 } from '@/lib/ops/purchase-payment-milestones';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
 import { htmlDateValueToTimestampMs, timestampToHtmlDateValue } from '@/lib/date-thai';
@@ -370,22 +371,11 @@ export default function NewPurchaseRequestPage() {
               readOnly={false}
             />
 
-            <div className="flex flex-wrap justify-end gap-6 rounded-lg bg-muted/30 p-4 text-sm">
-              <div className="text-right">
-                <div className="text-muted-foreground">รวมบรรทัด (ฐานตามโหมด)</div>
-                <div className="font-mono font-semibold text-lg">฿{lineSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              </div>
-              <div className="text-right">
-                <div className="text-muted-foreground">ภาษี 7%</div>
-                <div className="font-mono font-semibold text-lg">฿{totals.vatAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-              </div>
-              <div className="text-right">
-                <div className="text-muted-foreground">ยอดสุทธิ</div>
-                <div className="font-mono font-bold text-xl text-primary">
-                  ฿{totals.totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </div>
-              </div>
-            </div>
+            <PurchaseRequestTotalsSummary
+              amountBeforeTax={totals.amountBeforeTax}
+              vatAmount={totals.vatAmount}
+              totalAmount={totals.totalAmount}
+            />
 
             <PurchaseRequestInstallmentEditor
               credit={purchasePaymentType === 'CREDIT'}

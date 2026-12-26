@@ -30,6 +30,7 @@ import {
   ShieldAlert,
   Loader2,
   Printer,
+  PackageCheck,
 } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
 import { useAppUser } from '@/hooks/use-app-user';
@@ -53,7 +54,15 @@ import Link from 'next/link';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
+import { useRouter } from 'next/navigation';
 import { openStandardPrintWindow } from '@/lib/documents/standard-document-print';
 import {
   buildStoreDashboardListPrintHtml,
@@ -68,7 +77,18 @@ import {
 
 const CUSTODY_PAGE_SIZE = 10;
 
+type CustodyHolderRow = {
+  key: string;
+  itemId: string;
+  displayLabel: string;
+  qty: number;
+  holderLabel: string;
+  holderId: string;
+  isOffice: boolean;
+};
+
 export default function StoreDashboardPage() {
+  const router = useRouter();
   const { currentUser, isLoading: userLoading } = useAppUser();
   const { user: firebaseUser, isUserLoading } = useUser();
   const firestore = useFirestore();
@@ -79,6 +99,12 @@ export default function StoreDashboardPage() {
   const [demandRows, setDemandRows] = useState<StoreDemandRequirementRow[]>([]);
   const [printBusy, setPrintBusy] = useState(false);
   const [recentKindFilter, setRecentKindFilter] = useState<'ALL' | 'EQUIPMENT' | 'PPE'>('ALL');
+  const [returnAssignmentPick, setReturnAssignmentPick] = useState<{
+    workerId: string;
+    itemId: string;
+    itemLabel: string;
+    options: { assignmentId: string; label: string; qty: number }[];
+  } | null>(null);
 
   const canAccess = useMemo(() => canAccessDomain(currentUser, 'store'), [currentUser]);
   const isOpsOrHR = useMemo(
@@ -191,9 +217,7 @@ export default function StoreDashboardPage() {
       }
     }
 
-    type Row = { key: string; itemId: string; displayLabel: string; qty: number; holderLabel: string };
-
-    const expanded: Row[] = Array.from(map.entries()).map(([key, v]) => {
+    const expanded: CustodyHolderRow[] = Array.from(map.entries()).map(([key, v]) => {
       const itemMeta = items.find((i) => i.id === v.itemId);
       const displayLabel = itemMeta
         ? formatStoreItemLabel(itemMeta)
@@ -202,7 +226,15 @@ export default function StoreDashboardPage() {
       const holderLabel = v.isOffice
         ? `พนักงานออฟฟิศ: ${officeStaff?.find((o) => o.id === v.holderId)?.fullName || v.holderId}`
         : `ลูกจ้างหน้างาน: ${wk ? `${wk.firstName} ${wk.lastName}` : v.holderId}`;
-      return { key, itemId: v.itemId, displayLabel, qty: v.qty, holderLabel };
+      return {
+        key,
+        itemId: v.itemId,
+        displayLabel,
+        qty: v.qty,
+        holderLabel,
+        holderId: v.holderId,
+        isOffice: v.isOffice,
+      };
     });
 
     /** แยกแถวตาม SKU (itemId) — ไม่รวมชื่อหลักซ้ำที่ไซส์ต่างกัน */
@@ -223,6 +255,64 @@ export default function StoreDashboardPage() {
     const start = (custodyPage - 1) * CUSTODY_PAGE_SIZE;
     return custodyByHolder.slice(start, start + CUSTODY_PAGE_SIZE);
   }, [custodyByHolder, custodyPage]);
+
+  const fieldOutstandingAssignmentsForItem = useCallback(
+    (workerId: string, itemId: string) => {
+      const balances: Record<string, number> = {};
+      for (const tx of transactions || []) {
+        if (tx.itemId !== itemId) continue;
+        if ((tx.workerId || '').trim() !== workerId) continue;
+        const assignmentId = (tx.assignmentId || '').trim();
+        if (!assignmentId) continue;
+        const delta = netCustodyQuantityDeltaForItem(tx, (id) => items?.find((i) => i.id === id));
+        if (!delta) continue;
+        balances[assignmentId] = (balances[assignmentId] || 0) + delta;
+      }
+      return Object.entries(balances)
+        .filter(([, qty]) => qty > 0)
+        .map(([assignmentId, qty]) => {
+          const asgn = mobilizations?.find((m) => m.id === assignmentId);
+          const label = asgn
+            ? `${asgn.projectName || 'งาน'} · ${asgn.assignmentNo || assignmentId.slice(0, 6)} (${asgn.deploymentStatus})`
+            : assignmentId;
+          return { assignmentId, label, qty };
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, 'th'));
+    },
+    [transactions, items, mobilizations],
+  );
+
+  const openReturnFromCustodyRow = useCallback(
+    (row: CustodyHolderRow) => {
+      const itemQuery = `itemId=${encodeURIComponent(row.itemId)}`;
+      if (row.isOffice) {
+        router.push(
+          `/store/return?mode=office&officeStaffId=${encodeURIComponent(row.holderId)}&${itemQuery}`,
+        );
+        return;
+      }
+      const options = fieldOutstandingAssignmentsForItem(row.holderId, row.itemId);
+      if (options.length === 1) {
+        router.push(
+          `/store/return?mode=field&workerId=${encodeURIComponent(row.holderId)}&assignmentId=${encodeURIComponent(options[0].assignmentId)}&${itemQuery}`,
+        );
+        return;
+      }
+      if (options.length > 1) {
+        setReturnAssignmentPick({
+          workerId: row.holderId,
+          itemId: row.itemId,
+          itemLabel: row.displayLabel,
+          options,
+        });
+        return;
+      }
+      router.push(
+        `/store/return?mode=field&workerId=${encodeURIComponent(row.holderId)}&${itemQuery}`,
+      );
+    },
+    [fieldOutstandingAssignmentsForItem, router],
+  );
 
   type PendingReturnRow =
     | {
@@ -504,6 +594,13 @@ export default function StoreDashboardPage() {
             color="bg-green-600" 
           />
           <QuickActionCard 
+            title="รายการรับสินค้าเข้า" 
+            sub="Goods Receipts" 
+            href="/store/receipts" 
+            icon={PackagePlus} 
+            color="bg-emerald-700" 
+          />
+          <QuickActionCard 
             title="ตัดของออก" 
             sub="Write-off Stock" 
             href="/store/writeoff" 
@@ -571,7 +668,7 @@ export default function StoreDashboardPage() {
               <Package className="h-5 w-5" /> อุปกรณ์ที่เบิกออกไป — คงอยู่กับผู้ถือครอง (Custody)
             </CardTitle>
             <CardDescription>
-              สรุปจากประวัติ ISSUE/RETURN: เห็นชัดว่ารายการใดคงเหลืออยู่กับลูกจ้างหน้างานหรือพนักงานออฟฟิศ
+              สรุปจากประวัติ ISSUE/RETURN: เห็นชัดว่ารายการใดคงเหลืออยู่กับลูกจ้างหน้างานหรือพนักงานออฟฟิศ กดรับคืนจากคอลัมน์จัดการได้ทันที
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -584,7 +681,8 @@ export default function StoreDashboardPage() {
                     <TableRow>
                       <TableHead className="font-bold pl-6">อุปกรณ์</TableHead>
                       <TableHead className="font-bold">ผู้ถือครอง</TableHead>
-                      <TableHead className="text-right font-bold pr-6">จำนวนคงค้าง</TableHead>
+                      <TableHead className="text-center font-bold">จำนวนคงค้าง</TableHead>
+                      <TableHead className="text-right font-bold pr-6">จัดการ</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -599,7 +697,17 @@ export default function StoreDashboardPage() {
                           ) : null}
                         </TableCell>
                         <TableCell className="text-sm">{row.holderLabel}</TableCell>
-                        <TableCell className="text-right pr-6 font-bold">{row.qty}</TableCell>
+                        <TableCell className="text-center font-bold">{row.qty}</TableCell>
+                        <TableCell className="text-right pr-6">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1 border-primary text-primary hover:bg-primary hover:text-white"
+                            onClick={() => openReturnFromCustodyRow(row)}
+                          >
+                            <PackageCheck className="h-3.5 w-3.5" /> รับคืน
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1037,6 +1145,39 @@ export default function StoreDashboardPage() {
           </TabsContent>
         </Tabs>
       </div>
+
+      <Dialog open={Boolean(returnAssignmentPick)} onOpenChange={(open) => { if (!open) setReturnAssignmentPick(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>เลือกงานเพื่อรับคืน</DialogTitle>
+            <DialogDescription>
+              {returnAssignmentPick
+                ? `${returnAssignmentPick.itemLabel} ค้างอยู่หลายงานของลูกจ้างรายนี้ — เลือกงานให้ตรงกับชุดข้อมูลในเมนูรับคืน`
+                : 'เลือกงานที่ต้องการรับคืน'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            {(returnAssignmentPick?.options || []).map((opt) => (
+              <Button
+                key={opt.assignmentId}
+                type="button"
+                variant="outline"
+                className="h-auto w-full justify-between gap-3 py-3 text-left"
+                onClick={() => {
+                  if (!returnAssignmentPick) return;
+                  router.push(
+                    `/store/return?mode=field&workerId=${encodeURIComponent(returnAssignmentPick.workerId)}&assignmentId=${encodeURIComponent(opt.assignmentId)}&itemId=${encodeURIComponent(returnAssignmentPick.itemId)}`,
+                  );
+                  setReturnAssignmentPick(null);
+                }}
+              >
+                <span className="min-w-0 flex-1 text-sm font-semibold">{opt.label}</span>
+                <span className="shrink-0 text-xs font-bold text-muted-foreground">ค้าง {opt.qty}</span>
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   );
 }

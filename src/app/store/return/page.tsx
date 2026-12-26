@@ -82,11 +82,24 @@ export default function StoreReturnPage() {
   const [notes, setNotes] = useState('');
   const [returnList, setReturnList] = useState<ReturnLineItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [prefillItemId, setPrefillItemId] = useState('');
+  const [prefillPinned, setPrefillPinned] = useState(true);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const m = new URLSearchParams(window.location.search).get('mode');
-    if (m === 'office') setReturnMode('office');
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('mode');
+    setPrefillItemId((params.get('itemId') || '').trim());
+    if (mode === 'office') {
+      setReturnMode('office');
+      const officeStaffId = (params.get('officeStaffId') || '').trim();
+      if (officeStaffId) setSelectedOfficeStaffId(officeStaffId);
+      return;
+    }
+    const workerId = (params.get('workerId') || '').trim();
+    const assignmentId = (params.get('assignmentId') || '').trim();
+    if (workerId) setSelectedWorkerId(workerId);
+    if (assignmentId) setSelectedAsgnId(assignmentId);
   }, []);
 
   const onReturnModeChange = (v: string) => {
@@ -95,6 +108,7 @@ export default function StoreReturnPage() {
     setSelectedWorkerId('');
     setSelectedAsgnId('');
     setSelectedOfficeStaffId('');
+    setPrefillPinned(false);
     setReturnList([]);
   };
 
@@ -134,12 +148,25 @@ export default function StoreReturnPage() {
     () =>
       filterActiveOfficeStaffForSelection(officeStaffList)
         .slice()
-        .sort((a, b) => (a.fullName || '').localeCompare(b.fullName || '', 'th'))
-        .map((s) => ({
-          id: s.id,
-          label: s.fullName || s.id,
-          searchText: [s.fullName, s.staffCode, s.department, s.id].filter(Boolean).join(' '),
-        })),
+        .sort((a, b) => {
+          const codeA = (a.staffCode || '').trim();
+          const codeB = (b.staffCode || '').trim();
+          if (!codeA && !codeB) return (a.fullName || '').localeCompare(b.fullName || '', 'th');
+          if (!codeA) return 1;
+          if (!codeB) return -1;
+          const byCode = codeA.localeCompare(codeB, 'en', { numeric: true, sensitivity: 'base' });
+          if (byCode !== 0) return byCode;
+          return (a.fullName || '').localeCompare(b.fullName || '', 'th');
+        })
+        .map((s) => {
+          const name = (s.fullName || '').trim() || s.id;
+          const code = (s.staffCode || '').trim();
+          return {
+            id: s.id,
+            label: code ? `${name} (${code})` : name,
+            searchText: [name, code, s.department, s.id].filter(Boolean).join(' '),
+          };
+        }),
     [officeStaffList],
   );
 
@@ -204,10 +231,31 @@ export default function StoreReturnPage() {
       });
   }, [transactions, allStoreItems]);
 
-  const handleAddToReturn = (item: (typeof outstandingItems)[number]) => {
-    if (returnList.some((r) => r.itemId === item.itemId)) return;
-    setReturnList([
+  const activeReturnList = useMemo(() => {
+    if (!prefillPinned || !prefillItemId) return returnList;
+    if (returnList.some((row) => row.itemId === prefillItemId)) return returnList;
+    const item = outstandingItems.find((row) => row.itemId === prefillItemId);
+    if (!item) return returnList;
+    return [
+      {
+        ...item,
+        quantity: item.issuedQty,
+        condition: 'GOOD' as const,
+        remarks: '',
+      },
       ...returnList,
+    ];
+  }, [prefillPinned, prefillItemId, returnList, outstandingItems]);
+
+  const commitReturnList = (next: ReturnLineItem[]) => {
+    setPrefillPinned(false);
+    setReturnList(next);
+  };
+
+  const handleAddToReturn = (item: (typeof outstandingItems)[number]) => {
+    if (activeReturnList.some((r) => r.itemId === item.itemId)) return;
+    commitReturnList([
+      ...activeReturnList,
       {
         ...item,
         quantity: item.issuedQty,
@@ -218,11 +266,11 @@ export default function StoreReturnPage() {
   };
 
   const updateReturnLine = (idx: number, patch: Partial<ReturnLineItem>) => {
-    setReturnList((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+    commitReturnList(activeReturnList.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   };
 
   const handleConfirmReturn = async () => {
-    if (!firestore || !currentUser || returnList.length === 0) {
+    if (!firestore || !currentUser || activeReturnList.length === 0) {
       toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'กรุณาระบุรายการที่ต้องการคืน' });
       return;
     }
@@ -244,7 +292,7 @@ export default function StoreReturnPage() {
     }
 
     // Validate quantities
-    for (const ret of returnList) {
+    for (const ret of activeReturnList) {
       if (ret.quantity <= 0 || ret.quantity > ret.issuedQty) {
         toast({ variant: "destructive", title: "จำนวนไม่ถูกต้อง", description: `รายการ ${ret.itemName} ระบุจำนวนคืนเกินกว่าที่เคยเบิก` });
         return;
@@ -302,7 +350,7 @@ export default function StoreReturnPage() {
 
       // 2. Process Items
       const itemsSubRef = collection(newReturnRef, 'items');
-      for (const item of returnList) {
+      for (const item of activeReturnList) {
         const itemLineRef = doc(itemsSubRef);
         batch.set(itemLineRef, {
           itemId: item.itemId,
@@ -437,6 +485,7 @@ export default function StoreReturnPage() {
                         onChange={(id) => {
                           setSelectedWorkerId(id ?? '');
                           setSelectedAsgnId('');
+                          setPrefillPinned(false);
                           setReturnList([]);
                         }}
                         placeholder="ค้นหาคนงาน..."
@@ -454,6 +503,7 @@ export default function StoreReturnPage() {
                         value={selectedAsgnId || undefined}
                         onChange={(id) => {
                           setSelectedAsgnId(id ?? '');
+                          setPrefillPinned(false);
                           setReturnList([]);
                         }}
                         disabled={!selectedWorkerId}
@@ -473,12 +523,14 @@ export default function StoreReturnPage() {
                       value={selectedOfficeStaffId || undefined}
                       onChange={(id) => {
                         setSelectedOfficeStaffId(id ?? '');
+                        setPrefillPinned(false);
                         setReturnList([]);
                       }}
                       placeholder="ค้นหาพนักงานออฟฟิศ..."
                       searchPlaceholder="ค้นหาชื่อหรือรหัสพนักงาน…"
                       emptyMessage="ไม่พบพนักงาน ACTIVE"
                       triggerClassName="h-11"
+                      preserveOrder
                     />
                     <p className="text-xs text-muted-foreground">
                       แสดงเฉพาะพนักงาน ACTIVE · ยอดค้างคืนจาก ISSUE เทียบ RETURN / DAMAGED / LOST
@@ -558,14 +610,14 @@ export default function StoreReturnPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="pt-6 space-y-4">
-                {returnList.length === 0 ? (
+                {activeReturnList.length === 0 ? (
                   <div className="py-20 text-center space-y-4 bg-muted/10 rounded-lg border-2 border-dashed border-muted">
                     <PackagePlus className="h-12 w-12 mx-auto text-muted-foreground/30" />
                     <p className="text-sm text-muted-foreground">กด「เลือกคืน」จากตารางซ้าย แล้วระบุจำนวนและสภาพของแต่ละรายการ</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {returnList.map((item, idx) => (
+                    {activeReturnList.map((item, idx) => (
                       <div key={item.itemId} className="p-3 border rounded-lg bg-card shadow-sm group space-y-3">
                         <div className="flex justify-between items-start gap-2">
                           <div className="min-w-0 flex-1">
@@ -579,7 +631,7 @@ export default function StoreReturnPage() {
                             variant="ghost" 
                             size="icon" 
                             className="h-6 w-6 shrink-0 text-destructive"
-                            onClick={() => setReturnList(returnList.filter((_, i) => i !== idx))}
+                            onClick={() => commitReturnList(activeReturnList.filter((_, i) => i !== idx))}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -683,7 +735,7 @@ export default function StoreReturnPage() {
               <CardFooter className="bg-muted/30 border-t pt-6 flex flex-col gap-3">
                 <Button 
                   className="w-full h-14 font-black text-lg bg-primary shadow-lg" 
-                  disabled={returnList.length === 0 || isSubmitting}
+                  disabled={activeReturnList.length === 0 || isSubmitting}
                   onClick={handleConfirmReturn}
                 >
                   {isSubmitting ? <Loader2 className="h-6 w-6 animate-spin mr-2" /> : <PackageCheck className="h-6 w-6 mr-2" />}

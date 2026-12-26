@@ -66,6 +66,7 @@ import type { MobilizationRequirementFulfillmentLine } from '@/lib/types';
 import { storeCatalogPickableItems } from '@/lib/store/receive-stock-select';
 import { filterActiveOfficeStaffForSelection } from '@/lib/hr/office-staff-active';
 import { isActiveWorkerForSelection } from '@/lib/hr/worker-active';
+import { SearchableSelect } from '@/components/ui/searchable-select';
 
 type QueuePendingLine = FieldQuotaPendingLine;
 
@@ -75,6 +76,17 @@ type QueueCard = {
   position?: Position;
   pendingLines: QueuePendingLine[];
 };
+
+function compareOfficeStaffCode(a: OfficeStaff, b: OfficeStaff): number {
+  const codeA = (a.staffCode || '').trim();
+  const codeB = (b.staffCode || '').trim();
+  if (!codeA && !codeB) return (a.fullName || '').localeCompare(b.fullName || '', 'th');
+  if (!codeA) return 1;
+  if (!codeB) return -1;
+  const byCode = codeA.localeCompare(codeB, 'en', { numeric: true, sensitivity: 'base' });
+  if (byCode !== 0) return byCode;
+  return (a.fullName || '').localeCompare(b.fullName || '', 'th');
+}
 
 export default function IssueItemsPage() {
   const router = useRouter();
@@ -127,6 +139,23 @@ export default function IssueItemsPage() {
     return collection(firestore, 'office_staff');
   }, [firestore, canAccess]);
   const { data: officeStaffList } = useCollection<OfficeStaff>(officeStaffQuery as any);
+
+  const officeStaffSelectOptions = useMemo(
+    () =>
+      filterActiveOfficeStaffForSelection(officeStaffList)
+        .slice()
+        .sort(compareOfficeStaffCode)
+        .map((s) => {
+          const name = (s.fullName || '').trim() || s.id;
+          const code = (s.staffCode || '').trim();
+          return {
+            id: s.id,
+            label: code ? `${name} (${code})` : name,
+            searchText: [name, code, s.department, s.id].filter(Boolean).join(' '),
+          };
+        }),
+    [officeStaffList],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -743,18 +772,16 @@ export default function IssueItemsPage() {
                 <CardContent className="pt-6 space-y-4">
                   <div className="space-y-2">
                     <Label className="font-bold">เลือกพนักงาน</Label>
-                    <Select value={selectedOfficeStaffId} onValueChange={setSelectedOfficeStaffId}>
-                      <SelectTrigger className="h-11">
-                        <SelectValue placeholder="เลือกพนักงานออฟฟิศ..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {filterActiveOfficeStaffForSelection(officeStaffList).map((s) => (
-                            <SelectItem key={s.id} value={s.id}>
-                              {s.fullName} ({s.staffCode})
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
+                    <SearchableSelect
+                      options={officeStaffSelectOptions}
+                      value={selectedOfficeStaffId || undefined}
+                      onChange={(id) => setSelectedOfficeStaffId(id ?? '')}
+                      placeholder="เลือกพนักงานออฟฟิศ..."
+                      searchPlaceholder="ค้นหาชื่อหรือรหัส เช่น OFF-001…"
+                      emptyMessage="ไม่พบพนักงาน"
+                      triggerClassName="h-11"
+                      preserveOrder
+                    />
                   </div>
                   <div className="relative">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />

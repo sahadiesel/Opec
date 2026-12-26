@@ -18,7 +18,7 @@ import { deriveBusinessRoleKey, BUSINESS_ROLES } from '@/lib/auth-mapping';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { userMayAccessPath } from '@/lib/navigation/nav-access';
-import { isClient } from '@/lib/permissions';
+import { isClient, isStoreOfficer } from '@/lib/permissions';
 import { fixExecutiveSpelling } from '@/lib/executive-display-fix';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -196,8 +196,16 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
               <div className="mx-auto flex max-w-lg flex-col items-center gap-4 py-20 text-center">
                 <p className="text-muted-foreground">คุณไม่มีสิทธิ์เข้าถึงหน้านี้</p>
                 <Button asChild variant="default">
-                  <Link href={isClient(user) ? '/client-portal/dashboard' : '/ops'}>
-                    {isClient(user) ? 'ไปพอร์ทัลลูกค้า' : 'กลับแดชบอร์ด'}
+                  <Link
+                    href={
+                      isClient(user)
+                        ? '/client-portal/dashboard'
+                        : isStoreOfficer(user)
+                          ? '/store'
+                          : '/ops'
+                    }
+                  >
+                    {isClient(user) ? 'ไปพอร์ทัลลูกค้า' : isStoreOfficer(user) ? 'กลับหน้าคลัง' : 'กลับแดชบอร์ด'}
                   </Link>
                 </Button>
               </div>

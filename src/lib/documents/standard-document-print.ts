@@ -78,4 +78,10 @@ export { buildPurchaseOrderPrintHtml } from './print/purchase-order';
 export type { PurchaseRequestPrintLine } from './print/purchase-request';
 export { buildPurchaseRequestPrintHtml } from './print/purchase-request';
 
+export type { StoreReceiptPrintLine } from './print/store-receipt';
+export { buildStoreReceiptPrintHtml } from './print/store-receipt';
+
+export type { StoreWriteOffPrintLine } from './print/store-writeoff';
+export { buildStoreWriteOffPrintHtml } from './print/store-writeoff';
+
 export { buildMoneyReceiptPrintHtml } from './print/money-receipt';

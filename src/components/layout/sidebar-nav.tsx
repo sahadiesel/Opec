@@ -258,14 +258,14 @@ function sidebarMatrixVisibility(user: User, item: NavItem): boolean | null {
   return sidebarMatrixVisibilityForPath(user, item.href.split('#')[0]);
 }
 
-/** ลำดับเมนูย่อยภายใต้ «การจัดการคลังสินค้า/เอกสาร» — คู่ค้า → PR → PO → รับวางบิล → หัก ณ ที่จ่ายคู่ค้า → หน้าคลัง */
+/** ลำดับเมนูย่อยภายใต้ «การจัดการคลังสินค้า/เอกสาร» — หน้าคลัง → คู่ค้า → PR → PO → รับวางบิล → หัก ณ ที่จ่ายคู่ค้า */
 const OPS_WAREHOUSE_SUB_PATHS = [
+  '/store',
   '/vendors',
   '/store/purchase-requests',
   '/purchases',
   '/store/vendor-bills',
   '/accounting/withholding-vendor',
-  '/store',
 ] as const;
 
 /** ลำดับเมนูย่อยภายใต้ «งานด้านความปลอดภัย» */
@@ -354,6 +354,7 @@ const navGroups: NavGroup[] = [
       { key: 'mobilization', title: 'รายงานอุบัติเหตุ', href: '/safety/incidents', icon: ShieldAlert },
       { key: 'mobilization', title: 'อนุมัติอุบัติเหตุ', href: '/safety/approvals', icon: ShieldCheck },
       { key: 'mobilization', title: 'ตั้งแผงงานเซฟตี้', href: '/safety/panel', icon: FlaskConical },
+      { key: 'store_inventory', title: UI_LABELS.STORE, href: '/store', icon: Warehouse },
       { key: 'vendors', title: UI_LABELS.VENDORS, href: '/vendors', icon: Store },
       {
         key: 'store_inventory',
@@ -374,7 +375,6 @@ const navGroups: NavGroup[] = [
         href: '/accounting/withholding-vendor',
         icon: Percent,
       },
-      { key: 'store_inventory', title: UI_LABELS.STORE, href: '/store', icon: Warehouse },
       {
         key: 'draft_invoices',
         title: 'การออกใบแจ้งหนี้ (Invoice)',
@@ -484,8 +484,8 @@ function navGroupsForUser(user: User): NavGroup[] {
       if (g.label === 'งานปฏิบัติการ (Operations)') {
         return {
           ...g,
-          /* หน้าหลักไป /store อยู่แล้วที่ภาพรวม — ไม่ซ้ำลิงก์คลังที่นี่ */
           items: [
+            { key: 'store_inventory', title: UI_LABELS.STORE, href: '/store', icon: Warehouse },
             { key: 'vendors', title: UI_LABELS.VENDORS, href: '/vendors', icon: Store },
             {
               key: 'store_inventory',
@@ -1038,7 +1038,7 @@ export function SidebarNav({
                         <SidebarMenuItem>
                           <CollapsibleTrigger asChild>
                             <SidebarMenuButton
-                              tooltip="คู่ค้า · PR · ใบสั่งซื้อ · รับวางบิล · หัก ณ ที่จ่าย (ภงด.3 / 53) · คลัง"
+                              tooltip="คลัง · คู่ค้า · PR · ใบสั่งซื้อ · รับวางบิล · หัก ณ ที่จ่าย (ภงด.3 / 53)"
                               className="transition-all duration-200"
                             >
                               <Warehouse className="h-4 w-4 text-muted-foreground" />

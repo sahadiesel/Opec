@@ -105,3 +105,67 @@ export interface StoreTransaction {
 
 export type TransactionType = 'RECEIVE' | 'ISSUE' | 'RETURN' | 'WRITEOFF' | 'DAMAGED' | 'LOST';
 
+/** ใบรับสินค้าเข้าคลัง (`store_receipts`) */
+export interface StoreReceipt {
+  id: string;
+  receiveNo: string;
+  receiveDate: string;
+  vendorId?: string;
+  referencePurchaseId?: string | null;
+  notes?: string;
+  totalAmount?: number;
+  amountBeforeTax?: number;
+  vatAmount?: number;
+  vatTreatment?: string | null;
+  createdAt?: number;
+  createdBy?: string;
+  createdByUid?: string;
+}
+
+/** บรรทัดในใบรับสินค้าเข้า (`store_receipts/{id}/items`) */
+export interface StoreReceiptLine {
+  id: string;
+  itemId: string;
+  quantity: number;
+  unitCost: number;
+  amount: number;
+  purchaseLineId?: string | null;
+  poDescription?: string | null;
+  itemCode?: string;
+  itemName?: string;
+  unit?: string;
+  variantSpecification?: string;
+}
+
+export type StoreWriteOffReason =
+  | 'DAMAGED'
+  | 'EXPIRED'
+  | 'LOST'
+  | 'STOCK_ADJUSTMENT'
+  | 'DISPOSAL'
+  | 'OTHER';
+
+/** ใบตัดของออกจากคลัง (`store_writeoffs`) */
+export interface StoreWriteOff {
+  id: string;
+  writeoffNo: string;
+  writeoffDate: string;
+  reason?: StoreWriteOffReason | string;
+  reasonNote?: string;
+  performedBy?: string;
+  createdAt?: number;
+  createdBy?: string;
+  createdByUid?: string;
+}
+
+/** บรรทัดในใบตัดของออก (`store_writeoffs/{id}/items`) */
+export interface StoreWriteOffLine {
+  id: string;
+  itemId: string;
+  quantity: number;
+  itemCode?: string;
+  itemName?: string;
+  unit?: string;
+  variantSpecification?: string;
+}
+

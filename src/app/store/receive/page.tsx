@@ -352,7 +352,8 @@ export default function StoreReceivePage() {
         vatAmount: summaryTotals.vatAmount,
         vatTreatment: selectedPurchase?.vatTreatment ?? null,
         createdAt: Date.now(),
-        createdBy: currentUser.displayName
+        createdBy: currentUser.displayName || currentUser.email || currentUser.id,
+        createdByUid: currentUser.id,
       });
 
       // 2. Process Items
@@ -366,6 +367,10 @@ export default function StoreReceivePage() {
           amount: line.quantity * line.unitCost,
           purchaseLineId: line.purchaseLineId ?? null,
           poDescription: line.poDescription ?? null,
+          itemCode: line.itemCode || '',
+          itemName: line.itemName || '',
+          unit: line.unit || '',
+          variantSpecification: line.variantSpecification || '',
         });
 
         // Update Master Stock
@@ -393,7 +398,7 @@ export default function StoreReceivePage() {
       await batch.commit();
 
       toast({ title: "รับของเข้าคลังสำเร็จ", description: `บันทึกรายการเลขที่ ${finalNo} เรียบร้อยแล้ว` });
-      router.push('/store');
+      router.push(`/store/receipts/${receiptRef.id}`);
     } catch (e) {
       console.error(e);
       const code = typeof e === 'object' && e && 'code' in e ? String((e as { code?: string }).code) : '';
@@ -429,6 +434,9 @@ export default function StoreReceivePage() {
             </h1>
             <p className="text-muted-foreground text-lg">ใช้สำหรับเพิ่มสินค้าเข้าสต็อก โดยสามารถอ้างอิงจากรายการสั่งซื้อ (Purchase Orders)</p>
           </div>
+          <Button variant="outline" className="h-11" asChild>
+            <Link href="/store/receipts">รายการใบรับของ</Link>
+          </Button>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">

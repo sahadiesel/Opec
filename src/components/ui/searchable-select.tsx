@@ -25,6 +25,7 @@ export function SearchableSelect({
   searchPlaceholder = 'ค้นหา…',
   emptyMessage = 'ไม่พบรายการ',
   triggerClassName = 'h-10',
+  preserveOrder = false,
 }: {
   options: SearchableSelectOption[];
   value: string | undefined;
@@ -36,6 +37,8 @@ export function SearchableSelect({
   searchPlaceholder?: string;
   emptyMessage?: string;
   triggerClassName?: string;
+  /** Keep the caller’s option order instead of sorting labels in Thai. */
+  preserveOrder?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -44,15 +47,17 @@ export function SearchableSelect({
 
   const filtered = useMemo(() => {
     const qq = q.trim().toLowerCase();
-    const sorted = [...options].sort((a, b) =>
-      a.label.localeCompare(b.label, 'th', { sensitivity: 'base' }),
-    );
+    const sorted = preserveOrder
+      ? [...options]
+      : [...options].sort((a, b) =>
+          a.label.localeCompare(b.label, 'th', { sensitivity: 'base' }),
+        );
     if (!qq) return sorted;
     return sorted.filter((o) => {
       const hay = (o.searchText || o.label).toLowerCase();
       return hay.includes(qq);
     });
-  }, [options, q]);
+  }, [options, q, preserveOrder]);
 
   return (
     <div className="space-y-2">
