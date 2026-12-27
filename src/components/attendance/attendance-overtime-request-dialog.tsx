@@ -19,7 +19,10 @@ import { useToast } from '@/hooks/use-toast';
 import type { User } from '@/lib/types';
 import type { AttendanceSubjectType } from '@/lib/attendance/types';
 import { ATTENDANCE_OVERTIME_REQUESTS_COLLECTION } from '@/lib/attendance/constants';
-import { formatAttendanceOvertimeHours } from '@/lib/attendance/overtime-display';
+import {
+  formatAttendanceOvertimeDurationTh,
+  formatAttendanceOvertimeHours,
+} from '@/lib/attendance/overtime-display';
 import {
   formatAttendanceHmRange,
   isSameAttendanceHmRange,
@@ -76,7 +79,7 @@ export function AttendanceOvertimeRequestDialog({
   const subjectKey = useMemo(() => `${subjectType}:${subjectId}`, [subjectType, subjectId]);
   const isAmend =
     previousOtHours != null && Number.isFinite(previousOtHours) && previousOtHours > 0;
-  const previousLabel = isAmend ? formatAttendanceOvertimeHours(Number(previousOtHours)) : null;
+  const previousLabel = isAmend ? formatAttendanceOvertimeDurationTh(Number(previousOtHours)) : null;
   const normalizedPreviousStart = normalizeAttendanceHmInput(previousOtStartHm);
   const normalizedPreviousEnd = normalizeAttendanceHmInput(previousOtEndHm);
   const hasPreviousTimeRange = !!(normalizedPreviousStart && normalizedPreviousEnd);
@@ -188,7 +191,7 @@ export function AttendanceOvertimeRequestDialog({
         toast({
           title: 'อัปเดตคำขอ OT แล้ว',
           description: isAmend
-            ? `จาก ${previousLabel} → ${formatAttendanceHmRange(startHm, endHm)} (${formatAttendanceOvertimeHours(roundedHours)} ชม.) · ยังรอผู้จัดการอนุมัติ`
+            ? `จาก ${previousLabel} → ${formatAttendanceHmRange(startHm, endHm)} (${formatAttendanceOvertimeDurationTh(roundedHours)}) · ยังรอผู้จัดการอนุมัติ`
             : 'ยังรอผู้จัดการอนุมัติที่ศูนย์อนุมัติ',
         });
         onOpenChange(false);
@@ -227,7 +230,7 @@ export function AttendanceOvertimeRequestDialog({
       toast({
         title: isAmend ? 'ส่งคำขอแก้ไข OT แล้ว' : 'ส่งคำขอ OT แล้ว',
         description: isAmend
-          ? `จาก ${previousLabel} → ${formatAttendanceHmRange(startHm, endHm)} (${formatAttendanceOvertimeHours(roundedHours)} ชม.) · รอผู้จัดการอนุมัติ`
+          ? `จาก ${previousLabel} → ${formatAttendanceHmRange(startHm, endHm)} (${formatAttendanceOvertimeDurationTh(roundedHours)}) · รอผู้จัดการอนุมัติ`
           : 'รอผู้จัดการ HR / ปฏิบัติการอนุมัติที่ศูนย์อนุมัติ',
       });
       onOpenChange(false);
@@ -257,7 +260,7 @@ export function AttendanceOvertimeRequestDialog({
             {subjectNameSnapshot} · {formatDateThaiBE(workDateYmd)}
             {isLegacyHoursOnlyAmend ? (
               <span className="block text-xs mt-1 text-muted-foreground">
-                วันนี้มี OT <span className="font-mono font-semibold text-foreground">{previousLabel}</span> ชม.
+                วันนี้มี OT <span className="font-semibold text-foreground">{previousLabel}</span>
                 (ยังไม่มีช่วงเวลา) — ระบุเวลาเริ่ม–สิ้นสุดเพื่อคำนวณค่าจ้างตาม HR Settings
               </span>
             ) : isAmend ? (
@@ -266,7 +269,7 @@ export function AttendanceOvertimeRequestDialog({
                 {previousRangeLabel ? (
                   <span className="font-mono font-semibold text-foreground">{previousRangeLabel}</span>
                 ) : (
-                  <span className="font-mono font-semibold text-foreground">{previousLabel} ชม.</span>
+                  <span className="font-semibold text-foreground">{previousLabel}</span>
                 )}{' '}
                 — ระบุช่วงเวลาใหม่และเหตุผล แล้วรอผู้จัดการอนุมัติ
               </span>
@@ -285,12 +288,12 @@ export function AttendanceOvertimeRequestDialog({
                 <>
                   <span className="text-muted-foreground">ช่วงเดิม: </span>
                   <span className="font-mono font-semibold">{previousRangeLabel}</span>
-                  <span className="text-muted-foreground"> ({previousLabel} ชม.)</span>
+                  <span className="text-muted-foreground"> ({previousLabel})</span>
                 </>
               ) : (
                 <>
                   <span className="text-muted-foreground">ชั่วโมงเดิม (ไม่มีช่วงเวลา): </span>
-                  <span className="font-mono font-semibold">{previousLabel} ชม.</span>
+                  <span className="font-semibold">{previousLabel}</span>
                 </>
               )}
             </div>
@@ -323,7 +326,7 @@ export function AttendanceOvertimeRequestDialog({
               <span className="font-mono font-semibold text-foreground">
                 {formatAttendanceOvertimeHours(computedHours)}
               </span>{' '}
-              ชม.
+              <span className="text-foreground/90">({formatAttendanceOvertimeDurationTh(computedHours)})</span>
             </p>
           ) : null}
           <div className="space-y-1.5">

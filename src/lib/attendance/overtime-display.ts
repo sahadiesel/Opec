@@ -158,7 +158,24 @@ export function sumApprovedOvertimeHoursForSubject(
   return Math.round(total * 100) / 100;
 }
 
-export function formatAttendanceOvertimeHours(hours: number): string {
+function overtimeHoursToHmParts(hours: number): { h: number; m: number } {
+  if (!Number.isFinite(hours) || hours <= 0) return { h: 0, m: 0 };
   const rounded = Math.round(hours * 100) / 100;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/\.?0+$/, '');
+  const totalMin = Math.round(rounded * 60);
+  return { h: Math.floor(totalMin / 60), m: totalMin % 60 };
+}
+
+/** แสดงระยะ OT แบบ ชม.:นาที (ไม่ใช้ทศนิยม) เช่น 2:30 */
+export function formatAttendanceOvertimeHours(hours: number): string {
+  const { h, m } = overtimeHoursToHmParts(hours);
+  return `${h}:${String(m).padStart(2, '0')}`;
+}
+
+/** ข้อความไทย เช่น 2 ชม. 30 นาที */
+export function formatAttendanceOvertimeDurationTh(hours: number): string {
+  const { h, m } = overtimeHoursToHmParts(hours);
+  if (h === 0 && m === 0) return '0 นาที';
+  if (h === 0) return `${m} นาที`;
+  if (m === 0) return `${h} ชม.`;
+  return `${h} ชม. ${m} นาที`;
 }

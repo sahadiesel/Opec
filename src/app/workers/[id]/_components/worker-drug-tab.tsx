@@ -9,6 +9,13 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
+import { SafetyBoardingChecklistTable } from '@/components/safety/safety-boarding-checklist-table';
+import {
+  buildChecklistResults,
+  checklistItemsFromResults,
+  checklistResultsPass,
+  declaredMedicineMissingNote,
+} from '@/lib/safety/boarding-checklist';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
 import {
@@ -49,6 +56,8 @@ import type {
   DrugTestLocationType,
   DrugTestResult,
   DrugTestScreeningConclusion,
+  SafetyMedicineStatus,
+  SafetyProhibitedItem,
   WaveMonthTimesheetPhotoAttachment,
   User,
 } from '@/lib/types';
@@ -60,7 +69,7 @@ interface WorkerDrugTabProps {
   drugTests: WorkerDrugTest[] | null;
   drugTestsQuery: CollectionReference | null;
   panelSubstances: DrugTestPanelSubstance[];
-  prohibitedItems?: Array<{ id: string; label: string }>;
+  prohibitedItems?: SafetyProhibitedItem[];
   /** จำนวนวันก่อนหมดอายุจากตั้งค่าระบบ — วันตรวจ + จำนวนนี้ = วันหมดอายุ */
   validityDays?: number;
   canEdit?: boolean;
@@ -125,6 +134,9 @@ export function WorkerDrugTab({
   const [conclusion, setConclusion] = useState<DrugTestScreeningConclusion | ''>('');
   const [note, setNote] = useState('');
   const [itemPass, setItemPass] = useState<Record<string, boolean>>({});
+  const [itemNote, setItemNote] = useState<Record<string, string>>({});
+  const [medicineStatus, setMedicineStatus] = useState<Record<string, SafetyMedicineStatus>>({});
+  const [checklistItems, setChecklistItems] = useState<SafetyProhibitedItem[]>(prohibitedItems);
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [pendingPreviewUrls, setPendingPreviewUrls] = useState<string[]>([]);
   const [existingAttachments, setExistingAttachments] = useState<WaveMonthTimesheetPhotoAttachment[]>([]);
@@ -184,6 +196,9 @@ export function WorkerDrugTab({
     setConclusion('');
     setNote('');
     setItemPass({});
+    setItemNote({});
+    setMedicineStatus({});
+    setChecklistItems(prohibitedItems);
     setExistingAttachments([]);
     setRemovedAttachmentIds(new Set());
     setRecordMeta(null);
@@ -218,8 +233,21 @@ export function WorkerDrugTab({
     setConclusion(row.conclusion === 'pass' || row.conclusion === 'fail' ? row.conclusion : '');
     setNote(row.note || '');
     const nextPass: Record<string, boolean> = {};
-    for (const item of row.prohibitedResults ?? []) nextPass[item.itemId] = item.pass;
+    const nextNote: Record<string, string> = {};
+    const nextMedicine: Record<string, SafetyMedicineStatus> = {};
+    for (const item of row.prohibitedResults ?? []) {
+      nextPass[item.itemId] = item.pass;
+      nextNote[item.itemId] = item.note || '';
+      if (item.kind === 'medicine' || item.medicineStatus) {
+        nextMedicine[item.itemId] = item.medicineStatus === 'declared' ? 'declared' : 'none';
+      }
+    }
     setItemPass(nextPass);
+    setItemNote(nextNote);
+    setMedicineStatus(nextMedicine);
+    setChecklistItems(
+      (row.prohibitedResults ?? []).length > 0 ? checklistItemsFromResults(row.prohibitedResults) : prohibitedItems,
+    );
     setExistingAttachments(listWorkerDrugTestAttachments(row));
     setRemovedAttachmentIds(new Set());
     const at = row.recordedAt || row.createdAt;
@@ -337,6 +365,19 @@ export function WorkerDrugTab({
       toast({ variant: 'destructive', title: 'กรอกข้อมูลไม่ครบ', description: 'เลือกอื่นๆ ต้องระบุสถานที่' });
       return;
     }
+    if (
+      declaredMedicineMissingNote(
+        buildChecklistResults({
+          items: checklistItems,
+          pass: itemPass,
+          notes: itemNote,
+          medicineStatus,
+        }),
+      )
+    ) {
+      toast({ variant: 'destructive', title: 'กรอกรายละเอียดยา', description: 'เลือกสำแดงแล้ว ต้องระบุรายละเอียดยา' });
+      return;
+    }
 
     const temp = parseOptionalNumber(bodyTemp);
     const sys = parseOptionalNumber(bpSys);
@@ -392,12 +433,22 @@ export function WorkerDrugTab({
         attachments,
         workerId,
         workerName: workerName.trim(),
-        prohibitedResults: prohibitedItems.map((item) => ({
-          itemId: item.id,
-          label: item.label,
-          pass: itemPass[item.id] !== false,
-        })),
-        conclusion: prohibitedItems.some((item) => itemPass[item.id] === false) ? 'fail' : conclusion,
+        prohibitedResults: buildChecklistResults({
+          items: checklistItems,
+          pass: itemPass,
+          notes: itemNote,
+          medicineStatus,
+        }),
+        conclusion: checklistResultsPass(
+          buildChecklistResults({
+            items: checklistItems,
+            pass: itemPass,
+            notes: itemNote,
+            medicineStatus,
+          }),
+        )
+          ? conclusion
+          : 'fail',
       };
 
       if (attachments[0]) {
@@ -523,7 +574,7 @@ export function WorkerDrugTab({
                       {(row.prohibitedResults ?? []).length > 0 ? (
                         <div>
                           สิ่งของต้องห้าม{' '}
-                          {row.prohibitedResults!.every((r) => r.pass) ? 'ไม่พบ' : 'พบรายการไม่ผ่าน'}
+                          {checklistResultsPass(row.prohibitedResults) ? 'ไม่พบ' : 'พบรายการไม่ผ่าน'}
                         </div>
                       ) : null}
                     </TableCell>
@@ -729,21 +780,22 @@ export function WorkerDrugTab({
                 </div>
               </div>
 
-              {prohibitedItems.length > 0 ? (
+              {checklistItems.length > 0 ? (
                 <div className="space-y-2">
-                  <Label>สิ่งของต้องห้าม — ติ๊กเมื่อไม่พบ</Label>
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                    {prohibitedItems.map((item) => (
-                      <label key={item.id} className="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={itemPass[item.id] !== false}
-                          disabled={formReadOnly}
-                          onCheckedChange={(v) => setItemPass((prev) => ({ ...prev, [item.id]: v === true }))}
-                        />
-                        {item.label}
-                      </label>
-                    ))}
-                  </div>
+                  <Label>รายการเช็คลิส — ติ๊กเมื่อไม่พบ</Label>
+                  <SafetyBoardingChecklistTable
+                    items={checklistItems}
+                    pass={itemPass}
+                    notes={itemNote}
+                    medicineStatus={medicineStatus}
+                    readOnly={formReadOnly}
+                    onPassChange={(itemId, nextPass) => setItemPass((prev) => ({ ...prev, [itemId]: nextPass }))}
+                    onNoteChange={(itemId, nextNote) => setItemNote((prev) => ({ ...prev, [itemId]: nextNote }))}
+                    onMedicineStatusChange={(itemId, status) => {
+                      setMedicineStatus((prev) => ({ ...prev, [itemId]: status }));
+                      if (status !== 'declared') setItemNote((prev) => ({ ...prev, [itemId]: '' }));
+                    }}
+                  />
                 </div>
               ) : null}
 

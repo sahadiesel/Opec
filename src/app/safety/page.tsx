@@ -10,10 +10,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useCollection, useFirestore, useMemoFirebase } from '@/firebase';
-import { collection, query, where } from 'firebase/firestore';
-import type { Assignment, Customer, DailyTimesheet, MainContract, SafetyHourReset, SafetyIncident } from '@/lib/types';
-import { drugTestPassesPreDeparture, useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
+import { useCollection, useDoc, useFirestore, useMemoFirebase } from '@/firebase';
+import { collection, doc, query, where } from 'firebase/firestore';
+import type { Assignment, Customer, DailyTimesheet, DrugTestPanelConfig, MainContract, SafetyHourReset, SafetyIncident } from '@/lib/types';
+import { DRUG_TEST_PANEL_DOC_PATH, resolveDrugTestValidityDays } from '@/lib/drug-test-panel';
+import { boardingPersonStatus } from '@/lib/safety/boarding-check-status';
+import { useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
 import { hoursAfterReset, hoursByContract, latestResetYmd } from '@/lib/safety/hours';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 
@@ -63,6 +65,12 @@ export default function SafetyDashboardPage() {
   );
   const { data: customers } = useCollection<Customer>(customerQuery as never);
 
+  const panelRef = useMemoFirebase(
+    () => (firestore ? doc(firestore, DRUG_TEST_PANEL_DOC_PATH[0], DRUG_TEST_PANEL_DOC_PATH[1]) : null),
+    [firestore],
+  );
+  const { data: panel } = useDoc<DrugTestPanelConfig>(panelRef as never);
+
   const resetYmd = latestResetYmd(resets ?? []);
   const rows = timesheets ?? [];
   const totalHours = hoursAfterReset(rows, resetYmd);
@@ -92,14 +100,15 @@ export default function SafetyDashboardPage() {
 
   const openMobs = (mobs ?? []).filter((m) => OPEN_MOB.has(m.deploymentStatus));
   const testsByWorker = useWorkersDrugTests(firestore, openMobs.map((m) => m.workerId));
+  const validityDays = resolveDrugTestValidityDays(panel?.validityDays);
   const pendingPeople = openMobs.filter((m) => {
-    const cycle = m.mobCycleNumber || 1;
-    const tests = testsByWorker[m.workerId] ?? [];
-    const cyclePass = tests.some(
-      (t) => t.assignmentId === m.id && (t.mobCycleNumber || 1) === cycle && drugTestPassesPreDeparture(t),
-    );
-    const registryPass = tests.some((t) => !t.assignmentId && drugTestPassesPreDeparture(t));
-    return !cyclePass && !registryPass;
+    const status = boardingPersonStatus({
+      assignmentId: m.id,
+      cycle: m.mobCycleNumber || 1,
+      tests: testsByWorker[m.workerId] ?? [],
+      validityDays,
+    });
+    return status !== 'passed';
   });
   const pendingApprovals = (incidents ?? []).filter((i) => i.status === 'PENDING_APPROVAL');
 

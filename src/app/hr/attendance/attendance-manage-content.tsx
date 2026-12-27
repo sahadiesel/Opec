@@ -725,7 +725,9 @@ export function HrAttendanceManagePageContent() {
                     <TableHead>พนักงาน</TableHead>
                     <TableHead className="text-right">วันทำงานตามปฏิทิน</TableHead>
                     <TableHead className="text-right">วันที่มีบันทึกเวลา</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">ชม. OT</TableHead>
+                    <TableHead className="text-right whitespace-nowrap" title="ชั่วโมง:นาที">
+                      OT (ชม.:นาที)
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -779,7 +781,12 @@ export function HrAttendanceManagePageContent() {
                                     <TableHead className="h-9 w-[7%] whitespace-nowrap px-1 text-center text-[10px]">ออกเที่ยง</TableHead>
                                     <TableHead className="h-9 w-[7%] whitespace-nowrap px-1 text-center text-[10px]">เข้าบ่าย</TableHead>
                                     <TableHead className="h-9 w-[7%] whitespace-nowrap px-1 text-center text-[10px]">ออกเย็น</TableHead>
-                                    <TableHead className="h-9 w-[8%] whitespace-nowrap px-2 text-center text-xs">ชม. OT</TableHead>
+                                    <TableHead
+                                      className="h-9 w-[8%] whitespace-nowrap px-2 text-center text-xs"
+                                      title="ชั่วโมง:นาที"
+                                    >
+                                      OT (ชม.:นาที)
+                                    </TableHead>
                                     <TableHead className="h-9 w-[10%] px-2 text-center text-xs">จัดการ</TableHead>
                                     <TableHead className="h-9 w-[16%] px-2 text-center text-xs">หมายเหตุ</TableHead>
                                   </TableRow>

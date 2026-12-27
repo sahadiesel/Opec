@@ -1,6 +1,7 @@
 import type { JobMode } from './rbac';
 import type { WaveMonthTimesheetPhotoAttachment } from './misc';
 import type { EmploymentEndReason, EmploymentTenure } from '@/lib/hr/employment-tenure';
+import type { SafetyProhibitedItem, SafetyProhibitedResult } from './safety';
 
 /** Domain types: worker (from master types.ts split). */
 
@@ -39,7 +40,7 @@ export interface DrugTestPanelConfig {
   /** จำนวนวันนับจากวันตรวจจนถึงวันหมดอายุ — ตรวจวันที่ 1 ตั้ง 3 วัน = หมดอายุวันที่ 4 */
   validityDays?: number;
   /** รายการสิ่งของต้องห้ามก่อนขึ้นเรือ — ตั้งที่แผงงานเซฟตี้ */
-  prohibitedItems?: Array<{ id: string; label: string }>;
+  prohibitedItems?: SafetyProhibitedItem[];
   updatedAt: number;
   updatedBy?: string;
 }
@@ -355,9 +356,16 @@ export interface WorkerDrugTest {
   projectName?: string;
   customerId?: string;
   /** เช็คลิสสิ่งของต้องห้ามของรอบตรวจนี้ */
-  prohibitedResults?: Array<{ itemId: string; label: string; pass: boolean }>;
+  prohibitedResults?: SafetyProhibitedResult[];
   /** เวลาบันทึกเอกสาร — ใช้เรียงลำดับล่าสุด */
   createdAt?: number;
+  /** ประวัติการแก้ไข — ใครแก้อะไรเมื่อไหร่ */
+  editLogs?: Array<{
+    at: number;
+    byUserId: string;
+    byName: string;
+    changes: Array<{ field: string; label: string; from: string; to: string }>;
+  }>;
   _path?: string;
 }
 

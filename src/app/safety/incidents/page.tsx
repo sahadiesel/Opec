@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SafetyShell } from '@/components/safety/safety-shell';
 import { useAppUser } from '@/hooks/use-app-user';
 import { useToast } from '@/hooks/use-toast';
-import { useCollection, useFirestore, useFirebaseApp, useMemoFirebase } from '@/firebase';
+import { useCollection, useDoc, useFirestore, useFirebaseApp, useMemoFirebase } from '@/firebase';
 import { addDoc, collection, deleteDoc, doc, getDocs, query, where } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,7 +13,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
-import type { Assignment, Customer, DailyTimesheet, SafetyHourReset, SafetyIncident, WaveMonthTimesheetPhotoAttachment, Worker } from '@/lib/types';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import type { Assignment, Customer, DailyTimesheet, SafetyHourReset, SafetyIncident, SafetyIncidentInjuryLevel, WaveMonthTimesheetPhotoAttachment, Worker } from '@/lib/types';
 import { hoursAfterReset, latestResetYmd } from '@/lib/safety/hours';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import {
@@ -24,12 +25,35 @@ import {
 import { assignmentCountsTowardQuota } from '@/lib/ops/po-fulfillment-read-model';
 import { pickRosterLinePerWorker } from '@/lib/ops/assignment-roster';
 import { compareAssignmentWorkerNamesTh, mobilizationWorkerNameFromWorker } from '@/lib/ops/mobilization-worker-name';
-import { deleteSafetyPersonPhotos, MAX_SAFETY_PHOTOS_PER_PERSON, uploadSafetyPersonPhoto } from '@/lib/storage/safety-photos';
+import { deleteSafetyPersonPhotos } from '@/lib/storage/safety-photos';
+import {
+  MAX_SAFETY_INCIDENT_ATTACHMENTS,
+  SAFETY_INCIDENT_ATTACHMENT_ACCEPT,
+  uploadSafetyIncidentAttachment,
+  validateSafetyIncidentAttachmentFile,
+} from '@/lib/storage/safety-incident-attachments';
+import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
+import {
+  SAFETY_INCIDENT_INJURY_OPTIONS,
+  safetyIncidentInjuryLabel,
+  safetyIncidentIsSerious,
+} from '@/lib/safety/incident-injury';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { canDeleteSafetyRecord } from '@/lib/safety/access';
+import { SafetyIncidentDetailDialog } from '@/components/safety/safety-incident-detail-dialog';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
 import { SafetyAdminDeleteButton } from '@/components/safety/safety-admin-delete-button';
-import { Loader2 } from 'lucide-react';
+import { formatDateTimeThaiBE, formatStoredDateThaiBE } from '@/lib/date-thai';
+import { buildSafetyIncidentPrintHtml, openStandardPrintWindow } from '@/lib/documents/standard-document-print';
+import type { CompanyProfilePrint } from '@/lib/documents/print/standard-html-primitives';
+import { ChevronLeft, ChevronRight, Loader2, Printer } from 'lucide-react';
+
+function recordedAtFromDate(ymd: string, nowMs: number): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || ymd === thailandTodayYmd()) return nowMs;
+  const now = new Date(nowMs);
+  const [year, month, day] = ymd.split('-').map(Number);
+  return new Date(year, month - 1, day, now.getHours(), now.getMinutes(), now.getSeconds()).getTime();
+}
 
 export default function SafetyIncidentsPage() {
   const firestore = useFirestore();
@@ -55,8 +79,18 @@ export default function SafetyIncidentsPage() {
   const { data: customers } = useCollection<Customer>(customerQuery as never);
   const workerQuery = useMemoFirebase(() => (firestore ? collection(firestore, 'workers') : null), [firestore]);
   const { data: workers } = useCollection<Worker>(workerQuery as never);
+  const companyRef = useMemoFirebase(() => (firestore ? doc(firestore, 'system', 'company_profile') : null), [firestore]);
+  const { data: companyProfile } = useDoc<CompanyProfilePrint>(companyRef);
 
+  const [personScope, setPersonScope] = useState<'working' | 'all'>('working');
   const [assignmentId, setAssignmentId] = useState('');
+  const [selectedWorkerId, setSelectedWorkerId] = useState('');
+  const [recordedDate, setRecordedDate] = useState(thailandTodayYmd());
+  const [printingId, setPrintingId] = useState<string | null>(null);
+  const [filterIncidentDate, setFilterIncidentDate] = useState('');
+  const [filterName, setFilterName] = useState('');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [companySearch, setCompanySearch] = useState('');
   const [companyOpen, setCompanyOpen] = useState(false);
@@ -66,8 +100,7 @@ export default function SafetyIncidentsPage() {
   const companyBoxRef = useRef<HTMLDivElement>(null);
   const [incidentDate, setIncidentDate] = useState(thailandTodayYmd());
   const [description, setDescription] = useState('');
-  const [stoppedWork, setStoppedWork] = useState(false);
-  const [sentToHospital, setSentToHospital] = useState(false);
+  const [injuryLevel, setInjuryLevel] = useState<SafetyIncidentInjuryLevel | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -127,14 +160,39 @@ export default function SafetyIncidentsPage() {
     });
   }, [workingRoster, selectedCustomerId, personSearch, workerById]);
 
-  const selected = workingRoster.find((m) => m.id === assignmentId) || null;
+  const activeWorkers = useMemo(() => {
+    const personQueryText = personSearch.trim().toLowerCase();
+    return (workers ?? [])
+      .filter((w) => w.workerStatus !== 'INACTIVE' && w.workerStatus !== 'BLACKLISTED')
+      .filter((w) => {
+        if (!personQueryText) return true;
+        const name = mobilizationWorkerNameFromWorker(w).toLowerCase();
+        const code = String(w.workerCode || '').toLowerCase();
+        return name.includes(personQueryText) || code.includes(personQueryText);
+      })
+      .sort((a, b) => mobilizationWorkerNameFromWorker(a).localeCompare(mobilizationWorkerNameFromWorker(b), 'th'));
+  }, [workers, personSearch]);
 
-  useEffect(() => {
-    if (!assignmentId) return;
-    const row = workingRoster.find((m) => m.id === assignmentId);
-    if (!row || (selectedCustomerId && row.customerId !== selectedCustomerId)) setAssignmentId('');
-  }, [assignmentId, workingRoster, selectedCustomerId]);
-  const selectedLabel = selected ? displayWorkerName(selected) : '';
+  const selectedAssignmentRaw = workingRoster.find((m) => m.id === assignmentId) || null;
+  const selectedAssignment =
+    selectedAssignmentRaw && (!selectedCustomerId || selectedAssignmentRaw.customerId === selectedCustomerId)
+      ? selectedAssignmentRaw
+      : null;
+  const selectedWorker = selectedWorkerId ? workerById.get(selectedWorkerId) || null : null;
+  const selected =
+    personScope === 'working'
+      ? selectedAssignment
+      : selectedWorker
+        ? workingRoster.find((m) => m.workerId === selectedWorker.id) || null
+        : null;
+  const selectedLabel =
+    personScope === 'all'
+      ? selectedWorker
+        ? mobilizationWorkerNameFromWorker(selectedWorker) || selectedWorker.workerCode || ''
+        : ''
+      : selectedAssignment
+        ? displayWorkerName(selectedAssignment)
+        : '';
   const selectedCompanyName = companyOptions.find((c) => c.id === selectedCustomerId)?.name || '';
 
   useEffect(() => {
@@ -156,13 +214,55 @@ export default function SafetyIncidentsPage() {
       document.removeEventListener('keydown', onKey);
     };
   }, [personOpen, companyOpen]);
-  const serious = stoppedWork || sentToHospital;
+  const serious = safetyIncidentIsSerious(injuryLevel);
   const currentHours = hoursAfterReset(timesheets ?? [], latestResetYmd(resets ?? []));
   const history = useMemo(
     () => [...(incidents ?? [])].sort((a, b) => b.recordedAt - a.recordedAt),
     [incidents],
   );
+  const filteredHistory = useMemo(() => {
+    const nameQuery = filterName.trim().toLowerCase();
+    return history.filter((row) => {
+      if (filterIncidentDate && row.incidentDate !== filterIncidentDate) return false;
+      if (nameQuery && !(row.workerName || '').toLowerCase().includes(nameQuery)) return false;
+      return true;
+    });
+  }, [history, filterIncidentDate, filterName]);
+  const historyPageCount = Math.max(1, Math.ceil(filteredHistory.length / 10));
+  const currentHistoryPage = Math.min(historyPage, historyPageCount);
+  const pagedHistory = filteredHistory.slice((currentHistoryPage - 1) * 10, currentHistoryPage * 10);
+  const detailIncident = (incidents ?? []).find((row) => row.id === detailId) ?? null;
   const canDelete = canDeleteSafetyRecord(currentUser);
+
+  const printIncident = async (row: SafetyIncident) => {
+    setPrintingId(row.id);
+    try {
+      const body = await buildSafetyIncidentPrintHtml({
+        company: companyProfile ?? undefined,
+        incident: row,
+      });
+      const opened = await openStandardPrintWindow({
+        windowTitle: `รายงานอุบัติเหตุ ${row.incidentDate} ${row.workerName || ''}`.trim(),
+        bodyInnerHtml: body,
+        htmlLang: 'th',
+      });
+      if (!opened) {
+        toast({
+          variant: 'destructive',
+          title: 'เปิดหน้าต่างพิมพ์ไม่ได้',
+          description: 'กรุณาอนุญาตป๊อปอัปสำหรับเว็บไซต์นี้',
+        });
+      }
+    } catch (e: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'พิมพ์ไม่สำเร็จ',
+        description: e instanceof Error ? e.message : 'ลองใหม่',
+      });
+    } finally {
+      setPrintingId(null);
+    }
+  };
 
   const deleteIncident = async (row: SafetyIncident) => {
     if (!firestore || !canDelete) return;
@@ -188,30 +288,46 @@ export default function SafetyIncidentsPage() {
       toast({ variant: 'destructive', title: 'กรอกรายละเอียด', description: 'ใส่สิ่งที่เกิดขึ้น' });
       return;
     }
+    if (!injuryLevel) {
+      toast({ variant: 'destructive', title: 'เลือกระดับการบาดเจ็บ', description: 'ติ๊กได้หนึ่งข้อในแถวเดียวกัน' });
+      return;
+    }
     setSaving(true);
     try {
       const photos: WaveMonthTimesheetPhotoAttachment[] = [];
-      const workerKey = selected?.workerId || 'unassigned';
+      const workerKey = selectedWorker?.id || selected?.workerId || 'unassigned';
       for (let i = 0; i < files.length; i++) {
-        photos.push(await uploadSafetyPersonPhoto(firebaseApp, workerKey, `incident_${i + 1}`, files[i]));
+        photos.push(await uploadSafetyIncidentAttachment(firebaseApp, workerKey, `incident_${i + 1}`, files[i]));
       }
       const now = Date.now();
+      const recordedAt = recordedAtFromDate(recordedDate, now);
+      const workerName =
+        personScope === 'all'
+          ? selectedWorker
+            ? mobilizationWorkerNameFromWorker(selectedWorker) || selectedWorker.workerCode || ''
+            : ''
+          : selected
+            ? displayWorkerName(selected)
+            : '';
       const payload = sanitizeFirestorePayload({
         kind: serious ? 'SERIOUS' : 'FIRST_AID',
         status: serious ? 'PENDING_APPROVAL' : 'RECORDED',
         incidentDate,
-        workerId: selected?.workerId || '',
-        workerName: selected ? displayWorkerName(selected) : '',
+        workerId: selectedWorker?.id || selected?.workerId || '',
+        workerName,
         contractId: selected?.contractId || '',
         projectName: selected?.projectName || '',
+        customerName: selectedCompanyName || (selected?.customerId ? customerNameById.get(selected.customerId) || '' : ''),
         description: description.trim(),
-        stoppedWork,
-        sentToHospital,
+        injuryLevel,
+        stoppedWork: injuryLevel === 'REST',
+        sentToHospital: injuryLevel === 'HOSPITAL',
         photos,
         ...(serious ? { hoursBeforeReset: currentHours } : {}),
         recordedByUserId: currentUser.id,
         recordedByName: currentUser.displayName || currentUser.email,
-        recordedAt: now,
+        recordedAt,
+        recordedDate,
       });
       await addDoc(collection(firestore, 'safety_incidents'), payload);
       toast({
@@ -220,8 +336,8 @@ export default function SafetyIncidentsPage() {
       });
       setDescription('');
       setFiles([]);
-      setStoppedWork(false);
-      setSentToHospital(false);
+      setInjuryLevel(null);
+      setRecordedDate(thailandTodayYmd());
     } catch (e: unknown) {
       toast({ variant: 'destructive', title: 'บันทึกไม่สำเร็จ', description: e instanceof Error ? e.message : 'ลองใหม่' });
     } finally {
@@ -235,10 +351,30 @@ export default function SafetyIncidentsPage() {
         <div>
           <SafetyBackButton href="/safety" />
           <h1 className="text-2xl font-bold text-primary">รายงานอุบัติเหตุ</h1>
-          <p className="text-sm text-muted-foreground">ปฐมพยาบาลไม่รีเซ็ตชั่วโมง อุบัติเหตุร้ายแรงคือบาดเจ็บจนหยุดงานหรือส่งโรงพยาบาล และต้องให้ผู้จัดการอนุมัติก่อนรีเซ็ต</p>
+          <p className="text-sm text-muted-foreground">บาดเจ็บเล็กน้อยที่ยังทำงานได้ไม่รีเซ็ตชั่วโมง บาดเจ็บต้องหยุดพักหรือส่งโรงพยาบาลเป็นอุบัติเหตุร้ายแรง และต้องให้ผู้จัดการอนุมัติก่อนรีเซ็ต</p>
         </div>
         <Card>
-          <CardHeader><CardTitle className="text-base">บันทึกรายงาน</CardTitle></CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+            <CardTitle className="text-base">บันทึกรายงาน</CardTitle>
+            <Select
+              value={personScope}
+              onValueChange={(value) => {
+                setPersonScope(value === 'all' ? 'all' : 'working');
+                setAssignmentId('');
+                setSelectedWorkerId('');
+                setPersonSearch('');
+                setPersonOpen(false);
+              }}
+            >
+              <SelectTrigger className="h-9 w-[220px]" aria-label="ขอบเขตรายชื่อพนักงาน">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="working">เฉพาะพนักงานที่ทำงาน</SelectItem>
+                <SelectItem value="all">พนักงานทั้งหมด</SelectItem>
+              </SelectContent>
+            </Select>
+          </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-nowrap items-end gap-2">
               <div ref={personBoxRef} className="relative min-w-0 flex-1 space-y-1">
@@ -249,6 +385,7 @@ export default function SafetyIncidentsPage() {
                     setPersonSearch(e.target.value);
                     setPersonOpen(true);
                     setAssignmentId('');
+                    setSelectedWorkerId('');
                   }}
                   onFocus={() => {
                     setPersonSearch('');
@@ -264,29 +401,58 @@ export default function SafetyIncidentsPage() {
                       className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
                       onClick={() => {
                         setAssignmentId('');
+                        setSelectedWorkerId('');
                         setPersonSearch('');
                         setPersonOpen(false);
                       }}
                     >
                       ไม่ระบุคน
                     </button>
-                    {workingPeople.length === 0 ? (
-                      <p className="px-3 py-2 text-sm text-muted-foreground">ไม่พบคนที่กำลังทำงาน</p>
-                    ) : null}
-                    {workingPeople.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
-                        onClick={() => {
-                          setAssignmentId(m.id);
-                          setPersonSearch('');
-                          setPersonOpen(false);
-                        }}
-                      >
-                        {displayWorkerName(m)}
-                      </button>
-                    ))}
+                    {personScope === 'working' ? (
+                      <>
+                        {workingPeople.length === 0 ? (
+                          <p className="px-3 py-2 text-sm text-muted-foreground">ไม่พบคนที่กำลังทำงาน</p>
+                        ) : null}
+                        {workingPeople.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                            onClick={() => {
+                              setAssignmentId(m.id);
+                              setSelectedWorkerId(m.workerId);
+                              setPersonSearch('');
+                              setPersonOpen(false);
+                            }}
+                          >
+                            {displayWorkerName(m)}
+                          </button>
+                        ))}
+                      </>
+                    ) : (
+                      <>
+                        {activeWorkers.length === 0 ? (
+                          <p className="px-3 py-2 text-sm text-muted-foreground">ไม่พบลูกจ้างที่ยังทำงานอยู่</p>
+                        ) : null}
+                        {activeWorkers.map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            className="block w-full px-3 py-2 text-left text-sm hover:bg-muted"
+                            onClick={() => {
+                              const current = workingRoster.find((m) => m.workerId === w.id);
+                              setSelectedWorkerId(w.id);
+                              setAssignmentId(current?.id || '');
+                              if (current?.customerId) setSelectedCustomerId(current.customerId);
+                              setPersonSearch('');
+                              setPersonOpen(false);
+                            }}
+                          >
+                            {mobilizationWorkerNameFromWorker(w) || w.workerCode || w.id}
+                          </button>
+                        ))}
+                      </>
+                    )}
                   </div>
                 ) : null}
               </div>
@@ -339,11 +505,11 @@ export default function SafetyIncidentsPage() {
                   </div>
                 ) : null}
               </div>
-              <div className="w-[9.25rem] shrink-0 space-y-1">
-                <Label>วันที่</Label>
+              <div className="w-[10.75rem] shrink-0 space-y-1">
+                <Label>วันที่เกิดเหตุ</Label>
                 <Input
                   type="date"
-                  className="w-[9.25rem] px-2"
+                  className="w-[10.75rem] px-2"
                   value={incidentDate}
                   onChange={(e) => setIncidentDate(e.target.value)}
                 />
@@ -353,57 +519,192 @@ export default function SafetyIncidentsPage() {
               <Label>รายละเอียด</Label>
               <Textarea value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={stoppedWork} onCheckedChange={(v) => setStoppedWork(v === true)} />
-              บาดเจ็บจนหยุดงาน
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={sentToHospital} onCheckedChange={(v) => setSentToHospital(v === true)} />
-              ส่งโรงพยาบาล
-            </label>
+            <div className="flex flex-nowrap items-center gap-x-5 overflow-x-auto text-sm">
+              {SAFETY_INCIDENT_INJURY_OPTIONS.map((option) => (
+                <label key={option.value} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                  <Checkbox
+                    checked={injuryLevel === option.value}
+                    onCheckedChange={(checked) => setInjuryLevel(checked === true ? option.value : null)}
+                  />
+                  {option.label}
+                </label>
+              ))}
+            </div>
             <p className="text-sm">{serious ? 'รายการนี้เป็นอุบัติเหตุร้ายแรง' : 'รายการนี้เป็นปฐมพยาบาล'}</p>
             <div className="space-y-1">
-              <Label>รูป (ไม่เกิน {MAX_SAFETY_PHOTOS_PER_PERSON} รูป)</Label>
+              <Label>แนบเอกสาร (ไม่เกิน {MAX_SAFETY_INCIDENT_ATTACHMENTS} ไฟล์ · รูปและ PDF)</Label>
               <Input
                 type="file"
-                accept="image/*"
+                accept={SAFETY_INCIDENT_ATTACHMENT_ACCEPT}
                 multiple
-                onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, MAX_SAFETY_PHOTOS_PER_PERSON))}
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []).slice(0, MAX_SAFETY_INCIDENT_ATTACHMENTS);
+                  const invalid = picked.map((file) => validateSafetyIncidentAttachmentFile(file)).find(Boolean);
+                  if (invalid) {
+                    toast({ variant: 'destructive', title: 'ไฟล์ไม่ถูกต้อง', description: invalid });
+                    e.target.value = '';
+                    setFiles([]);
+                    return;
+                  }
+                  setFiles(picked);
+                }}
               />
+              <p className="text-xs text-muted-foreground">ระบบลดขนาดแต่ละไฟล์ให้ไม่เกิน 500 KB ก่อนบันทึก</p>
+              {files.length > 0 ? (
+                <ul className="text-xs text-muted-foreground">
+                  {files.map((file) => (
+                    <li key={`${file.name}-${file.size}-${file.lastModified}`}>{file.name}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
-            <Button type="button" onClick={save} disabled={saving}>
-              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              บันทึกรายงาน
-            </Button>
+            <div className="flex flex-wrap items-end gap-3">
+              <Button type="button" onClick={save} disabled={saving}>
+                {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                บันทึกรายงาน
+              </Button>
+              <div className="space-y-1">
+                <Label>วันที่บันทึก</Label>
+                <Input
+                  type="date"
+                  className="w-[10.75rem] px-2"
+                  value={recordedDate}
+                  onChange={(e) => setRecordedDate(e.target.value)}
+                />
+              </div>
+            </div>
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader><CardTitle className="text-base">ประวัติรายงาน</CardTitle></CardHeader>
+          <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-3 space-y-0">
+            <CardTitle className="text-base">ประวัติรายงาน</CardTitle>
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="space-y-1">
+                <Label className="text-xs">วันที่เกิดเหตุ</Label>
+                <Input
+                  type="date"
+                  className="h-9 w-[10.75rem] px-2"
+                  value={filterIncidentDate}
+                  onChange={(e) => {
+                    setFilterIncidentDate(e.target.value);
+                    setHistoryPage(1);
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">ชื่อ</Label>
+                <Input
+                  className="h-9 w-[12rem]"
+                  value={filterName}
+                  onChange={(e) => {
+                    setFilterName(e.target.value);
+                    setHistoryPage(1);
+                  }}
+                  placeholder="ค้นหาชื่อ"
+                />
+              </div>
+              <div className="flex items-center gap-1 pb-0.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9"
+                  disabled={currentHistoryPage <= 1}
+                  onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}
+                  aria-label="หน้าก่อนหน้า"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span className="min-w-[4.5rem] text-center text-sm">{currentHistoryPage} / {historyPageCount}</span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9"
+                  disabled={currentHistoryPage >= historyPageCount}
+                  onClick={() => setHistoryPage((page) => Math.min(historyPageCount, page + 1))}
+                  aria-label="หน้าถัดไป"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
           <CardContent className="space-y-3 text-sm">
-            <p className="text-xs text-muted-foreground">เรียงจากรายการล่าสุดลงไปหารายการเก่าสุด</p>
-            {history.map((row) => (
+            <p className="text-xs text-muted-foreground">เรียงจากรายการล่าสุดลงไปหารายการเก่าสุด · ไม่เกิน 10 รายการต่อหน้า</p>
+            {pagedHistory.length === 0 ? <p className="text-muted-foreground">ไม่พบรายงานตามตัวกรอง</p> : null}
+            {pagedHistory.map((row) => (
               <div key={row.id} className="rounded-md border p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">{row.incidentDate}</span>
+                    <span className="font-medium">วันที่เกิดเหตุ {formatStoredDateThaiBE(row.incidentDate)}</span>
                     <Badge variant="secondary">{row.kind === 'SERIOUS' ? 'ร้ายแรง' : 'ปฐมพยาบาล'}</Badge>
+                    <Badge variant="outline">{safetyIncidentInjuryLabel(row)}</Badge>
                     <Badge>{row.status}</Badge>
                   </div>
-                  {canDelete ? (
-                    <SafetyAdminDeleteButton
-                      itemLabel={`${row.incidentDate} ${row.workerName || 'รายงานอุบัติเหตุ'}`}
-                      onDelete={() => deleteIncident(row)}
-                    />
-                  ) : null}
+                  <div className="flex items-center gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setDetailId(row.id)}>
+                      ดู/แก้ไข
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={printingId === row.id}
+                      onClick={() => printIncident(row)}
+                    >
+                      {printingId === row.id ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Printer className="mr-1 h-4 w-4" />}
+                      พิมพ์
+                    </Button>
+                    {canDelete ? (
+                      <SafetyAdminDeleteButton
+                        itemLabel={`${row.incidentDate} ${row.workerName || 'รายงานอุบัติเหตุ'}`}
+                        onDelete={() => deleteIncident(row)}
+                      />
+                    ) : null}
+                  </div>
                 </div>
                 <div>{row.workerName || 'ไม่ระบุคน'} · {row.projectName || '—'}</div>
                 <p className="mt-1">{row.description}</p>
-                <div className="text-muted-foreground">บันทึกโดย {row.recordedByName}{row.approvedByName ? ` · อนุมัติโดย ${row.approvedByName}` : ''}</div>
+                {(row.photos ?? []).length > 0 ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {row.photos.map((photo) => (
+                      <a
+                        key={photo.id}
+                        href={photo.downloadUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-primary underline"
+                      >
+                        {isPdfAttachment(photo) ? `PDF · ${photo.fileName}` : photo.fileName}
+                      </a>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="text-muted-foreground">
+                  วันที่บันทึก {formatDateTimeThaiBE(row.recordedAt) || formatStoredDateThaiBE(row.recordedDate)} · ผู้บันทึก {row.recordedByName}
+                  {row.approvedByName ? ` · อนุมัติโดย ${row.approvedByName}` : ''}
+                </div>
               </div>
             ))}
           </CardContent>
         </Card>
+        {currentUser && firestore ? (
+          <SafetyIncidentDetailDialog
+            key={detailIncident ? `${detailIncident.id}-${detailIncident.editLogs?.length ?? 0}` : 'closed'}
+            incident={detailIncident}
+            open={Boolean(detailIncident)}
+            onOpenChange={(open) => {
+              if (!open) setDetailId(null);
+            }}
+            currentUser={currentUser}
+            firestore={firestore}
+            firebaseApp={firebaseApp}
+            onPrint={printIncident}
+            printing={Boolean(detailIncident && printingId === detailIncident.id)}
+          />
+        ) : null}
       </div>
     </SafetyShell>
   );

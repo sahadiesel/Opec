@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, Suspense } from 'react';
+import { useState, useMemo, Suspense, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AppShell } from '@/components/layout/app-shell';
@@ -11,7 +11,6 @@ import {
   Truck,
   Search,
   Filter,
-  ChevronRight,
   ClipboardCheck,
   ShieldAlert,
   Info,
@@ -19,7 +18,7 @@ import {
   Calendar,
   Briefcase,
   Loader2,
-  Pencil,
+  UserMinus,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import {
@@ -35,15 +34,21 @@ import {
 import { MOBILIZATION_QUEUE_DEPLOYMENT_STATUSES } from '@/lib/store/mobilization-fulfillment';
 import { Badge } from '@/components/ui/badge';
 import { useAppUser } from '@/hooks/use-app-user';
-import { canAccess, canView, isMatrixControlledRole } from '@/lib/permissions';
+import { canAccess, canEdit, canView, isMatrixControlledRole } from '@/lib/permissions';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
-import { collection, query, where } from 'firebase/firestore';
+import { collection, doc, query, updateDoc, where, type DocumentData } from 'firebase/firestore';
+import { useToast } from '@/hooks/use-toast';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { PoFilterContextBanner } from '@/components/ops/po-filter-context-banner';
 import { normalizePoActiveBundleId, resolvePoActiveBundleKeyForPo } from '@/lib/ops/po-active-bundle';
-import { isPoTimesheetScopeId } from '@/lib/constants/timesheet-po-scope';
 import { compareAssignmentWorkerNamesTh } from '@/lib/ops/mobilization-worker-name';
 import { assignmentHasUnassignedAtSet } from '@/lib/ops/po-fulfillment-read-model';
+import {
+  assignmentBlocksPurchaseOrderClose,
+  assignmentWaitingMobBeforePoClose,
+  buildMobilizationUnassignPatch,
+} from '@/lib/ops/po-close-assignment-policy';
+import { mobilizationWorkerNameFromWorker } from '@/lib/ops/mobilization-worker-name';
 import { pickRosterLinePerWorker } from '@/lib/ops/assignment-roster';
 import {
   buildEligibleMainContractIdSet,
@@ -67,6 +72,19 @@ function MobilizationPageContent() {
     : canView(currentUser, 'mobilization');
 
   const isAuthorized = useMemo(() => canViewMobilization, [canViewMobilization]);
+  const canUnassignMobilization = useMemo(
+    () =>
+      currentUser
+        ? useMatrixGuards
+          ? canAccess(currentUser, 'mobilization', 'edit') ||
+            canAccess(currentUser, 'assignments', 'edit')
+          : canEdit(currentUser, 'mobilization') || canEdit(currentUser, 'assignments')
+        : false,
+    [currentUser, useMatrixGuards],
+  );
+
+  const { toast } = useToast();
+  const [unassigningMobId, setUnassigningMobId] = useState<string | null>(null);
 
   const filterPoId = (searchParams.get('poId') || '').trim() || null;
   const filterPoActiveBundleIdRaw = (searchParams.get('poActiveBundleId') || '').trim() || null;
@@ -273,6 +291,49 @@ function MobilizationPageContent() {
     );
   };
 
+  const handleUnassignMobRow = async (asgn: Assignment, e: MouseEvent) => {
+    e.stopPropagation();
+    if (!firestore || !currentUser || !canUnassignMobilization || !asgn.workerId) return;
+    if (assignmentBlocksPurchaseOrderClose(asgn)) {
+      toast({
+        variant: 'destructive',
+        title: 'ถอนมอบหมายไม่ได้',
+        description: 'ลูกจ้างยังอยู่ระหว่างทำงาน — ให้จบงาน / demobilize ก่อน',
+      });
+      return;
+    }
+    if (!assignmentWaitingMobBeforePoClose(asgn)) return;
+    const workerName =
+      mobilizationWorkerNameFromWorker(allWorkers?.find((w) => w.id === asgn.workerId)) ||
+      asgn.assignmentNo ||
+      asgn.workerId;
+    if (
+      !window.confirm(
+        `ถอนมอบหมาย (Unassign) ${workerName} ออกจาก PO นี้?\n\nรายการจะหายจากชุด PO Active และปล่อยโควต้า — กดตกลงเพื่อดำเนินการ`,
+      )
+    ) {
+      return;
+    }
+    setUnassigningMobId(asgn.id);
+    const now = Date.now();
+    try {
+      await updateDoc(
+        doc(firestore, 'mobilizations', asgn.id),
+        buildMobilizationUnassignPatch(now, currentUser.id) as DocumentData,
+      );
+      await updateDoc(doc(firestore, 'workers', asgn.workerId), {
+        workerStatus: 'AVAILABLE',
+        updatedAt: now,
+      });
+      toast({ title: 'Unassign แล้ว', description: `${workerName} — ถอนออกจาก PO แล้ว` });
+    } catch (err) {
+      console.error(err);
+      toast({ variant: 'destructive', title: 'Unassign ไม่สำเร็จ' });
+    } finally {
+      setUnassigningMobId(null);
+    }
+  };
+
   const getDeploymentStatusBadge = (status: DeploymentStatus | string | undefined) => {
     switch (status) {
       case 'DRAFT':
@@ -392,7 +453,7 @@ function MobilizationPageContent() {
                 {filterPoActiveBundleId ? (
                   <span className="block mt-2">
                     ตารางนี้แสดงคนที่ยังมอบหมายอยู่ในชุด PO Active นี้ <b>1 แถวต่อคน</b> รวม Waiting MOB และ Active Duty —
-                    กดแถวหรือปุ่มแก้ไขเพื่อเปิด Final clearance
+                    กดแถวหรือปุ่มตรวจสอบเพื่อเปิด Final clearance
                   </span>
                 ) : null}
               </AlertDescription>
@@ -442,8 +503,9 @@ function MobilizationPageContent() {
                   <Table>
                     <TableHeader className="bg-muted/50">
                       <TableRow>
-                        <TableHead className="font-bold py-4 pl-6">รหัส / คนงาน & ตำแหน่ง</TableHead>
-                        <TableHead className="font-bold">PO · ชุด PO Active · โครงการ</TableHead>
+                        <TableHead className="font-bold py-4 pl-6 w-[7.5rem]">รหัส</TableHead>
+                        <TableHead className="font-bold min-w-[10rem]">ชื่อ &amp; ตำแหน่ง</TableHead>
+                        <TableHead className="font-bold">PO · โครงการ</TableHead>
                         <TableHead className="font-bold">วันที่มอบหมาย</TableHead>
                         <TableHead className="font-bold text-center">Compliance (ความพร้อม)</TableHead>
                         <TableHead className="font-bold">สถานะ Mobilization</TableHead>
@@ -459,12 +521,10 @@ function MobilizationPageContent() {
                         const cust = poRow
                           ? allCustomers?.find((c) => c.id === poRow.customerId)
                           : undefined;
-                        const bundleKey = asgn.poActiveBundleId
-                          ? normalizePoActiveBundleId(asgn.poActiveBundleId)
-                          : poRow
-                            ? normalizePoActiveBundleId(resolvePoActiveBundleKeyForPo(poRow))
-                            : '—';
                         const assignYmd = (asgn.assignedDate || asgn.startDate || '').trim().slice(0, 10);
+                        const mobRowUnassignEligible =
+                          canUnassignMobilization && assignmentWaitingMobBeforePoClose(asgn);
+                        const mobRowUnassignBusy = unassigningMobId === asgn.id;
 
                         return (
                           <TableRow
@@ -472,36 +532,34 @@ function MobilizationPageContent() {
                             className="cursor-pointer hover:bg-muted/30 group transition-all"
                             onClick={() => router.push(`/mobilization/${asgn.id}`)}
                           >
-                            <TableCell className="py-4 pl-6">
-                              <div className="flex flex-col">
-                                <span className="text-[10px] font-mono font-bold text-primary mb-1">
-                                  {asgn.assignmentNo || asgn.id.substring(0, 8)}
-                                </span>
-                                <span className="font-bold text-base text-primary">
+                            <TableCell className="py-3 pl-6 align-middle">
+                              <span className="text-[10px] font-mono font-bold text-primary whitespace-nowrap">
+                                {asgn.assignmentNo || asgn.id.substring(0, 8)}
+                              </span>
+                            </TableCell>
+                            <TableCell className="py-3 align-middle">
+                              <div className="flex flex-col gap-0.5 min-w-0">
+                                <span className="font-bold text-sm text-primary leading-tight">
                                   {worker?.firstName} {worker?.lastName}
                                 </span>
                                 <span className="text-xs text-muted-foreground flex items-center gap-1 font-medium">
-                                  <Briefcase className="h-3 w-3" />{' '}
-                                  {pos?.positionName || pos?.positionNameTh}
+                                  <Briefcase className="h-3 w-3 shrink-0" />{' '}
+                                  {pos?.positionName || pos?.positionNameTh || '—'}
                                 </span>
                               </div>
                             </TableCell>
-                            <TableCell>
-                              <div className="flex flex-col gap-0.5 max-w-[280px]">
+                            <TableCell className="py-3 align-middle">
+                              <div className="flex flex-col gap-0.5 max-w-[240px]">
                                 <span className="font-mono text-[11px] font-bold text-primary">
                                   {poRow?.poCode || '—'}
                                 </span>
-                                <span className="text-[10px] text-muted-foreground line-clamp-2" title={bundleKey}>
-                                  ชุด: {bundleKey}
-                                </span>
                                 {cust?.name ? (
-                                  <span className="text-[10px] font-medium text-foreground/80">{cust.name}</span>
-                                ) : null}
-                                <span className="text-[10px] text-muted-foreground truncate">{asgn.projectName}</span>
-                                {asgn.waveId && !isPoTimesheetScopeId(asgn.waveId) && wave?.waveCode ? (
-                                  <span className="text-[9px] text-amber-800/90">
-                                    Wave (legacy): {wave.waveCode}
+                                  <span className="text-[10px] font-medium text-foreground/80 line-clamp-2">
+                                    {cust.name}
                                   </span>
+                                ) : null}
+                                {asgn.projectName ? (
+                                  <span className="text-[10px] text-muted-foreground truncate">{asgn.projectName}</span>
                                 ) : null}
                               </div>
                             </TableCell>
@@ -529,23 +587,42 @@ function MobilizationPageContent() {
                               </div>
                             </TableCell>
                             <TableCell>{getDeploymentStatusBadge(asgn.deploymentStatus)}</TableCell>
-                            <TableCell className="text-right pr-6">
-                              <div className="flex items-center justify-end gap-1">
+                            <TableCell className="text-right pr-6 align-middle" onClick={(e) => e.stopPropagation()}>
+                              <div className="inline-flex flex-col items-stretch justify-center gap-1 w-[5rem] ml-auto">
                                 <Button
                                   variant="outline"
-                                  size="icon"
-                                  className="h-9 w-9"
-                                  title="เปิดหน้า Mobilization"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    router.push(`/mobilization/${asgn.id}`);
-                                  }}
+                                  size="sm"
+                                  className="h-7 px-2 text-[11px] font-semibold w-full"
+                                  onClick={() => router.push(`/mobilization/${asgn.id}`)}
                                 >
-                                  <Pencil className="h-4 w-4" />
+                                  <ClipboardCheck className="h-3 w-3 mr-0.5 shrink-0" />
+                                  ตรวจสอบ
                                 </Button>
-                                <Button variant="ghost" size="sm" className="gap-2 group-hover:text-primary">
-                                  <ClipboardCheck className="h-4 w-4" /> ตรวจสอบ{' '}
-                                  <ChevronRight className="h-4 w-4" />
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 px-2 text-[11px] font-semibold w-full border-amber-700/60 text-amber-950 hover:bg-amber-50 disabled:opacity-40"
+                                  disabled={
+                                    !mobRowUnassignEligible ||
+                                    mobRowUnassignBusy ||
+                                    (unassigningMobId != null && !mobRowUnassignBusy)
+                                  }
+                                  title={
+                                    !mobRowUnassignEligible
+                                      ? 'ถอนได้เมื่อรอ mobilization เท่านั้น (ไม่ใช่ระหว่างปฏิบัติงาน)'
+                                      : 'ถอนมอบหมายออกจาก PO'
+                                  }
+                                  onClick={(e) => void handleUnassignMobRow(asgn, e)}
+                                >
+                                  {mobRowUnassignBusy ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <>
+                                      <UserMinus className="h-3 w-3 mr-0.5 shrink-0" />
+                                      Unassign
+                                    </>
+                                  )}
                                 </Button>
                               </div>
                             </TableCell>
@@ -554,7 +631,7 @@ function MobilizationPageContent() {
                       })}
                       {!isAssignmentsLoading && displayedMobilization.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center py-20 text-muted-foreground text-sm">
+                          <TableCell colSpan={7} className="text-center py-20 text-muted-foreground text-sm">
                             {filterPoActiveBundleId ? (
                               <span>
                                 ยังไม่มีคนในชุด PO Active นี้ — มอบหมายที่เมนู{' '}

@@ -78,7 +78,12 @@ export default function DrugTestPanelSettingsPage() {
       .map((x) => ({ id: x.id, label: x.label.trim() }))
       .filter((x) => x.label.length > 0);
     const prohibitedItems = prohibitedRows
-      .map((x) => ({ id: x.id, label: x.label.trim() }))
+      .map((x) => ({
+        id: x.id,
+        label: x.label.trim(),
+        details: (x.details || '').trim(),
+        kind: x.kind === 'medicine' ? 'medicine' as const : 'check' as const,
+      }))
       .filter((x) => x.label.length > 0);
     const validityDays = Number(validityDaysInput.trim());
     if (canEditSubstances && (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > DRUG_TEST_VALIDITY_DAYS_MAX)) {
@@ -123,7 +128,7 @@ export default function DrugTestPanelSettingsPage() {
 
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
-      <div className="max-w-3xl mx-auto space-y-6">
+      <div className="max-w-4xl mx-auto space-y-6">
         <div>
           <SafetyBackButton href="/safety" />
           <h1 className="text-2xl font-bold text-primary flex items-center gap-2">
@@ -216,7 +221,7 @@ export default function DrugTestPanelSettingsPage() {
         <Card>
           <CardHeader>
             <CardTitle>รายการสิ่งของต้องห้าม</CardTitle>
-            <CardDescription>ใช้เป็นเช็คลิสตอนตรวจก่อนขึ้นเรือ เพิ่มหรือลบรายการได้</CardDescription>
+            <CardDescription>ใช้เป็นเช็คลิสตอนตรวจก่อนขึ้นเรือ ใส่ชื่อและรายละเอียดได้ รายการยาใช้เลือก ไม่มี หรือ สำแดงแล้ว</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-3">
@@ -224,15 +229,27 @@ export default function DrugTestPanelSettingsPage() {
                 <p className="text-sm text-muted-foreground italic">ยังไม่มีรายการ — กดเพิ่มสิ่งของต้องห้าม</p>
               )}
               {prohibitedRows.map((row, idx) => (
-                <div key={row.id} className="flex gap-2 items-end">
-                  <div className="flex-1 space-y-1">
-                    <Label className="text-xs text-muted-foreground">รายการ #{idx + 1}</Label>
+                <div key={row.id} className="grid gap-2 rounded-md border p-3 md:grid-cols-[minmax(10rem,14rem)_1fr_auto] md:items-end">
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">
+                      {row.kind === 'medicine' ? `ยา #${idx + 1}` : `รายการ #${idx + 1}`}
+                    </Label>
                     <Input
                       value={row.label}
                       onChange={(e) =>
                         setProhibitedRows((r) => r.map((x) => (x.id === row.id ? { ...x, label: e.target.value } : x)))
                       }
-                      placeholder="เช่น มีด ไฟแช็ก แอลกอฮอล์"
+                      placeholder={row.kind === 'medicine' ? 'เช่น ยาประจำตัว' : 'เช่น มีด / ของมีคม'}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs text-muted-foreground">รายละเอียด</Label>
+                    <Input
+                      value={row.details || ''}
+                      onChange={(e) =>
+                        setProhibitedRows((r) => r.map((x) => (x.id === row.id ? { ...x, details: e.target.value } : x)))
+                      }
+                      placeholder={row.kind === 'medicine' ? 'เช่น แยกจากของต้องห้าม และบันทึกชื่อยาเมื่อสำแดง' : 'สิ่งที่ครอบคลุมในรายการนี้'}
                     />
                   </div>
                   <Button
@@ -257,10 +274,24 @@ export default function DrugTestPanelSettingsPage() {
                     typeof crypto !== 'undefined' && crypto.randomUUID
                       ? crypto.randomUUID()
                       : `ban_${Date.now()}`;
-                  setProhibitedRows((r) => [...r, { id, label: '' }]);
+                  setProhibitedRows((r) => [...r, { id, label: '', details: '', kind: 'check' }]);
                 }}
               >
                 <Plus className="h-4 w-4" /> เพิ่มสิ่งของต้องห้าม
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="gap-2"
+                onClick={() => {
+                  const id =
+                    typeof crypto !== 'undefined' && crypto.randomUUID
+                      ? crypto.randomUUID()
+                      : `med_${Date.now()}`;
+                  setProhibitedRows((r) => [...r, { id, label: 'ยาประจำตัว', details: '', kind: 'medicine' }]);
+                }}
+              >
+                <Plus className="h-4 w-4" /> เพิ่มรายการยา
               </Button>
               <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

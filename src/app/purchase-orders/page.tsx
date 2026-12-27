@@ -7,7 +7,7 @@ import { AppShell } from '@/components/layout/app-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Plus, ShoppingCart, ChevronRight, Building2, FileText, Calendar, Info, ArrowRight, Loader2, Pencil, CheckCircle2, Trash2, Printer } from 'lucide-react';
+import { Plus, ShoppingCart, ChevronRight, Building2, FileText, Calendar, Info, ArrowRight, Loader2, Pencil, CheckCircle2, Trash2, Printer, RotateCcw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { PurchaseOrder, Customer, MainContract, Quotation, JobMode } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
@@ -422,6 +422,35 @@ function CustomerPOsPageContent() {
     }
   };
 
+  const reopenClosedPoFromList = async (po: PurchaseOrder) => {
+    if (!firestore || !currentUser || !canApprovePO || po.status !== 'closed') return;
+    if (
+      !confirm(
+        `เปิด ${po.poCode} กลับเป็น Active?\n\nสำหรับปิด payroll / ดู timesheet หลังวางบิล — ไม่ควรมอบหมายคนใหม่ถ้างานจบแล้ว`,
+      )
+    ) {
+      return;
+    }
+    setListActionId(po.id);
+    try {
+      await updateDoc(doc(firestore, 'purchase_orders', po.id), { status: 'active', updatedAt: Date.now() });
+      try {
+        await rebuildAllPoActiveBundlesForCustomer(firestore, po.customerId);
+      } catch (e) {
+        console.warn(e);
+      }
+      toast({
+        title: 'เปิด PO กลับเป็น Active แล้ว',
+        description: `${po.poCode} — กลับเข้าชุด PO Active / timesheet รายเดือน`,
+      });
+    } catch (e) {
+      console.error(e);
+      toast({ variant: 'destructive', title: 'เปิด PO กลับไม่สำเร็จ' });
+    } finally {
+      setListActionId(null);
+    }
+  };
+
   const approvePoFromList = async (po: PurchaseOrder) => {
     if (!firestore || !currentUser || !canApprovePO) return;
     setListActionId(po.id);
@@ -600,6 +629,30 @@ function CustomerPOsPageContent() {
                                       ? 'อนุมัติ PO — Active (ออกใบวางบิล/ใบกำกับ — ไม่มี Wave)'
                                       : 'อนุมัติ PO — Active (เข้าชุด PO Active / คิวเติมโควต้า → มอบหมาย)'}
                                   </p>
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
+                            {po.status === 'closed' && canApprovePO && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="inline-flex shrink-0">
+                                    <Button
+                                      size="icon"
+                                      className="h-8 w-8 shrink-0 bg-emerald-600 hover:bg-emerald-700"
+                                      disabled={listActionId === po.id}
+                                      onClick={() => void reopenClosedPoFromList(po)}
+                                    >
+                                      {listActionId === po.id ? (
+                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                      ) : (
+                                        <RotateCcw className="h-4 w-4" />
+                                      )}
+                                      <span className="sr-only">เปิด PO กลับ Active</span>
+                                    </Button>
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent side="top">
+                                  <p>เปิด PO กลับ Active — ปิด payroll / timesheet รายเดือนหลังวางบิล</p>
                                 </TooltipContent>
                               </Tooltip>
                             )}

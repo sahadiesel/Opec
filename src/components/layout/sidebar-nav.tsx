@@ -65,6 +65,7 @@ import {
 } from '@/components/ui/sidebar';
 import { companySidebarPanelStyle, COMPANY_NAV_BAR_HEIGHT } from '@/components/company-site/nav-bar-style';
 import { CompanyLogoMark } from '@/components/brand/company-logo-mark';
+import { formatPlatformUpdateLabel, useCompanyDocumentProfile } from '@/hooks/use-company-document-profile';
 import { User, PermissionProfile } from '@/lib/types';
 import {
   ModuleKey,
@@ -403,7 +404,7 @@ const navGroups: NavGroup[] = [
       { key: 'system_admin', title: 'เมทริกซ์สิทธิ์ตามเมนู (Menu × Role)', href: '/system-admin/menu-permissions', icon: LockKeyhole },
       { key: 'system_admin', title: 'ตรวจสอบความปลอดภัย (Security)', href: '/system-admin/security-check', icon: ShieldAlert },
       { key: 'document_numbering', title: 'เลขที่เอกสาร (Numbering)', href: '/system-admin/numbering', icon: Hash },
-      { key: 'system_admin', title: 'หัวเอกสารบริษัท (Document Header)', href: '/system-admin/document-profile', icon: Building2 },
+      { key: 'system_admin', title: 'Company Setting', href: '/system-admin/document-profile', icon: Building2 },
       { key: 'system_admin', title: 'ตั้งแผงงานเซฟตี้', href: '/system-admin/drug-test-panel', icon: FlaskConical },
       { key: 'audit_logs', title: 'ประวัติกิจกรรม (Audit Logs)', href: '/system-admin/audit-logs', icon: History },
       {
@@ -478,6 +479,12 @@ function navGroupsForUser(user: User): NavGroup[] {
               href: '/store',
               icon: LayoutDashboard,
             },
+            {
+              key: 'employee_self_profile',
+              title: 'My Profile',
+              href: '/my-profile',
+              icon: UserSearch,
+            },
           ],
         };
       }
@@ -549,6 +556,8 @@ export function SidebarNav({
     vendorBillAlert,
   } = useAccountingSidebarAlerts(user);
   const { approvalAlert, documentSignatureAlert } = useApprovalSidebarAlerts(user);
+  const { profile: companyProfile } = useCompanyDocumentProfile();
+  const platformUpdateLabel = formatPlatformUpdateLabel(companyProfile?.platformUpdateDate);
 
   /** ไฟเตือนรายเมนูย่อยใต้ «รายการรอทำจ่าย (บัญชี)» — href → มีรายการรอจ่ายหรือไม่ */
   const payoutQueueAlertByHref: Record<string, { active: boolean; title: string }> = {
@@ -594,7 +603,7 @@ export function SidebarNav({
             <span className="text-[28px] font-black tracking-tight text-[#10233f]">OPEC</span>
             <span className="mt-1 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Platform version 15.2.009</span>
             <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Copyright 02.2026 By Joe</span>
-            <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Update 26.12.2026</span>
+            <span className="mt-0.5 text-[10px] font-semibold tracking-wide text-[#1d4ed8]">Update {platformUpdateLabel}</span>
           </div>
           {isMobile ? (
             <button

@@ -279,7 +279,12 @@ export function SubjectAttendanceHistory(props: {
                 <TableHead className="h-9 w-[12%] whitespace-nowrap px-1 text-center text-[10px]">ออกเที่ยง</TableHead>
                 <TableHead className="h-9 w-[12%] whitespace-nowrap px-1 text-center text-[10px]">เข้าบ่าย</TableHead>
                 <TableHead className="h-9 w-[12%] whitespace-nowrap px-1 text-center text-[10px]">ออกเย็น</TableHead>
-                <TableHead className="h-9 w-[12%] whitespace-nowrap px-2 text-center text-xs">ชม. OT</TableHead>
+                <TableHead
+                  className="h-9 w-[12%] whitespace-nowrap px-2 text-center text-xs"
+                  title="ชั่วโมง:นาที"
+                >
+                  OT (ชม.:นาที)
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { SafetyShell } from '@/components/safety/safety-shell';
 import { useAppUser } from '@/hooks/use-app-user';
@@ -12,7 +12,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import type {
   Assignment,
@@ -20,25 +19,41 @@ import type {
   DrugTestResult,
   DrugTestScreeningConclusion,
   SafetyBoardingCheck,
+  SafetyMedicineStatus,
   Worker,
   WorkerDrugTest,
   WaveMonthTimesheetPhotoAttachment,
 } from '@/lib/types';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { DRUG_TEST_PANEL_DOC_PATH, displayLocation, kitResultsForDisplay, listWorkerDrugTestAttachments, sortDrugTestsNewestFirst } from '@/lib/drug-test-panel';
+import { DRUG_TEST_PANEL_DOC_PATH, listWorkerDrugTestAttachments, resolveDrugTestValidityDays, sortDrugTestsNewestFirst } from '@/lib/drug-test-panel';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import { formatYmdLocalThaiBE, htmlDateValueToTimestampMs } from '@/lib/date-thai';
 import { MAX_WORKER_DRUG_TEST_ATTACHMENTS, uploadWorkerDrugTestPhoto } from '@/lib/storage/worker-drug-test-photos';
 import { deleteSafetyPersonPhotos } from '@/lib/storage/safety-photos';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { canDeleteSafetyRecord } from '@/lib/safety/access';
-import { drugTestPassesPreDeparture, useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
+import { useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
+import { boardingPersonStatus, boardingPersonStatusLabel } from '@/lib/safety/boarding-check-status';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
 import { SafetyAdminDeleteButton } from '@/components/safety/safety-admin-delete-button';
-import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { SafetyBoardingDetailDialog } from '@/components/safety/safety-boarding-detail-dialog';
+import { SafetyBoardingChecklistTable } from '@/components/safety/safety-boarding-checklist-table';
+import {
+  buildChecklistResults,
+  checklistResultsPass,
+  declaredMedicineMissingNote,
+} from '@/lib/safety/boarding-checklist';
+import { DRUG_TEST_RESULT_OPTIONS } from '@/lib/safety/drug-test-result-label';
+import { formatDateTimeThaiBE } from '@/lib/date-thai';
+import { buildSafetyBoardingPrintHtml, openStandardPrintWindow } from '@/lib/documents/standard-document-print';
+import type { CompanyProfilePrint } from '@/lib/documents/print/standard-html-primitives';
+import { ChevronLeft, ChevronRight, Loader2, Printer } from 'lucide-react';
 
 const OPEN_MOB = new Set(['READY_TO_MOB', 'MOBILIZING', 'ACTIVE']);
 const PAGE_LIST_LIMIT = 10;
+
+function recordedNow(): number {
+  return Date.now();
+}
 
 function parseOptionalNumber(raw: string): number | null {
   const t = raw.trim();
@@ -148,6 +163,8 @@ function BoardingInner() {
     [firestore],
   );
   const { data: workers } = useCollection<Worker>(workerQuery as never);
+  const companyRef = useMemoFirebase(() => (firestore ? doc(firestore, 'system', 'company_profile') : null), [firestore]);
+  const { data: companyProfile } = useDoc<CompanyProfilePrint>(companyRef);
 
   const people = useMemo(
     () => (mobs ?? []).filter((m) => OPEN_MOB.has(m.deploymentStatus)),
@@ -155,27 +172,37 @@ function BoardingInner() {
   );
   const testsByWorker = useWorkersDrugTests(firestore, people.map((m) => m.workerId));
   const [selectedId, setSelectedId] = useState(presetAssignmentId);
-  const selected = people.find((m) => m.id === selectedId) || people.find((m) => m.id === presetAssignmentId) || null;
+  const [formClosed, setFormClosed] = useState(false);
+  const selected =
+    people.find((m) => m.id === selectedId) ||
+    (!formClosed && presetAssignmentId ? people.find((m) => m.id === presetAssignmentId) : null) ||
+    null;
 
   const prohibited = panel?.prohibitedItems ?? [];
   const substances = (panel?.substances ?? []).filter((s) => s?.id && (s.label || '').trim());
   const [itemPass, setItemPass] = useState<Record<string, boolean>>({});
+  const [itemNote, setItemNote] = useState<Record<string, string>>({});
+  const [medicineStatus, setMedicineStatus] = useState<Record<string, SafetyMedicineStatus>>({});
   const [kitResult, setKitResult] = useState<Record<string, DrugTestResult>>({});
   const [bodyTemp, setBodyTemp] = useState('');
   const [bpSys, setBpSys] = useState('');
   const [bpDia, setBpDia] = useState('');
   const [alcohol, setAlcohol] = useState('');
-  const [conclusion, setConclusion] = useState<DrugTestScreeningConclusion>('pass');
+  const [conclusion, setConclusion] = useState<'' | DrugTestScreeningConclusion>('');
   const [checkDate, setCheckDate] = useState(thailandTodayYmd());
   const [locationType, setLocationType] = useState<'OPEC' | 'OTHER'>('OPEC');
   const [locationOther, setLocationOther] = useState('');
   const [note, setNote] = useState('');
   const [files, setFiles] = useState<File[]>([]);
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [nameFilter, setNameFilter] = useState('');
   const [detail, setDetail] = useState<WorkerDrugTest | null>(null);
   const [peoplePage, setPeoplePage] = useState(1);
   const [historyPage, setHistoryPage] = useState(1);
+  const [historyDateFilter, setHistoryDateFilter] = useState('');
+  const [historyNameFilter, setHistoryNameFilter] = useState('');
+  const [printingId, setPrintingId] = useState<string | null>(null);
 
   const selectedTests = selected ? sortDrugTestsNewestFirst(testsByWorker[selected.workerId] ?? []) : [];
   const history = selected
@@ -187,13 +214,15 @@ function BoardingInner() {
       });
 
   const cycle = selected?.mobCycleNumber || 1;
-  const cyclePassed = (m: Assignment) => {
-    const cyc = m.mobCycleNumber || 1;
-    const tests = testsByWorker[m.workerId] ?? [];
-    if (tests.some((t) => t.assignmentId === m.id && (t.mobCycleNumber || 1) === cyc && drugTestPassesPreDeparture(t))) return true;
-    if (tests.some((t) => !t.assignmentId && drugTestPassesPreDeparture(t))) return true;
-    return (legacyChecks ?? []).some((c) => c.assignmentId === m.id && c.mobCycleNumber === cyc && c.result === 'pass');
-  };
+  const validityDays = resolveDrugTestValidityDays(panel?.validityDays);
+  const personStatus = (m: Assignment) =>
+    boardingPersonStatus({
+      assignmentId: m.id,
+      cycle: m.mobCycleNumber || 1,
+      tests: testsByWorker[m.workerId] ?? [],
+      legacyChecks,
+      validityDays,
+    });
 
   const workerNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -222,20 +251,67 @@ function BoardingInner() {
   const peopleTotalPages = Math.max(1, Math.ceil(filteredPeople.length / PAGE_LIST_LIMIT));
   const safePeoplePage = Math.min(peoplePage, peopleTotalPages);
   const visiblePeople = filteredPeople.slice((safePeoplePage - 1) * PAGE_LIST_LIMIT, safePeoplePage * PAGE_LIST_LIMIT);
+  const historyNameQuery = historyNameFilter.trim().toLowerCase();
   const filteredHistory = history.filter((row) => {
-    if (!nameQuery) return true;
-    return displayWorkerName(row.workerId, row.workerName).toLowerCase().includes(nameQuery);
+    if (historyDateFilter && testYmd(row) !== historyDateFilter) return false;
+    if (historyNameQuery && !displayWorkerName(row.workerId, row.workerName).toLowerCase().includes(historyNameQuery)) return false;
+    return true;
   });
   const historyTotalPages = Math.max(1, Math.ceil(filteredHistory.length / PAGE_LIST_LIMIT));
   const safeHistoryPage = Math.min(historyPage, historyTotalPages);
   const visibleHistory = filteredHistory.slice((safeHistoryPage - 1) * PAGE_LIST_LIMIT, safeHistoryPage * PAGE_LIST_LIMIT);
 
-  useEffect(() => {
-    setPeoplePage(1);
-    setHistoryPage(1);
-  }, [nameFilter, selectedId]);
-
   const canDelete = canDeleteSafetyRecord(currentUser);
+
+  const closeForm = () => {
+    setSelectedId('');
+    setFormClosed(true);
+    setItemPass({});
+    setItemNote({});
+    setMedicineStatus({});
+    setKitResult({});
+    setBodyTemp('');
+    setBpSys('');
+    setBpDia('');
+    setAlcohol('');
+    setConclusion('');
+    setLocationType('OPEC');
+    setLocationOther('');
+    setNote('');
+    setFiles([]);
+    setCheckDate(thailandTodayYmd());
+  };
+
+  const printTest = async (row: WorkerDrugTest) => {
+    setPrintingId(row.id);
+    try {
+      const body = await buildSafetyBoardingPrintHtml({
+        company: companyProfile ?? undefined,
+        test: row,
+        workerName: displayWorkerName(row.workerId, row.workerName),
+      });
+      const opened = await openStandardPrintWindow({
+        windowTitle: `ผลตรวจก่อนเดินทาง ${displayWorkerName(row.workerId, row.workerName)}`,
+        bodyInnerHtml: body,
+        htmlLang: 'th',
+      });
+      if (!opened) {
+        toast({
+          variant: 'destructive',
+          title: 'เปิดหน้าต่างพิมพ์ไม่ได้',
+          description: 'กรุณาอนุญาตป๊อปอัปสำหรับเว็บไซต์นี้',
+        });
+      }
+    } catch (e: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'พิมพ์ไม่สำเร็จ',
+        description: e instanceof Error ? e.message : 'ลองใหม่',
+      });
+    } finally {
+      setPrintingId(null);
+    }
+  };
 
   const deleteTest = async (row: WorkerDrugTest) => {
     if (!firestore || !canDelete || !row.workerId) return;
@@ -276,21 +352,26 @@ function BoardingInner() {
       toast({ variant: 'destructive', title: 'กรอกข้อมูลไม่ครบ', description: 'ระบุสถานที่ตรวจ' });
       return;
     }
-    const prohibitedResults = prohibited.map((item) => ({
-      itemId: item.id,
-      label: item.label,
-      pass: itemPass[item.id] !== false,
-    }));
+    if (conclusion !== 'pass' && conclusion !== 'fail') {
+      toast({ variant: 'destructive', title: 'เลือกข้อสรุป', description: 'เลือก ผ่าน หรือ ไม่ผ่าน' });
+      return;
+    }
+    const prohibitedResults = buildChecklistResults({
+      items: prohibited,
+      pass: itemPass,
+      notes: itemNote,
+      medicineStatus,
+    });
+    if (declaredMedicineMissingNote(prohibitedResults)) {
+      toast({ variant: 'destructive', title: 'กรอกรายละเอียดยา', description: 'เลือกสำแดงแล้ว ต้องระบุรายละเอียดยา' });
+      return;
+    }
     const kitResults = substances.map((s) => ({
       substanceKey: s.id,
       substanceLabelSnapshot: s.label,
       result: kitResult[s.id] || 'none',
     }));
-    if (kitResults.some((k) => k.result === 'none')) {
-      toast({ variant: 'destructive', title: 'กรอกข้อมูลไม่ครบ', description: 'ระบุผลของทุกชุดตรวจ' });
-      return;
-    }
-    const checklistOk = prohibitedResults.every((r) => r.pass);
+    const checklistOk = checklistResultsPass(prohibitedResults);
     const kitsOk = kitResults.every((k) => k.result === 'negative');
     const finalConclusion: DrugTestScreeningConclusion = checklistOk && kitsOk && conclusion === 'pass' ? 'pass' : 'fail';
     const primary = kitResults.find((k) => k.result === 'positive') || kitResults[0];
@@ -301,7 +382,7 @@ function BoardingInner() {
       for (let i = 0; i < files.length; i++) {
         photos.push(await uploadWorkerDrugTestPhoto(firebaseApp, selected.workerId, `${primary.substanceKey}_${i + 1}`, files[i]));
       }
-      const now = Date.now();
+      const now = recordedNow();
       const payload = sanitizeFirestorePayload({
         workerId: selected.workerId,
         workerName: displayWorkerName(selected.workerId, selected.workerName),
@@ -341,7 +422,10 @@ function BoardingInner() {
       setBpDia('');
       setAlcohol('');
       setItemPass({});
+      setItemNote({});
+      setMedicineStatus({});
       setKitResult({});
+      setConclusion('');
     } catch (e: unknown) {
       toast({ variant: 'destructive', title: 'บันทึกไม่สำเร็จ', description: e instanceof Error ? e.message : 'ลองใหม่' });
     } finally {
@@ -362,7 +446,10 @@ function BoardingInner() {
           <CardTitle className="text-base">คนที่อยู่ในรอบขึ้นเรือ</CardTitle>
           <Input
             value={nameFilter}
-            onChange={(e) => setNameFilter(e.target.value)}
+            onChange={(e) => {
+              setNameFilter(e.target.value);
+              setPeoplePage(1);
+            }}
             placeholder="กรองรายชื่อ"
             className="h-9 max-w-xs"
           />
@@ -371,20 +458,29 @@ function BoardingInner() {
           {filteredPeople.length === 0 ? <p className="text-sm text-muted-foreground">ไม่มีรายชื่อที่ตรงกับคำค้น</p> : null}
           {visiblePeople.map((m) => {
             const cyc = m.mobCycleNumber || 1;
-            const done = cyclePassed(m);
+            const status = personStatus(m);
             return (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => {
                   setSelectedId(m.id);
+                  setFormClosed(false);
                   setItemPass({});
+                  setItemNote({});
+                  setMedicineStatus({});
                   setFiles([]);
+                  setHistoryPage(1);
                 }}
                 className={`flex w-full items-center justify-between rounded-md border px-3 py-2 text-left text-sm ${selected?.id === m.id ? 'border-primary' : ''}`}
               >
                 <span>{displayWorkerName(m.workerId, m.workerName)} · {m.projectName} · รอบ {cyc}</span>
-                <Badge variant={done ? 'default' : 'secondary'}>{done ? 'ตรวจผ่านแล้ว' : 'ยังไม่ผ่าน'}</Badge>
+                <Badge
+                  variant={status === 'passed' ? 'default' : status === 'retest' ? 'outline' : 'secondary'}
+                  className={status === 'retest' ? 'border-orange-500 bg-orange-50 text-orange-900' : undefined}
+                >
+                  {boardingPersonStatusLabel(status)}
+                </Badge>
               </button>
             );
           })}
@@ -394,33 +490,44 @@ function BoardingInner() {
 
       {selected ? (
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">บันทึกตรวจ {selected.workerName || selected.workerId}</CardTitle>
+          <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+            <CardTitle className="text-base">บันทึกตรวจ {displayWorkerName(selected.workerId, selected.workerName)}</CardTitle>
+            <Button type="button" variant="outline" onClick={closeForm}>ปิด</Button>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label>ชุดตรวจสารเสพติด</Label>
-              {substances.map((s) => (
-                <div key={s.id} className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="min-w-40">{s.label}</span>
-                  <Button type="button" size="sm" variant={(kitResult[s.id] || 'none') === 'negative' ? 'default' : 'outline'} onClick={() => setKitResult((prev) => ({ ...prev, [s.id]: 'negative' }))}>NEGATIVE</Button>
-                  <Button type="button" size="sm" variant={kitResult[s.id] === 'positive' ? 'destructive' : 'outline'} onClick={() => setKitResult((prev) => ({ ...prev, [s.id]: 'positive' }))}>POSITIVE</Button>
-                </div>
-              ))}
-            </div>
-            <div className="space-y-2">
-              <Label>สิ่งของต้องห้าม — ติ๊กเมื่อไม่พบ</Label>
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-                {prohibited.map((item) => (
-                  <label key={item.id} className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      checked={itemPass[item.id] !== false}
-                      onCheckedChange={(v) => setItemPass((prev) => ({ ...prev, [item.id]: v === true }))}
-                    />
-                    {item.label}
-                  </label>
+              <div className="grid max-w-xl grid-cols-[minmax(12rem,1fr)_14rem] items-center gap-x-4 gap-y-2">
+                {substances.map((s) => (
+                  <div key={s.id} className="contents text-sm">
+                    <span className="truncate">{s.label}</span>
+                    <select
+                      className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                      value={kitResult[s.id] || 'none'}
+                      onChange={(e) => setKitResult((prev) => ({ ...prev, [s.id]: e.target.value as DrugTestResult }))}
+                    >
+                      {DRUG_TEST_RESULT_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </div>
                 ))}
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label>รายการเช็คลิส — ติ๊กเมื่อไม่พบ</Label>
+              <SafetyBoardingChecklistTable
+                items={prohibited}
+                pass={itemPass}
+                notes={itemNote}
+                medicineStatus={medicineStatus}
+                onPassChange={(itemId, nextPass) => setItemPass((prev) => ({ ...prev, [itemId]: nextPass }))}
+                onNoteChange={(itemId, nextNote) => setItemNote((prev) => ({ ...prev, [itemId]: nextNote }))}
+                onMedicineStatusChange={(itemId, status) => {
+                  setMedicineStatus((prev) => ({ ...prev, [itemId]: status }));
+                  if (status !== 'declared') setItemNote((prev) => ({ ...prev, [itemId]: '' }));
+                }}
+              />
             </div>
             <div className="grid gap-3 md:grid-cols-4">
               <div className="space-y-1">
@@ -440,7 +547,7 @@ function BoardingInner() {
                 <Input value={alcohol} onChange={(e) => setAlcohol(e.target.value)} inputMode="decimal" />
               </div>
             </div>
-            <div className="grid gap-3 md:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-3">
               <div className="space-y-1">
                 <Label>วันที่ตรวจ</Label>
                 <Input type="date" value={checkDate} onChange={(e) => setCheckDate(e.target.value)} />
@@ -453,121 +560,157 @@ function BoardingInner() {
                 </select>
                 {locationType === 'OTHER' ? <Input value={locationOther} onChange={(e) => setLocationOther(e.target.value)} placeholder="ระบุสถานที่" /> : null}
               </div>
-            </div>
-            <div className="flex gap-2">
-              <Button type="button" variant={conclusion === 'pass' ? 'default' : 'outline'} onClick={() => setConclusion('pass')}>ข้อสรุป ผ่าน</Button>
-              <Button type="button" variant={conclusion === 'fail' ? 'destructive' : 'outline'} onClick={() => setConclusion('fail')}>ข้อสรุป ไม่ผ่าน</Button>
+              <div className="space-y-1">
+                <Label>ข้อสรุป</Label>
+                <select
+                  className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                  value={conclusion}
+                  onChange={(e) => setConclusion(e.target.value as '' | DrugTestScreeningConclusion)}
+                >
+                  <option value="">-</option>
+                  <option value="pass">ผ่าน</option>
+                  <option value="fail">ไม่ผ่าน</option>
+                </select>
+              </div>
             </div>
             <div className="space-y-1">
               <Label>รูปการตรวจ (ไม่เกิน {MAX_WORKER_DRUG_TEST_ATTACHMENTS} รูป รูปใหญ่กว่า 500 KB จะถูกบีบ)</Label>
-              <Input type="file" accept="image/*" multiple onChange={(e) => onPickFiles(e.target.files)} />
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  onPickFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <Button type="button" variant="outline" onClick={() => photoInputRef.current?.click()}>
+                เพิ่มไฟล์รูป
+              </Button>
               <p className="text-xs text-muted-foreground">{files.length} รูปที่เลือก</p>
+              {files.map((file) => (
+                <p key={`${file.name}-${file.size}-${file.lastModified}`} className="text-xs text-muted-foreground">{file.name}</p>
+              ))}
             </div>
             <div className="space-y-1">
               <Label>หมายเหตุ</Label>
               <Textarea value={note} onChange={(e) => setNote(e.target.value)} />
             </div>
-            <Button type="button" onClick={save} disabled={saving}>
-              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-              บันทึกผลตรวจ
-            </Button>
+            <div className="flex flex-wrap items-end gap-3">
+              <Button type="button" onClick={save} disabled={saving}>
+                {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                บันทึกผลตรวจ
+              </Button>
+              <p className="pb-2 text-sm text-muted-foreground">
+                ผู้บันทึก {currentUser?.displayName || currentUser?.email || '—'} · วันเวลาบันทึกจะถูกเก็บตอนกดบันทึก
+              </p>
+            </div>
           </CardContent>
         </Card>
       ) : null}
 
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
+        <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-3 space-y-0">
           <CardTitle className="text-base">
             {selected ? `ประวัติการตรวจของ ${displayWorkerName(selected.workerId, selected.workerName)}` : 'ประวัติการตรวจ'}
           </CardTitle>
-          <Input
-            value={nameFilter}
-            onChange={(e) => setNameFilter(e.target.value)}
-            placeholder="กรองรายชื่อ"
-            className="h-9 max-w-xs"
-          />
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1">
+              <Label className="text-xs">วันตรวจ</Label>
+              <Input
+                type="date"
+                className="h-9 w-[10.75rem] px-2"
+                value={historyDateFilter}
+                onChange={(e) => {
+                  setHistoryDateFilter(e.target.value);
+                  setHistoryPage(1);
+                }}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">รายชื่อ</Label>
+              <Input
+                className="h-9 w-[12rem]"
+                value={historyNameFilter}
+                onChange={(e) => {
+                  setHistoryNameFilter(e.target.value);
+                  setHistoryPage(1);
+                }}
+                placeholder="ค้นหาชื่อ"
+              />
+            </div>
+            <div className="flex items-center gap-1 pb-0.5">
+              <Button type="button" variant="outline" size="icon" className="h-9 w-9" disabled={safeHistoryPage <= 1} onClick={() => setHistoryPage(safeHistoryPage - 1)} aria-label="หน้าก่อนหน้า">
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="min-w-[4.5rem] text-center text-sm">{safeHistoryPage} / {historyTotalPages}</span>
+              <Button type="button" variant="outline" size="icon" className="h-9 w-9" disabled={safeHistoryPage >= historyTotalPages} onClick={() => setHistoryPage(safeHistoryPage + 1)} aria-label="หน้าถัดไป">
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-muted-foreground">เรียงจากรายการล่าสุดลงไปหารายการเก่าสุด — กดรายการเพื่อดูรายละเอียดและรูป</p>
-            <ListPager page={safeHistoryPage} totalPages={historyTotalPages} onPage={setHistoryPage} />
-          </div>
+          <p className="text-xs text-muted-foreground">เรียงจากรายการล่าสุดลงไปหารายการเก่าสุด · ไม่เกิน 10 รายการต่อหน้า</p>
           {visibleHistory.length === 0 ? <p className="text-muted-foreground">ยังไม่มีประวัติ</p> : null}
           {visibleHistory.map((row) => (
             <div key={`${row.workerId}-${row.id}`} className="rounded-md border p-3">
               <div className="flex items-start justify-between gap-2">
-                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setDetail(row)}>
+                <div className="min-w-0 flex-1">
                   <div className="font-medium">
                     {displayWorkerName(row.workerId, row.workerName)} · {formatYmdLocalThaiBE(testYmd(row))} · {row.conclusion === 'fail' || row.result === 'positive' ? 'ไม่ผ่าน' : 'ผ่าน'}
                     {row.mobCycleNumber ? ` · รอบ ${row.mobCycleNumber}` : ''}
                   </div>
                   <div className="text-muted-foreground">
-                    อุณหภูมิ {row.bodyTemperatureC ?? '—'} · ความดัน {row.bloodPressureSystolic ?? '—'}/{row.bloodPressureDiastolic ?? '—'} · แอลกอฮอล์ {row.alcoholMgPercent ?? '—'} · บันทึกโดย {row.recordedByName || '—'}
+                    อุณหภูมิ {row.bodyTemperatureC ?? '—'} · ความดัน {row.bloodPressureSystolic ?? '—'}/{row.bloodPressureDiastolic ?? '—'} · แอลกอฮอล์ {row.alcoholMgPercent ?? '—'}
                   </div>
-                  <div className="mt-1 text-xs text-primary">ดูรายละเอียดและรูป</div>
-                </button>
-                {canDelete ? (
-                  <SafetyAdminDeleteButton
-                    itemLabel={`${displayWorkerName(row.workerId, row.workerName)} ${formatYmdLocalThaiBE(testYmd(row))}`}
-                    onDelete={() => deleteTest(row)}
-                  />
-                ) : null}
+                  <div className="text-muted-foreground">
+                    วันที่บันทึก {formatDateTimeThaiBE(row.recordedAt || row.createdAt) || '—'} · ผู้บันทึก {row.recordedByName || '—'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setDetail(row)}>ดู/แก้ไข</Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={printingId === row.id}
+                    onClick={() => printTest(row)}
+                  >
+                    {printingId === row.id ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Printer className="mr-1 h-4 w-4" />}
+                    พิมพ์
+                  </Button>
+                  {canDelete ? (
+                    <SafetyAdminDeleteButton
+                      itemLabel={`${displayWorkerName(row.workerId, row.workerName)} ${formatYmdLocalThaiBE(testYmd(row))}`}
+                      onDelete={() => deleteTest(row)}
+                    />
+                  ) : null}
+                </div>
               </div>
             </div>
           ))}
-          <ListPager page={safeHistoryPage} totalPages={historyTotalPages} onPage={setHistoryPage} />
         </CardContent>
       </Card>
 
-      <Dialog open={!!detail} onOpenChange={(open) => { if (!open) setDetail(null); }}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {detail ? `${displayWorkerName(detail.workerId, detail.workerName)} · ${formatYmdLocalThaiBE(testYmd(detail))}` : 'รายละเอียดการตรวจ'}
-            </DialogTitle>
-          </DialogHeader>
-          {detail ? (
-            <div className="space-y-3 text-sm">
-              <div>ผลสรุป: {detail.conclusion === 'fail' || detail.result === 'positive' ? 'ไม่ผ่าน' : 'ผ่าน'}</div>
-              <div>สถานที่: {displayLocation(detail)}</div>
-              <div>อุณหภูมิ {detail.bodyTemperatureC ?? '—'} °C · ความดัน {detail.bloodPressureSystolic ?? '—'}/{detail.bloodPressureDiastolic ?? '—'} · แอลกอฮอล์ {detail.alcoholMgPercent ?? '—'} mg%</div>
-              <div className="space-y-1">
-                <div className="font-medium">ชุดตรวจ</div>
-                {kitResultsForDisplay(detail).map((kit) => (
-                  <div key={kit.substanceKey}>{kit.substanceLabelSnapshot || kit.substanceKey}: {kit.result === 'negative' ? 'NEGATIVE' : kit.result === 'positive' ? 'POSITIVE' : 'NONE'}</div>
-                ))}
-              </div>
-              {(detail.prohibitedResults ?? []).length > 0 ? (
-                <div className="space-y-1">
-                  <div className="font-medium">สิ่งของต้องห้าม</div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1">
-                    {detail.prohibitedResults!.map((item) => (
-                      <div key={item.itemId}>{item.label}: {item.pass ? 'ไม่พบ' : 'พบ'}</div>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              {detail.note?.trim() ? <div>หมายเหตุ: {detail.note.trim()}</div> : null}
-              <div className="text-muted-foreground">บันทึกโดย {detail.recordedByName || '—'}</div>
-              <div className="space-y-2">
-                <div className="font-medium">รูปภาพ</div>
-                {listWorkerDrugTestAttachments(detail).length === 0 ? <p className="text-muted-foreground">ไม่มีรูป</p> : null}
-                <div className="flex flex-wrap gap-2">
-                  {listWorkerDrugTestAttachments(detail).map((p) => (
-                    <a key={p.id} href={p.downloadUrl} target="_blank" rel="noreferrer" className="block">
-                      {String(p.contentType || p.fileName || '').toLowerCase().includes('pdf') ? (
-                        <span className="text-primary underline">{p.fileName}</span>
-                      ) : (
-                        <img src={p.downloadUrl} alt={p.fileName} className="h-28 w-28 rounded-md border object-cover" />
-                      )}
-                    </a>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </DialogContent>
-      </Dialog>
+      {currentUser && firestore ? (
+        <SafetyBoardingDetailDialog
+          key={detail ? `${detail.workerId}-${detail.id}-${detail.editLogs?.length ?? 0}` : 'closed'}
+          test={detail}
+          workerName={detail ? displayWorkerName(detail.workerId, detail.workerName) : ''}
+          open={Boolean(detail)}
+          onOpenChange={(open) => {
+            if (!open) setDetail(null);
+          }}
+          currentUser={currentUser}
+          firestore={firestore}
+          firebaseApp={firebaseApp}
+          onPrint={printTest}
+          printing={Boolean(detail && printingId === detail.id)}
+        />
+      ) : null}
     </div>
   );
 }

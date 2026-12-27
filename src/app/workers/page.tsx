@@ -22,10 +22,8 @@ import {
   ArrowUpDown,
   Info,
   Loader2,
-  Package,
   Printer,
 } from 'lucide-react';
-import Link from 'next/link';
 import { Input } from '@/components/ui/input';
 import { NameTitleSelect } from '@/components/hr/name-title-select';
 import { Worker, ReadinessStatus, User, Position, DailyTimesheet, Assignment, WorkerStatus, Customer } from '@/lib/types';
@@ -73,7 +71,6 @@ import { PayrollScopeTag } from '@/components/hr/payroll-scope-tag';
 import { useAppUser } from '@/hooks/use-app-user';
 import { sortPositionsByDisplayName } from '@/lib/position-display';
 import { effectiveWorkerJobStatus, displayWorkerRegistryJobStatus, workerRegistryJobStatusBadgeProps, resolveWorkerOnSiteAssignment, resolveWorkerAssignedAssignment, formatWorkerOnSiteCompanyLocation, isMobilizationOpenForJobStatus, type WorkerRegistryJobStatusDisplay } from '@/lib/ops/worker-effective-job-status';
-import { isWorkerDispatchReady } from '@/lib/worker-readiness';
 import { formatWorkerNotReadyReasonDisplay } from '@/lib/hr/worker-not-ready-reason';
 import { openStandardPrintWindow } from '@/lib/documents/standard-document-print';
 import {
@@ -89,7 +86,7 @@ import {
   type WorkerAccumulatedHours,
 } from '@/lib/timesheet/worker-accumulated-hours';
 
-type WorkerSortKey = 'name' | 'hours';
+type WorkerSortKey = 'code' | 'name' | 'hours';
 type WorkerSortDir = 'asc' | 'desc';
 
 /** แยกไปท้ายตาราง — ไม่พร้อมทำงาน / หมดสัญญา / HR hold (ไม่รวม NOT READY TO ASSIGN ที่ยังอยู่กลุ่มหลัก) */
@@ -133,6 +130,25 @@ function compareWorkersByName(a: Worker, b: Worker, dir: WorkerSortDir): number 
   if (code !== 0) return dir === 'asc' ? code : -code;
   const idc = a.id.localeCompare(b.id);
   return dir === 'asc' ? idc : -idc;
+}
+
+function compareWorkersByCode(a: Worker, b: Worker, dir: WorkerSortDir): number {
+  const ca = (a.workerCode || '').trim();
+  const cb = (b.workerCode || '').trim();
+  const c = ca.localeCompare(cb, 'en', { numeric: true, sensitivity: 'base' });
+  if (c !== 0) return dir === 'asc' ? c : -c;
+  return compareWorkersByName(a, b, 'asc');
+}
+
+function compareWorkersForSort(
+  a: Worker,
+  b: Worker,
+  sort: { key: WorkerSortKey; dir: WorkerSortDir },
+  hoursMap: Map<string, WorkerAccumulatedHours>,
+): number {
+  if (sort.key === 'code') return compareWorkersByCode(a, b, sort.dir);
+  if (sort.key === 'hours') return compareWorkersByHours(a, b, sort.dir, hoursMap);
+  return compareWorkersByName(a, b, sort.dir);
 }
 
 function workerTotalHours(w: Worker, hoursMap: Map<string, WorkerAccumulatedHours>): number {
@@ -356,11 +372,7 @@ export default function WorkersPage() {
 
   const filteredWorkers = useMemo(() => {
     const list = [...searchFilteredWorkers];
-    list.sort((a, b) =>
-      workerSort.key === 'name'
-        ? compareWorkersByName(a, b, workerSort.dir)
-        : compareWorkersByHours(a, b, workerSort.dir, workerHoursById),
-    );
+    list.sort((a, b) => compareWorkersForSort(a, b, workerSort, workerHoursById));
     const mobs = allMobilizations ?? [];
     /** เอกสารไม่ครบ (NOT READY TO ASSIGN) อยู่กลุ่มหลัก — ไม่พร้อมทำงาน / หมดสัญญา / INACTIVE / HR hold ไปท้าย */
     const active: Worker[] = [];
@@ -376,11 +388,7 @@ export default function WorkersPage() {
   const orderWorkersForPrint = useCallback(
     (source: Worker[]) => {
       const list = [...source];
-      list.sort((a, b) =>
-        workerSort.key === 'name'
-          ? compareWorkersByName(a, b, workerSort.dir)
-          : compareWorkersByHours(a, b, workerSort.dir, workerHoursById),
-      );
+      list.sort((a, b) => compareWorkersForSort(a, b, workerSort, workerHoursById));
       const mobs = allMobilizations ?? [];
       const active: Worker[] = [];
       const notReadyToWork: Worker[] = [];
@@ -392,6 +400,12 @@ export default function WorkersPage() {
     },
     [workerSort, workerHoursById, allMobilizations],
   );
+
+  const toggleCodeColumnSort = () => {
+    setWorkerSort((prev) =>
+      prev.key === 'code' ? { key: 'code', dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key: 'code', dir: 'asc' },
+    );
+  };
 
   const toggleNameColumnSort = () => {
     setWorkerSort((prev) =>
@@ -465,13 +479,17 @@ export default function WorkersPage() {
     const jobStatusLabel =
       WORKER_JOB_STATUS_FILTER_OPTIONS.find((o) => o.value === jobStatusFilter)?.label || jobStatusFilter;
     const sortLabel =
-      workerSort.key === 'name'
+      workerSort.key === 'code'
         ? workerSort.dir === 'asc'
-          ? 'ชื่อ A–Z'
-          : 'ชื่อ Z–A'
-        : workerSort.dir === 'desc'
-          ? 'ชั่วโมง มาก → น้อย'
-          : 'ชั่วโมง น้อย → มาก';
+          ? 'รหัส น้อย → มาก'
+          : 'รหัส มาก → น้อย'
+        : workerSort.key === 'name'
+          ? workerSort.dir === 'asc'
+            ? 'ชื่อ A–Z'
+            : 'ชื่อ Z–A'
+          : workerSort.dir === 'desc'
+            ? 'ชั่วโมง มาก → น้อย'
+            : 'ชั่วโมง น้อย → มาก';
     return {
       searchTerm: workerSearchQuery,
       positionFilterLabel: positionLabel,
@@ -618,15 +636,63 @@ export default function WorkersPage() {
     }
   };
 
+  const registryListBadgeClass =
+    'text-[10px] px-1.5 py-0 h-5 gap-0.5 font-semibold [&_svg]:size-2.5';
+
   const getReadinessBadge = (status: ReadinessStatus) => {
     switch (status) {
-      case 'READY': return <Badge className="bg-green-600 text-white"><CheckCircle2 className="h-3 w-3 mr-1" /> READY</Badge>;
-      case 'MISSING_CERTIFICATE': return <Badge variant="outline" className="border-amber-500 text-amber-700 bg-amber-50" title="ใบเซอร์บังคับตามตำแหน่งยังไม่ครบ"><ShieldAlert className="h-3 w-3 mr-1" /> เซอร์ไม่ครบ</Badge>;
-      case 'MEDICAL_EXPIRED': return <Badge variant="destructive"><AlertCircle className="h-3 w-3 mr-1" /> MED EXPIRED</Badge>;
-      case 'DRUG_TEST_EXPIRED': return <Badge variant="outline" className="border-orange-500 text-orange-700 bg-orange-50"><AlertCircle className="h-3 w-3 mr-1" /> DRUG EXPIRED</Badge>;
-      case 'DOCUMENT_EXPIRED': return <Badge variant="outline" className="border-rose-500 text-rose-700 bg-rose-50"><FileQuestion className="h-3 w-3 mr-1" /> DOC EXPIRED</Badge>;
-      case 'BLOCKED': return <Badge variant="destructive"><ShieldAlert className="h-3 w-3 mr-1" /> BLOCKED</Badge>;
-      default: return <Badge variant="secondary"><FileQuestion className="h-3 w-3 mr-1" /> PENDING</Badge>;
+      case 'READY':
+        return (
+          <Badge className={cn('bg-green-600 text-white', registryListBadgeClass)}>
+            <CheckCircle2 className="shrink-0" /> READY
+          </Badge>
+        );
+      case 'MISSING_CERTIFICATE':
+        return (
+          <Badge
+            variant="outline"
+            className={cn('border-amber-500 text-amber-700 bg-amber-50', registryListBadgeClass)}
+            title="ใบเซอร์บังคับตามตำแหน่งยังไม่ครบ"
+          >
+            <ShieldAlert className="shrink-0" /> เซอร์ไม่ครบ
+          </Badge>
+        );
+      case 'MEDICAL_EXPIRED':
+        return (
+          <Badge variant="destructive" className={registryListBadgeClass}>
+            <AlertCircle className="shrink-0" /> MED EXPIRED
+          </Badge>
+        );
+      case 'DRUG_TEST_EXPIRED':
+        return (
+          <Badge
+            variant="outline"
+            className={cn('border-orange-500 text-orange-700 bg-orange-50', registryListBadgeClass)}
+          >
+            <AlertCircle className="shrink-0" /> DRUG EXPIRED
+          </Badge>
+        );
+      case 'DOCUMENT_EXPIRED':
+        return (
+          <Badge
+            variant="outline"
+            className={cn('border-rose-500 text-rose-700 bg-rose-50', registryListBadgeClass)}
+          >
+            <FileQuestion className="shrink-0" /> DOC EXPIRED
+          </Badge>
+        );
+      case 'BLOCKED':
+        return (
+          <Badge variant="destructive" className={registryListBadgeClass}>
+            <ShieldAlert className="shrink-0" /> BLOCKED
+          </Badge>
+        );
+      default:
+        return (
+          <Badge variant="secondary" className={registryListBadgeClass}>
+            <FileQuestion className="shrink-0" /> PENDING
+          </Badge>
+        );
     }
   };
 
@@ -640,10 +706,13 @@ export default function WorkersPage() {
       kind === 'positive' ||
       (kind === 'partial' && drugText);
     return (
-      <div className="flex flex-col gap-1 items-start max-w-[240px]">
+      <div className="flex flex-col gap-0.5 items-start max-w-[240px]">
         {workerEmploymentNotReadyToWork(worker) ? (
-          <Badge variant="outline" className="border-orange-500 text-orange-900 bg-orange-50 font-semibold">
-            <AlertCircle className="h-3 w-3 mr-1" /> ไม่พร้อมทำงาน
+          <Badge
+            variant="outline"
+            className={cn('border-orange-500 text-orange-900 bg-orange-50', registryListBadgeClass)}
+          >
+            <AlertCircle className="shrink-0" /> ไม่พร้อมทำงาน
           </Badge>
         ) : (
           getReadinessBadge(worker.readinessStatus)
@@ -671,16 +740,6 @@ export default function WorkersPage() {
           </span>
         ) : mobDrugExpired ? (
           <span className="text-[10px] leading-snug text-orange-700 font-medium">รอตรวจใหม่ (mob)</span>
-        ) : null}
-        {isWorkerDispatchReady(worker) && worker.storeEquipmentReadiness === 'pending' ? (
-          <Link
-            href="/store/issue"
-            className="text-[10px] leading-snug font-semibold text-amber-800 inline-flex items-center gap-1 hover:underline underline-offset-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Package className="h-3 w-3 shrink-0" />
-            คลัง: PPE/อุปกรณ์ค้าง — ไปเบิกตามงานมอบหมาย
-          </Link>
         ) : null}
       </div>
     );
@@ -872,88 +931,112 @@ export default function WorkersPage() {
               <Table>
                 <TableHeader className="bg-muted/50">
                   <TableRow>
-                    <TableHead className="py-2.5 pl-6">
+                    <TableHead className="w-[7.5rem] py-1.5 pl-6">
+                      <button
+                        type="button"
+                        onClick={toggleCodeColumnSort}
+                        className={cn(
+                          'inline-flex max-w-full items-start gap-1 rounded-md px-1 py-0 text-left text-xs font-bold leading-none',
+                          'hover:bg-muted/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
+                        )}
+                      >
+                        <span className="min-w-0 leading-none flex flex-col text-xs">
+                          <span>รหัสคนงาน</span>
+                          <span className="text-[8px] font-semibold text-muted-foreground leading-none">Worker Code</span>
+                        </span>
+                        {workerSort.key === 'code' ? (
+                          workerSort.dir === 'asc' ? (
+                            <ArrowUp className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                          ) : (
+                            <ArrowDown className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                          )
+                        ) : (
+                          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-60" aria-hidden />
+                        )}
+                      </button>
+                    </TableHead>
+                    <TableHead className="min-w-[11rem] py-1.5">
                       <button
                         type="button"
                         onClick={toggleNameColumnSort}
                         className={cn(
-                          'inline-flex max-w-full items-start gap-1.5 rounded-md px-1 py-0.5 -ml-1 text-left text-sm font-bold',
+                          'inline-flex max-w-full items-start gap-1 rounded-md px-1 py-0 text-left text-xs font-bold leading-none',
                           'hover:bg-muted/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
                         )}
                       >
-                        <span className="min-w-0 leading-tight flex flex-col">
-                          <span>รหัส / ชื่อคนงาน</span>
-                          <span className="text-[10px] font-semibold text-muted-foreground">Field Worker</span>
+                        <span className="min-w-0 leading-none flex flex-col text-xs">
+                          <span>ชื่อคนงาน</span>
+                          <span className="text-[8px] font-semibold text-muted-foreground leading-none">Field Worker</span>
                         </span>
                         {workerSort.key === 'name' ? (
                           workerSort.dir === 'asc' ? (
-                            <ArrowUp className="h-4 w-4 shrink-0 text-primary mt-0.5" aria-hidden />
+                            <ArrowUp className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
                           ) : (
-                            <ArrowDown className="h-4 w-4 shrink-0 text-primary mt-0.5" aria-hidden />
+                            <ArrowDown className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
                           )
                         ) : (
-                          <ArrowUpDown className="h-4 w-4 shrink-0 text-muted-foreground opacity-60 mt-0.5" aria-hidden />
+                          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-60" aria-hidden />
                         )}
                       </button>
                     </TableHead>
-                    <TableHead className="py-2.5 text-center font-bold whitespace-nowrap">
-                      <span className="leading-tight flex flex-col items-center">
+                    <TableHead className="py-1.5 text-center font-bold whitespace-nowrap">
+                      <span className="leading-none flex flex-col items-center text-xs">
                         <span>ประเภทลูกจ้าง</span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Engagement</span>
+                        <span className="text-[8px] font-semibold text-muted-foreground leading-none">Engagement</span>
                       </span>
                     </TableHead>
-                    <TableHead className="py-2.5 text-center">
+                    <TableHead className="py-1.5 text-center">
                       <button
                         type="button"
                         onClick={toggleHoursColumnSort}
                         className={cn(
-                          'inline-flex items-start justify-center gap-1.5 rounded-md px-1 py-0.5 text-sm font-bold mx-auto',
+                          'inline-flex items-start justify-center gap-1 rounded-md px-1 py-0 text-xs font-bold leading-none mx-auto',
                           'hover:bg-muted/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
                         )}
                       >
-                        <span className="leading-tight flex flex-col items-center">
+                        <span className="leading-none flex flex-col items-center text-xs">
                           <span>ชั่วโมงทำงานสะสม</span>
-                          <span className="text-[10px] font-semibold text-muted-foreground">Work Hours</span>
+                          <span className="text-[8px] font-semibold text-muted-foreground leading-none">Work Hours</span>
                         </span>
                         {workerSort.key === 'hours' ? (
                           workerSort.dir === 'desc' ? (
-                            <ArrowDown className="h-4 w-4 shrink-0 text-primary mt-0.5" aria-hidden />
+                            <ArrowDown className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
                           ) : (
-                            <ArrowUp className="h-4 w-4 shrink-0 text-primary mt-0.5" aria-hidden />
+                            <ArrowUp className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
                           )
                         ) : (
-                          <ArrowUpDown className="h-4 w-4 shrink-0 text-muted-foreground opacity-60 mt-0.5" aria-hidden />
+                          <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-60" aria-hidden />
                         )}
                       </button>
                     </TableHead>
-                    <TableHead className="py-2.5 text-center font-bold">
-                      <span className="leading-tight flex flex-col items-center">
+                    <TableHead className="py-1.5 text-center font-bold">
+                      <span className="leading-none flex flex-col items-center text-xs">
                         <span>ชั่วโมงสแตนบายสะสม</span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Standby Hours</span>
+                        <span className="text-[8px] font-semibold text-muted-foreground leading-none">Standby Hours</span>
                       </span>
                     </TableHead>
-                    <TableHead className="py-2.5 text-center font-bold">
-                      <span className="leading-tight flex flex-col items-center">
+                    <TableHead className="py-1.5 text-center font-bold">
+                      <span className="leading-none flex flex-col items-center text-xs">
                         <span>ตำแหน่งหลัก</span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Position</span>
+                        <span className="text-[8px] font-semibold text-muted-foreground leading-none">Position</span>
                       </span>
                     </TableHead>
-                    <TableHead className="py-2.5 font-bold min-w-[200px]">
-                      <span className="leading-tight flex flex-col">
+                    <TableHead className="py-1.5 font-bold min-w-[200px]">
+                      <span className="leading-none flex flex-col text-xs">
                         <span>ความพร้อม</span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Readiness</span>
+                        <span className="text-[8px] font-semibold text-muted-foreground leading-none">Readiness</span>
                       </span>
                     </TableHead>
-                    <TableHead className="py-2.5 font-bold">
-                      <span className="leading-tight flex flex-col">
+                    <TableHead className="py-1.5 font-bold">
+                      <span className="leading-none flex flex-col text-xs">
                         <span>สถานะงาน</span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Job Status</span>
+                        <span className="text-[8px] font-semibold text-muted-foreground leading-none">Job Status</span>
                       </span>
                     </TableHead>
-                    <TableHead className="py-2.5 text-right font-bold pr-6">
-                      <span className="leading-tight inline-flex flex-col items-end">
+                    <TableHead className="py-1.5 text-right font-bold pr-6">
+                      <span className="leading-none inline-flex flex-col items-end text-xs">
                         <span>การจัดการ</span>
-                        <span className="text-[10px] font-semibold text-muted-foreground">Actions</span>
+                        <span className="text-[8px] font-semibold text-muted-foreground leading-none">Actions</span>
                       </span>
                     </TableHead>
                   </TableRow>
@@ -991,49 +1074,65 @@ export default function WorkersPage() {
                           className="cursor-pointer hover:bg-muted/30 group transition-colors"
                           onClick={() => router.push(`/workers/${worker.id}`)}
                         >
-                          <TableCell className="py-2.5 pl-6">
-                            <div className="flex flex-col gap-0.5">
-                              <span className="text-[10px] font-mono font-bold text-primary bg-primary/5 w-fit px-1.5 rounded border border-primary/10">
-                                {worker.workerCode || 'NO CODE'}
-                              </span>
-                              <span className="font-bold text-sm text-primary leading-snug">
+                          <TableCell className="py-[0.45rem] pl-6 align-middle">
+                            <span className="text-[10px] font-mono font-bold text-primary bg-primary/5 inline-block px-1.5 rounded border border-primary/10 whitespace-nowrap">
+                              {worker.workerCode || 'NO CODE'}
+                            </span>
+                          </TableCell>
+                          <TableCell className="py-[0.45rem] align-middle">
+                            <div className="flex flex-col gap-0.5 min-w-0">
+                              <span className="font-bold text-xs text-primary leading-tight">
                                 {worker.firstName} {worker.lastName}
                               </span>
                               <span className="text-[10px] text-muted-foreground font-mono leading-none">{worker.thaiNationalId}</span>
                             </div>
                           </TableCell>
-                          <TableCell className="py-2.5 text-center">
+                          <TableCell className="py-[0.45rem] text-center">
                             {worker.payrollEngagementKind === 'LUMP_SUM' ? (
                               <Badge
                                 variant="outline"
-                                className="bg-amber-50 text-amber-900 border-amber-200 font-semibold whitespace-nowrap"
+                                className={cn(
+                                  'bg-amber-50 text-amber-900 border-amber-200 whitespace-nowrap',
+                                  registryListBadgeClass,
+                                )}
                               >
                                 ลูกจ้างเหมา
                               </Badge>
                             ) : (
                               <Badge
                                 variant="outline"
-                                className="bg-primary/5 text-primary border-primary/20 font-semibold whitespace-nowrap"
+                                className={cn(
+                                  'bg-primary/5 text-primary border-primary/20 whitespace-nowrap',
+                                  registryListBadgeClass,
+                                )}
                               >
                                 ลูกจ้างบริษัท
                               </Badge>
                             )}
                           </TableCell>
-                          <TableCell className="py-2.5 text-center">
-                            <div className="font-black text-primary">{workedHours.toLocaleString()} ชม.</div>
+                          <TableCell className="py-[0.45rem] text-center">
+                            <div className="font-black text-primary text-xs">{workedHours.toLocaleString()} ชม.</div>
                           </TableCell>
-                          <TableCell className="py-2.5 text-center">
-                            <div className="font-semibold text-muted-foreground">{standbyHours.toLocaleString()} ชม.</div>
+                          <TableCell className="py-[0.45rem] text-center">
+                            <div className="font-semibold text-muted-foreground text-xs">
+                              {standbyHours.toLocaleString()} ชม.
+                            </div>
                           </TableCell>
-                          <TableCell className="py-2.5 text-center">
-                            <Badge variant="outline" className="bg-primary/5 text-primary border-primary/20">
+                          <TableCell className="py-[0.45rem] text-center">
+                            <Badge
+                              variant="outline"
+                              className={cn('bg-primary/5 text-primary border-primary/20', registryListBadgeClass)}
+                            >
                               {position?.positionName || position?.positionNameTh || worker.currentPositionId || 'N/A'}
                             </Badge>
                           </TableCell>
-                          <TableCell className="py-2.5" onClick={(e) => e.stopPropagation()}>{renderReadinessCell(worker)}</TableCell>
-                          <TableCell className="py-2.5">
+                          <TableCell className="py-[0.45rem]" onClick={(e) => e.stopPropagation()}>{renderReadinessCell(worker)}</TableCell>
+                          <TableCell className="py-[0.45rem]">
                             <div className="flex flex-col gap-0.5 min-w-0 max-w-[16rem]">
-                              <Badge variant={jobBadge.variant} className={cn(jobBadge.className, 'w-fit')}>
+                              <Badge
+                                variant={jobBadge.variant}
+                                className={cn(jobBadge.className, registryListBadgeClass, 'w-fit [&_svg]:size-2.5')}
+                              >
                                 {jobBadge.label}
                               </Badge>
                               {jobSiteLabel ? (
@@ -1057,13 +1156,13 @@ export default function WorkersPage() {
                               ) : null}
                             </div>
                           </TableCell>
-                          <TableCell className="py-2.5 text-right pr-6">
+                          <TableCell className="py-[0.45rem] text-right pr-6">
                             <div className="flex items-center justify-end gap-1">
                               {canDeleteWorkerRecord && (
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                                  className="h-7 w-7 text-destructive hover:text-destructive hover:bg-destructive/10"
                                   title="ลบทะเบียนคนงาน (เฉพาะผู้จัดการ/แอดมิน)"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -1071,19 +1170,19 @@ export default function WorkersPage() {
                                     setDeleteTarget(worker);
                                   }}
                                 >
-                                  <Trash2 className="h-5 w-5" />
+                                  <Trash2 className="h-4 w-4" />
                                 </Button>
                               )}
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="group-hover:text-primary transition-colors"
+                                className="h-7 w-7 group-hover:text-primary transition-colors"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   router.push(`/workers/${worker.id}`);
                                 }}
                               >
-                                <ChevronRight className="h-5 w-5" />
+                                <ChevronRight className="h-4 w-4" />
                               </Button>
                             </div>
                           </TableCell>
@@ -1099,7 +1198,7 @@ export default function WorkersPage() {
                       if (filteredWorkers.active.length > 0) {
                         rows.push(
                           <TableRow key="__not-ready-to-work-section__" className="bg-orange-50/80 hover:bg-orange-50/80">
-                            <TableCell colSpan={7} className="py-2.5 pl-6 text-xs font-bold uppercase tracking-wide text-orange-900">
+                            <TableCell colSpan={9} className="py-[0.45rem] pl-6 text-xs font-bold uppercase tracking-wide text-orange-900">
                               ไม่พร้อมทำงาน (Not Ready to Work) — {filteredWorkers.notReadyToWork.length} คน
                             </TableCell>
                           </TableRow>,
@@ -1111,7 +1210,7 @@ export default function WorkersPage() {
                   })()}
                   {filteredWorkers.all.length === 0 && !isCollectionLoading && (
                     <TableRow>
-                      <TableCell colSpan={7} className="text-center py-20 text-muted-foreground italic">
+                      <TableCell colSpan={9} className="text-center py-20 text-muted-foreground italic">
                         {(workers?.length ?? 0) === 0
                           ? 'ยังไม่มีข้อมูลคนงานในระบบ'
                           : workerSearchQuery.trim()

@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { collection, query, where } from 'firebase/firestore';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
@@ -9,11 +9,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { Loader2, ShoppingCart, ChevronRight, ClipboardList, Layers, UserPlus } from 'lucide-react';
+import {
+  Loader2,
+  ShoppingCart,
+  ChevronRight,
+  ChevronDown,
+  ClipboardList,
+  Layers,
+  UserPlus,
+} from 'lucide-react';
 import type { Assignment, Customer, JobMode, MainContract, PoActiveBundle, PurchaseOrder, POLine, Wave, Position } from '@/lib/types';
 import {
   aggregateActiveLineTotals,
   buildPoFulfillmentByLine,
+  bundleQuotaTotalsWithContractRoster,
   type PoLineFulfillmentRow,
 } from '@/lib/ops/po-fulfillment-read-model';
 import { resolvePoActiveBundleKeyForPo } from '@/lib/ops/po-active-bundle';
@@ -291,6 +300,17 @@ export function PoQuotaQueueTable({
   loading: boolean;
   emptyMessage?: string;
 }) {
+  const [expandedBundleKeys, setExpandedBundleKeys] = useState<Set<string>>(() => new Set());
+
+  const toggleBundleLineDetails = (bundleKey: string) => {
+    setExpandedBundleKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(bundleKey)) next.delete(bundleKey);
+      else next.add(bundleKey);
+      return next;
+    });
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground text-sm">
@@ -373,6 +393,7 @@ export function PoQuotaQueueTable({
             : `/po-active/${encodeURIComponent(bundleKey)}`;
           const secondaryLabel = isOrphan ? 'เปิด PO' : 'เปิด PO Active';
           const poCodesLine = pos.map((p) => p.poCode).join(', ');
+          const linesExpanded = expandedBundleKeys.has(bundleKey);
           return (
             <Fragment key={bundleKey}>
               <TableRow className="align-top">
@@ -391,9 +412,26 @@ export function PoQuotaQueueTable({
                     <p className="text-[11px] text-muted-foreground">
                       <span className="font-medium text-foreground">PO ในชุด:</span> {poCodesLine}
                     </p>
-                    <p className="text-[10px] text-muted-foreground pt-0.5">
-                      {activeLines.length} บรรทัดโควต้า (รวมทุก PO ในชุด) — รายละเอียดด้านล่าง
-                    </p>
+                    {activeLines.length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-1.5 -ml-1.5 mt-0.5 w-fit text-[11px] font-semibold text-primary hover:bg-primary/10"
+                        onClick={() => toggleBundleLineDetails(bundleKey)}
+                      >
+                        {linesExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 mr-1 shrink-0" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 mr-1 shrink-0" />
+                        )}
+                        {linesExpanded
+                          ? 'ซ่อนรายละเอียดบรรทัดโควต้า'
+                          : `ขยายรายละเอียด (${activeLines.length} บรรทัด)`}
+                      </Button>
+                    ) : (
+                      <p className="text-[10px] text-muted-foreground pt-0.5">ไม่มีบรรทัดโควต้า active</p>
+                    )}
                   </div>
                 </TableCell>
                 <TableCell className="hidden md:table-cell text-sm text-muted-foreground max-w-[180px]">
@@ -438,6 +476,7 @@ export function PoQuotaQueueTable({
                   </div>
                 </TableCell>
               </TableRow>
+              {linesExpanded && activeLines.length > 0 ? (
               <TableRow key={`${bundleKey}-lines`} className="border-b-2">
                 <TableCell colSpan={8} className="p-0 bg-muted/15">
                   <div className="px-3 py-3 sm:px-4 md:pl-8 w-full min-w-0 overflow-x-auto">
@@ -517,6 +556,7 @@ export function PoQuotaQueueTable({
                   </div>
                 </TableCell>
               </TableRow>
+              ) : null}
             </Fragment>
           );
         })}
@@ -644,8 +684,8 @@ export function PoAssignmentBundleLandingPanel({
                 ? 'เพื่อดูรายชื่อคนทั้งหมดในชุดและเปิดหน้าเตรียมความพร้อม / Final clearance'
                 : 'เพื่อดูรายการมอบหมายและสร้างการมอบหมายภายในชุดเดียวกัน'}
               <span className="block mt-1.5 text-muted-foreground">
-                คอลัมน์ <strong>สถานะ MOB</strong> แยกจำนวนที่ <strong>ผ่าน</strong> เกณฑ์ขึ้นตารางลงเวลา กับ{' '}
-                <strong>รอตรวจสอบ</strong> (มอบหมายแล้วแต่ยังไม่ mobilization ครบตาม Wave Board)
+                <strong>มอบหมายแล้ว</strong> = คนในสัญญาชุดนี้ที่ยังถือสล็อต (รวมรอ mob / รอ remob) · คอลัมน์{' '}
+                <strong>สถานะ MOB</strong> แยก <strong>ผ่าน</strong> กับ <strong>รอตรวจสอบ</strong> ตาม Wave Board
               </span>
             </CardDescription>
           </div>
@@ -674,6 +714,7 @@ export function PoAssignmentBundleLandingPanel({
               const cust = customers?.find((c) => c.id === customerId);
               const poCodesLine = pos.map((p) => p.poCode).join(', ');
               const poIdSet = new Set(pos.map((p) => p.id));
+              const displayTotals = bundleQuotaTotalsWithContractRoster(totals, assignments, poIdSet);
               const { mobPassed, mobWaiting } = countMobTimesheetSlotsForPoScope(assignments, poIdSet);
               const manageHref = `${listBasePath}?poActiveBundleId=${encodeURIComponent(bundleKey)}`;
               const assignHref = `/assignments?poActiveBundleId=${encodeURIComponent(bundleKey)}&openDialog=1`;
@@ -698,8 +739,8 @@ export function PoAssignmentBundleLandingPanel({
                   <TableCell className="hidden md:table-cell text-xs font-mono text-muted-foreground max-w-[240px]">
                     {poCodesLine}
                   </TableCell>
-                  <TableCell className="text-center font-semibold">{totals.required}</TableCell>
-                  <TableCell className="text-center">{totals.assigned}</TableCell>
+                  <TableCell className="text-center font-semibold">{displayTotals.required}</TableCell>
+                  <TableCell className="text-center">{displayTotals.assigned}</TableCell>
                   <TableCell className="text-center text-xs align-middle">
                     <div className="flex flex-col items-center gap-1 py-0.5">
                       <Badge className="bg-emerald-700 hover:bg-emerald-700 text-white border-transparent shadow-none font-semibold tabular-nums">
@@ -715,10 +756,10 @@ export function PoAssignmentBundleLandingPanel({
                   </TableCell>
                   <TableCell className="text-center">
                     <Badge
-                      variant={totals.openSlots > 0 ? 'default' : 'secondary'}
-                      className={totals.openSlots > 0 ? 'bg-amber-100 text-amber-900 border-amber-200 font-bold' : ''}
+                      variant={displayTotals.openSlots > 0 ? 'default' : 'secondary'}
+                      className={displayTotals.openSlots > 0 ? 'bg-amber-100 text-amber-900 border-amber-200 font-bold' : ''}
                     >
-                      {totals.openSlots}
+                      {displayTotals.openSlots}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-right pr-6 py-4">

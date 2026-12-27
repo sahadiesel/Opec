@@ -15,6 +15,7 @@ import { isSystemAdmin } from '@/lib/permission-core';
 import { useToast } from '@/hooks/use-toast';
 import { uploadDocumentHeaderImage } from '@/lib/storage/company-document-assets';
 import { companyLogoUrlForPrint } from '@/lib/storage/print-signature-image';
+import { DEFAULT_PLATFORM_UPDATE_YMD, formatPlatformUpdateLabel } from '@/hooks/use-company-document-profile';
 import { Loader2, ShieldAlert, Building2, Save, ImageIcon, Upload, X } from 'lucide-react';
 
 type CompanyDocumentProfile = {
@@ -32,6 +33,8 @@ type CompanyDocumentProfile = {
   documentHeaderLogoUrl?: string | null;
   /** รูปตรายาง — แสดง ~2"×2" */
   documentHeaderStampUrl?: string | null;
+  /** วันที่อัปเดตแพลตฟอร์ม YYYY-MM-DD */
+  platformUpdateDate?: string;
   /** หนังสือรับรองหัก ณ ที่จ่าย (PDF) — ควบคุมลายเซ็น/ตราประทับ/ข้อความระบบ */
   whtCertificateDisplay?: {
     showSignatureImage?: boolean;
@@ -52,6 +55,7 @@ export default function DocumentProfileAdminPage() {
   const { currentUser, isLoading: userLoading } = useAppUser();
   const { toast } = useToast();
   const [isSaving, setIsSaving] = useState(false);
+  const [isSavingVersion, setIsSavingVersion] = useState(false);
   const [draft, setDraft] = useState<CompanyDocumentProfile>({});
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingStamp, setUploadingStamp] = useState(false);
@@ -96,6 +100,43 @@ export default function DocumentProfileAdminPage() {
         else setUploadingStamp(false);
       }
     };
+
+  const handleVersionUpdate = async () => {
+    if (!profileRef || !currentUser || !canManage) return;
+    const platformUpdateDate = (draft.platformUpdateDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(platformUpdateDate)) {
+      toast({
+        variant: 'destructive',
+        title: 'วันที่ไม่ถูกต้อง',
+        description: 'เลือกวันที่อัปเดตก่อนกด Version update',
+      });
+      return;
+    }
+    setIsSavingVersion(true);
+    try {
+      await setDoc(
+        profileRef,
+        {
+          platformUpdateDate,
+          updatedAt: Date.now(),
+          updatedBy: currentUser.displayName,
+        },
+        { merge: true },
+      );
+      toast({
+        title: 'อัปเดตแล้ว',
+        description: `หัวเว็บแสดง Update ${formatPlatformUpdateLabel(platformUpdateDate)}`,
+      });
+    } catch (error: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'บันทึกไม่สำเร็จ',
+        description: error instanceof Error ? error.message : 'เกิดข้อผิดพลาด',
+      });
+    } finally {
+      setIsSavingVersion(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!profileRef || !currentUser || !canManage) return;
@@ -165,10 +206,32 @@ export default function DocumentProfileAdminPage() {
         <div className="flex items-center gap-3">
           <Building2 className="h-7 w-7 text-primary" />
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-primary">Document Header Profile</h1>
-            <p className="text-muted-foreground">ตั้งค่าชื่อบริษัทและที่อยู่สำหรับหัวเอกสารทุกประเภท</p>
+            <h1 className="text-3xl font-bold tracking-tight text-primary">Company Setting</h1>
+            <p className="text-muted-foreground">ตั้งค่าบริษัท หัวเอกสาร และวันที่อัปเดตที่แสดงบนหัวเว็บ</p>
           </div>
         </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Version update</CardTitle>
+            <CardDescription>วันที่นี้แสดงที่หัวซ้ายของเว็บ เป็นบรรทัด Update</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="grid w-full max-w-xs gap-2">
+              <Label htmlFor="platform-update-date">วันที่อัปเดต</Label>
+              <Input
+                id="platform-update-date"
+                type="date"
+                value={draft.platformUpdateDate || DEFAULT_PLATFORM_UPDATE_YMD}
+                onChange={(e) => setDraft({ ...draft, platformUpdateDate: e.target.value })}
+              />
+            </div>
+            <Button type="button" onClick={handleVersionUpdate} disabled={isSavingVersion} className="gap-2">
+              {isSavingVersion ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Version update
+            </Button>
+          </CardContent>
+        </Card>
 
         <Card>
           <CardHeader>

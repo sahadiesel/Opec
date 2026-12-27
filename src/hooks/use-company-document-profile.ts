@@ -18,11 +18,23 @@ export type CompanyDocumentProfileNames = {
   documentHeaderLogoUrl?: string;
   /** URL รูปตรายาง (ถ้ามี) */
   documentHeaderStampUrl?: string;
+  /** วันที่อัปเดตแพลตฟอร์ม รูปแบบ YYYY-MM-DD — แสดงบนหัวซ้ายของเว็บ */
+  platformUpdateDate?: string;
   whtCertificateDisplay?: {
     authorizedSignerName?: string;
     signerPosition?: string;
   };
 };
+
+export const DEFAULT_PLATFORM_UPDATE_YMD = '2026-12-26';
+
+/** แสดงวันที่อัปเดตแบบเดียวกับหัวเว็บ เช่น 26.12.2026 */
+export function formatPlatformUpdateLabel(ymd?: string | null): string {
+  const value = (ymd || '').trim() || DEFAULT_PLATFORM_UPDATE_YMD;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return '26.12.2026';
+  return `${match[3]}.${match[2]}.${match[1]}`;
+}
 
 /** ที่อยู่บริษัทภาษาไทยสำหรับเอกสาร TH — ตรงกับ `companyProfileAddressForPrintLocale(..., 'th')` */
 export function companyProfileThaiAddress(

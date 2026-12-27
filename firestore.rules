@@ -1028,7 +1028,14 @@ service cloud.firestore {
       allow create: if internalWriteOk()
         && userRole() in ['system_admin', 'operations_officer', 'operations_manager', 'hr_manager'];
       allow update: if internalWriteOk()
-        && userRole() in ['system_admin', 'operations_manager', 'hr_manager'];
+        && (
+          userRole() in ['system_admin', 'operations_manager', 'hr_manager']
+          || (
+            userRole() == 'operations_officer'
+            && resource.data.status in ['RECORDED', 'PENDING_APPROVAL']
+            && request.resource.data.status in ['RECORDED', 'PENDING_APPROVAL']
+          )
+        );
       allow delete: if isAdmin();
     }
     match /safety_hour_resets/{id} {

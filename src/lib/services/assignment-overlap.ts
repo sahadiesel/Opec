@@ -3,7 +3,7 @@ import { assignmentReleasedFromPoLineQuota } from '@/lib/ops/po-fulfillment-read
 
 /**
  * Statuses where a worker is considered "occupied" and cannot be assigned elsewhere.
- * DEMOBILIZED and CLOSED mean the worker is free.
+ * CLOSED / unassignedAt mean the worker is free — DEMOBILIZED between mob cycles still holds quota on the PO.
  */
 const BLOCKING_STATUSES: Set<DeploymentStatus> = new Set([
   'DRAFT',

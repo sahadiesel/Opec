@@ -14,6 +14,8 @@ import type { DailyTimesheet, SafetyHourReset, SafetyIncident } from '@/lib/type
 import { hoursAfterReset, latestResetYmd } from '@/lib/safety/hours';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
+import { safetyIncidentInjuryLabel } from '@/lib/safety/incident-injury';
+import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
 
 function recordedAtMs(): number {
   return Date.now();
@@ -135,7 +137,17 @@ export default function SafetyApprovalsPage() {
             {pending.map((row) => (
               <div key={row.id} className="space-y-2 rounded-md border p-3 text-sm">
                 <div className="font-medium">{row.incidentDate} · {row.workerName || 'ไม่ระบุคน'} · {row.projectName || '—'}</div>
+                <div className="text-muted-foreground">{safetyIncidentInjuryLabel(row)}</div>
                 <p>{row.description}</p>
+                {(row.photos ?? []).length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {row.photos.map((photo) => (
+                      <a key={photo.id} href={photo.downloadUrl} target="_blank" rel="noreferrer" className="text-primary underline">
+                        {isPdfAttachment(photo) ? `PDF · ${photo.fileName}` : photo.fileName}
+                      </a>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="text-muted-foreground">บันทึกโดย {row.recordedByName} · ชั่วโมงก่อนรีเซ็ตตอนบันทึก {row.hoursBeforeReset ?? '—'}</div>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" disabled={busyId === row.id} onClick={() => approve(row)}>อนุมัติและรีเซ็ตชั่วโมง</Button>

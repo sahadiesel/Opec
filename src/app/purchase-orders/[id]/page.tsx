@@ -24,16 +24,20 @@ import {
   Save,
   Lock,
   X,
+  RotateCcw,
+  UserMinus,
+  ShieldAlert,
 } from 'lucide-react';
 import { useFirestore, useDoc, useCollection, useMemoFirebase } from '@/firebase';
-import { doc, collection, query, where, updateDoc, getDocs, writeBatch } from 'firebase/firestore';
+import { doc, collection, query, where, updateDoc, getDocs, writeBatch, type DocumentData } from 'firebase/firestore';
 import { 
   PurchaseOrder, 
   POLine, 
   Customer, 
   MainContract, 
   Position, 
-  Assignment, 
+  Assignment,
+  Worker,
   Quotation,
   Wave,
   ContractBillingMode,
@@ -55,6 +59,19 @@ import {
   aggregateActiveLineTotals,
   buildPoFulfillmentByLine,
 } from '@/lib/ops/po-fulfillment-read-model';
+import {
+  assignmentDeploymentStatusLabelTh,
+  buildMobilizationUnassignPatch,
+  listAssignmentsBlockingPurchaseOrderClose,
+  listAssignmentsWaitingMobBeforePurchaseOrderClose,
+  purchaseOrderContractCloseBlocked,
+} from '@/lib/ops/po-close-assignment-policy';
+import { pickRosterLinePerWorker } from '@/lib/ops/assignment-roster';
+import {
+  compareAssignmentWorkerNamesTh,
+  mobilizationWorkerNameFromWorker,
+} from '@/lib/ops/mobilization-worker-name';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   normalizePoActiveBundleId,
   rebuildAllPoActiveBundlesForCustomer,
@@ -139,12 +156,38 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
   );
   const fulfillmentTotals = useMemo(() => aggregateActiveLineTotals(fulfillmentRows), [fulfillmentRows]);
 
+  const isContractBasedPO = (po?.poType || 'contract') === 'contract';
+
+  const poCloseBlockingAssignments = useMemo(
+    () => listAssignmentsBlockingPurchaseOrderClose(allAssignments, id),
+    [allAssignments, id],
+  );
+  const workersQuery = useMemoFirebase(
+    () => (firestore && canViewPo && isContractBasedPO ? collection(firestore, 'workers') : null),
+    [firestore, canViewPo, isContractBasedPO],
+  );
+  const { data: allWorkers } = useCollection<Worker>(workersQuery as any);
+
+  const poCloseWaitingMobAssignments = useMemo(() => {
+    const raw = listAssignmentsWaitingMobBeforePurchaseOrderClose(allAssignments, id);
+    return pickRosterLinePerWorker(raw).sort((a, b) =>
+      compareAssignmentWorkerNamesTh(a, b, allWorkers),
+    );
+  }, [allAssignments, id, allWorkers]);
+
+  const poCloseStaffingBlocksClose = useMemo(
+    () => purchaseOrderContractCloseBlocked(allAssignments, id),
+    [allAssignments, id],
+  );
+
   const [isApprovingPo, setIsApprovingPo] = useState(false);
   const [isClosingPo, setIsClosingPo] = useState(false);
+  const [isReopeningPo, setIsReopeningPo] = useState(false);
   const [isDeletingPoDoc, setIsDeletingPoDoc] = useState(false);
   const [isEditingHeader, setIsEditingHeader] = useState(false);
   const [isSavingHeader, setIsSavingHeader] = useState(false);
   const [isCreatingInvoice, setIsCreatingInvoice] = useState(false);
+  const [unassigningMobId, setUnassigningMobId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editProjectName, setEditProjectName] = useState('');
   const [editCustomerPoNumber, setEditCustomerPoNumber] = useState('');
@@ -167,8 +210,6 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
     setEditEndDate(Number(po.endDate) || 0);
     setEditNotes(po.notes || '');
   }, [po, isEditingHeader]);
-
-  const isContractBasedPO = (po?.poType || 'contract') === 'contract';
 
   const effectiveBillingMode = useMemo((): ContractBillingMode => {
     if (po?.billingMode === 'TRIP' || po?.billingMode === 'MONTHLY') return po.billingMode;
@@ -284,6 +325,39 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
     }
   };
 
+  const handleUnassignMobForPoClose = async (mob: Assignment) => {
+    if (!firestore || !currentUser || !canEditPo || !mob.workerId) return;
+    const workerName =
+      mobilizationWorkerNameFromWorker(allWorkers?.find((w) => w.id === mob.workerId)) ||
+      mob.assignmentNo ||
+      mob.workerId;
+    if (
+      !window.confirm(
+        `Unassign ${workerName} ออกจาก PO นี้?\n\nถอนออกจากโควต้า PO — ใช้ก่อนปิด PO เมื่อคนรอ mobilization`,
+      )
+    ) {
+      return;
+    }
+    setUnassigningMobId(mob.id);
+    const now = Date.now();
+    try {
+      await updateDoc(
+        doc(firestore, 'mobilizations', mob.id),
+        buildMobilizationUnassignPatch(now, currentUser.id) as DocumentData,
+      );
+      await updateDoc(doc(firestore, 'workers', mob.workerId), {
+        workerStatus: 'AVAILABLE',
+        updatedAt: now,
+      });
+      toast({ title: 'Unassign แล้ว', description: `${workerName} — ถอนออกจาก PO นี้แล้ว` });
+    } catch (e) {
+      console.error(e);
+      toast({ variant: 'destructive', title: 'Unassign ไม่สำเร็จ' });
+    } finally {
+      setUnassigningMobId(null);
+    }
+  };
+
   const handleClosePo = async () => {
     if (!canEditPo) {
       toast({ variant: 'destructive', title: 'ไม่มีสิทธิ์', description: 'คุณไม่มีสิทธิ์แก้ไข PO' });
@@ -291,11 +365,19 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
     }
     if (!poRef || !firestore || !currentUser || !po || po.status !== 'active') return;
     if (isContractBasedPO) {
-      if (fulfillmentTotals.assigned > 0) {
+      if (poCloseBlockingAssignments.length > 0) {
         toast({
           variant: 'destructive',
-          title: 'ยังปิด PO ไม่ได้',
-          description: `ยังมี ${fulfillmentTotals.assigned} รายมอบหมาย (Mobilization) ที่นับในบรรทัด PO — จบงาน/ปิด assignment หรือ demobilize ก่อน`,
+          title: 'ยังไม่สามารถปิด PO ได้',
+          description: 'ยังมีลูกจ้างอยู่ระหว่างทำงาน — ให้จบงาน / demobilize ก่อนปิด PO',
+        });
+        return;
+      }
+      if (poCloseWaitingMobAssignments.length > 0) {
+        toast({
+          variant: 'destructive',
+          title: 'ยังไม่สามารถปิด PO ได้',
+          description: `ยังมีลูกจ้างรอ mobilization ${poCloseWaitingMobAssignments.length} คน — กด Unassign ในรายการด้านล่างจนครบก่อนปิด PO`,
         });
         return;
       }
@@ -311,7 +393,8 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
     }
     setIsClosingPo(true);
     try {
-      await updateDoc(poRef, { status: 'closed', updatedAt: Date.now() });
+      const now = Date.now();
+      await updateDoc(poRef, { status: 'closed', updatedAt: now });
       writeAuditLog(firestore, currentUser, {
         actionType: 'UPDATE',
         entityType: 'PurchaseOrder',
@@ -340,6 +423,51 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
       toast({ variant: 'destructive', title: 'ปิด PO ไม่สำเร็จ' });
     } finally {
       setIsClosingPo(false);
+    }
+  };
+
+  /** เปิด PO ที่ปิดแล้วกลับ Active — ใช้เมื่อวางบิลแล้วแต่ยังต้องปิด payroll / ดู timesheet */
+  const handleReopenPo = async () => {
+    if (!canApprovePo) {
+      toast({ variant: 'destructive', title: 'ไม่มีสิทธิ์', description: 'เฉพาะผู้จัดการ/แอดมินที่เปิด PO กลับได้' });
+      return;
+    }
+    if (!poRef || !firestore || !currentUser || !po || po.status !== 'closed') return;
+    if (
+      !confirm(
+        'เปิด PO กลับเป็น Active?\n\nใช้เมื่อวางบิล/ปิดงานขายแล้ว แต่ยังต้องปิดงวด payroll หรือดู timesheet รายเดือน\nไม่ควรมอบหมายคนใหม่ถ้างานจบแล้ว — ปิด PO อีกครั้งได้หลังจ่ายค่าแรงครบ',
+      )
+    ) {
+      return;
+    }
+    setIsReopeningPo(true);
+    try {
+      await updateDoc(poRef, { status: 'active', updatedAt: Date.now() });
+      writeAuditLog(firestore, currentUser, {
+        actionType: 'UPDATE',
+        entityType: 'PurchaseOrder',
+        entityId: id,
+        entityLabel: po.poCode,
+        changedFields: ['status'],
+        sourceModule: 'commercial',
+        purchaseOrderId: id,
+        afterSummary: 'Reopened closed PO to Active — payroll / monthly timesheet access',
+      });
+      try {
+        await rebuildAllPoActiveBundlesForCustomer(firestore, po.customerId);
+      } catch (e) {
+        console.warn(e);
+      }
+      toast({
+        title: 'เปิด PO กลับเป็น Active แล้ว',
+        description:
+          'ชุด PO Active และเอกสาร timesheet รายเดือนจะแสดง PO นี้อีกครั้ง — ไปที่ศูนย์ลงเวลาหรือโต๊ะ payroll',
+      });
+    } catch (e) {
+      console.error(e);
+      toast({ variant: 'destructive', title: 'เปิด PO กลับไม่สำเร็จ' });
+    } finally {
+      setIsReopeningPo(false);
     }
   };
 
@@ -520,6 +648,15 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="space-y-6">
+        {po.status === 'closed' && isContractBasedPO ? (
+          <Alert className="border-amber-200 bg-amber-50/80">
+            <AlertTitle className="text-amber-950">PO ปิดแล้ว — ตาราง timesheet รายเดือนอาจไม่แสดงชุดนี้</AlertTitle>
+            <AlertDescription className="text-amber-900 text-sm leading-relaxed">
+              ถ้าวางบิลแล้วแต่ยังจ่ายค่าแรงไม่ครบ ให้ผู้มีสิทธิ์อนุมัติ PO กด{' '}
+              <strong>เปิด PO กลับ (Active)</strong> ด้านล่าง แล้วไปปิดงวด payroll — ไม่ต้องมอบหมายคนใหม่ถ้างานจบแล้ว
+            </AlertDescription>
+          </Alert>
+        ) : null}
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="icon" asChild>
             <Link href={backHref}><ArrowLeft className="h-5 w-5" /></Link>
@@ -824,7 +961,7 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
                       </SelectContent>
                     </Select>
                     <p className="text-[11px] text-muted-foreground">
-                      เปลี่ยนเป็น <strong>Active</strong> ได้จากปุ่ม <strong>อนุมัติ PO</strong> (ผู้จัดการ/แอดมิน) — ไม่เลือก Active จากรายการนี้เมื่อยัง Pending
+                      <strong>Pending → Active:</strong> ปุ่มอนุมัติ PO · <strong>Closed → Active:</strong> ปุ่มเปิด PO กลับ (สำหรับปิด payroll หลังวางบิล)
                     </p>
                   </div>
                 </div>
@@ -870,6 +1007,20 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
                       อนุมัติ PO (Active)
                     </Button>
                   )}
+                  {po.status === 'closed' && canApprovePo && (
+                    <Button
+                      className="gap-2 bg-emerald-600 hover:bg-emerald-700 h-10"
+                      disabled={isReopeningPo}
+                      onClick={() => void handleReopenPo()}
+                    >
+                      {isReopeningPo ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-4 w-4" />
+                      )}
+                      เปิด PO กลับ (Active)
+                    </Button>
+                  )}
                   {po.status === 'pending' && isAdminUser && (
                     <Button
                       variant="destructive"
@@ -885,11 +1036,13 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
                     <Button
                       variant="outline"
                       className="h-10 border-amber-600 text-amber-900"
-                      disabled={isClosingPo || fulfillmentTotals.assigned > 0}
+                      disabled={isClosingPo || poCloseStaffingBlocksClose}
                       title={
-                        fulfillmentTotals.assigned > 0
-                          ? `ยังมี ${fulfillmentTotals.assigned} รายมอบหมายนับในบรรทัด PO — ปิด Mobilization ก่อน`
-                          : undefined
+                        poCloseBlockingAssignments.length > 0
+                          ? 'ยังมีลูกจ้างอยู่ระหว่างทำงาน — ปิด PO ไม่ได้'
+                          : poCloseWaitingMobAssignments.length > 0
+                            ? `ต้อง Unassign คนรอ mobilization ${poCloseWaitingMobAssignments.length} คนก่อนปิด PO`
+                            : undefined
                       }
                       onClick={() => void handleClosePo()}
                     >
@@ -948,6 +1101,103 @@ export default function CustomerPODetailPage({ params }: { params: Promise<{ id:
             )}
             </div>
           </section>
+
+          {isContractBasedPO && po.status === 'active' && poCloseStaffingBlocksClose ? (
+            <section className="space-y-4">
+              <h2 className="text-lg font-semibold tracking-tight border-b pb-2">เงื่อนไขก่อนปิด PO</h2>
+              {poCloseBlockingAssignments.length > 0 ? (
+                <Alert variant="destructive" className="bg-destructive/5 border-destructive/30">
+                  <ShieldAlert className="h-4 w-4" />
+                  <AlertTitle>ยังไม่สามารถปิด PO ได้</AlertTitle>
+                  <AlertDescription className="text-sm space-y-2">
+                    <p>ยังมีลูกจ้างอยู่ระหว่างทำงานบน PO นี้ — ให้จบงานหรือ demobilize ที่ Mobilization / Wave Board ก่อน</p>
+                    <ul className="list-disc pl-5 space-y-0.5">
+                      {pickRosterLinePerWorker(poCloseBlockingAssignments)
+                        .sort((a, b) => compareAssignmentWorkerNamesTh(a, b, allWorkers))
+                        .map((mob) => {
+                          const name =
+                            mobilizationWorkerNameFromWorker(
+                              allWorkers?.find((w) => w.id === mob.workerId),
+                            ) || mob.assignmentNo;
+                          return (
+                            <li key={mob.id}>
+                              <span className="font-medium">{name}</span>
+                              <span className="text-muted-foreground">
+                                {' '}
+                                — {assignmentDeploymentStatusLabelTh(mob.deploymentStatus)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {poCloseWaitingMobAssignments.length > 0 ? (
+                <Card className="border-amber-200 bg-amber-50/40">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base flex items-center gap-2 text-amber-950">
+                      <UserMinus className="h-4 w-4 shrink-0" />
+                      ลูกจ้างรอ mobilization — ต้อง Unassign ก่อนปิด PO
+                    </CardTitle>
+                    <CardDescription className="text-amber-900/90 text-sm leading-relaxed">
+                      ถอนมอบหมายทีละคนจากรายการด้านล่างจนครบ — จากนั้นปุ่ม{' '}
+                      <strong>ปิด PO</strong> จึงจะใช้ได้
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-amber-100/50">
+                          <TableHead className="pl-6">ลูกจ้าง</TableHead>
+                          <TableHead>รหัสมอบหมาย</TableHead>
+                          <TableHead>สถานะ</TableHead>
+                          <TableHead className="text-right pr-6">ดำเนินการ</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {poCloseWaitingMobAssignments.map((mob) => {
+                          const name =
+                            mobilizationWorkerNameFromWorker(
+                              allWorkers?.find((w) => w.id === mob.workerId),
+                            ) || mob.workerName || '—';
+                          const busy = unassigningMobId === mob.id;
+                          return (
+                            <TableRow key={mob.id}>
+                              <TableCell className="pl-6 font-medium">{name}</TableCell>
+                              <TableCell className="font-mono text-xs text-muted-foreground">
+                                {mob.assignmentNo || mob.id}
+                              </TableCell>
+                              <TableCell className="text-sm">
+                                {assignmentDeploymentStatusLabelTh(mob.deploymentStatus)}
+                              </TableCell>
+                              <TableCell className="text-right pr-6">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 border-amber-700 text-amber-950 hover:bg-amber-100"
+                                  disabled={!canEditPo || (unassigningMobId != null && !busy)}
+                                  onClick={() => void handleUnassignMobForPoClose(mob)}
+                                >
+                                  {busy ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <UserMinus className="h-3.5 w-3.5 mr-1" />
+                                  )}
+                                  Unassign
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              ) : null}
+            </section>
+          ) : null}
 
           {isContractBasedPO && (
             <section className="space-y-4">

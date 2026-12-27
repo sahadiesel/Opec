@@ -84,4 +84,8 @@ export { buildStoreReceiptPrintHtml } from './print/store-receipt';
 export type { StoreWriteOffPrintLine } from './print/store-writeoff';
 export { buildStoreWriteOffPrintHtml } from './print/store-writeoff';
 
+export { buildSafetyIncidentPrintHtml } from './print/safety-incident';
+
+export { buildSafetyBoardingPrintHtml } from './print/safety-boarding';
+
 export { buildMoneyReceiptPrintHtml } from './print/money-receipt';

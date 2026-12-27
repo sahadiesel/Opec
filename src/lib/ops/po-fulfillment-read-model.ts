@@ -7,13 +7,12 @@ import { positionListPrimaryName, type PositionDoc } from '@/lib/position-displa
 import { timestampToHtmlDateValue } from '@/lib/date-thai';
 
 /**
- * ปล่อยโควต้าเมื่อปิดรายการ / ถอนมอบหมาย / จบงาน (Assignment)
- * - Unassign: `unassignedAt` + มักเป็น deployment CLOSED — ไม่นับ
- * - จบงานจากหน้า Assignment: deployment DEMOBILIZED — ไม่นับ (สอดคล้อง toast «ไม่นับโควต้า»)
- * - รอบ Mob ใหม่หลังจบที่ Wave Board: deployment กลับเป็น DRAFT — ยังนับเป็นจองโควต้าต่อคนเดิม
- * - CLOSED / DEMOBILIZED normalize (NFKC + trim + uppercase)
+ * ปล่อยโควต้าเมื่อถอนมอบหมายจริงเท่านั้น
+ * - `unassignedAt` หรือ deployment CLOSED (หลัง Unassign) — ไม่นับโควต้า
+ * - DEMOBILIZED / DRAFT รอ mob หรือรอ remob หลังจบที่ Wave Board — ยังอยู่ในสัญญา ยังนับโควต้า
+ * - ปิด PO ต้องถอนมอบหมายคนรอ mob ทีละคนที่หน้า PO (ดู `po-close-assignment-policy`)
  */
-const NORMALIZED_DEPLOYMENT_RELEASED_FROM_QUOTA = new Set(['CLOSED', 'DEMOBILIZED']);
+const NORMALIZED_DEPLOYMENT_RELEASED_FROM_QUOTA = new Set(['CLOSED']);
 
 function normalizeDeploymentToken(status: unknown): string {
   if (status === undefined || status === null) return '';
@@ -80,7 +79,7 @@ export function resolveAssignmentUnassignYmd(
   return timestampToHtmlDateValue(ms).slice(0, 10);
 }
 
-/** ไม่จองโควต้าบรรทัด PO — Unassign / ปิดรายการ / จบภารกิจ (DEMOBILIZED) */
+/** ไม่จองโควต้าบรรทัด PO — Unassign แล้ว / ปิดรายการ (CLOSED) */
 export function assignmentReleasedFromPoLineQuota(
   a: Pick<Assignment, 'deploymentStatus' | 'unassignedAt'>,
 ): boolean {
@@ -242,6 +241,36 @@ export function aggregateActiveLineTotals(rows: PoLineFulfillmentRow[]): {
   /** ระดับชุด/PO: ว่าง = โควต้ารวม − มอบหมายที่ยังจองสล็อต (ไม่ใช้แค่ผลรวม per-line เพื่อกันคลาดกับตัวเลขหัวแถว) */
   const openSlots = Math.max(0, required - assigned);
   return { required, assigned, onSite, onStandby, openSlots, waveCount };
+}
+
+/**
+ * จำนวนคนในสัญญา (ชุด PO) ที่ยังถือสล็อต — คนละหนึ่งต่อ worker ข้ามทุก PO ในชุด
+ * ใช้คู่กับรายการ Mobilization / Assignments ในมุมมองชุด (ไม่ซ้อนนับหลายบรรทัด)
+ */
+export function countUniqueContractAssignmentsOnPoScope(
+  assignments: readonly Assignment[] | null | undefined,
+  poIdSet: ReadonlySet<string>,
+): number {
+  const byWorker = new Map<string, Assignment[]>();
+  for (const a of assignments ?? []) {
+    if (!poIdSet.has(a.poId)) continue;
+    if (!assignmentCountsTowardQuota(a)) continue;
+    const wkey = (a.workerId || '').trim() || a.id;
+    const arr = byWorker.get(wkey) ?? [];
+    arr.push(a);
+    byWorker.set(wkey, arr);
+  }
+  return byWorker.size;
+}
+
+export function bundleQuotaTotalsWithContractRoster(
+  lineTotals: ReturnType<typeof aggregateActiveLineTotals>,
+  assignments: readonly Assignment[] | null | undefined,
+  poIdSet: ReadonlySet<string>,
+): ReturnType<typeof aggregateActiveLineTotals> {
+  const assigned = countUniqueContractAssignmentsOnPoScope(assignments, poIdSet);
+  const openSlots = Math.max(0, lineTotals.required - assigned);
+  return { ...lineTotals, assigned, openSlots };
 }
 
 /** เฟส C: รวมโควต้าตาม position ข้าม PO สัญญาที่ active ทั้งหมด (นับ PO status=active + สัญญาหลัก active) */

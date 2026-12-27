@@ -42,7 +42,10 @@ import { isSimpleAdmin } from '@/lib/simple-tier-model';
 import type { OfficeStaff, User } from '@/lib/types';
 import type { AttendanceOvertimeRequestDoc } from '@/lib/attendance/types';
 import { ATTENDANCE_OVERTIME_REQUESTS_COLLECTION } from '@/lib/attendance/constants';
-import { formatAttendanceOvertimeHours } from '@/lib/attendance/overtime-display';
+import {
+  formatAttendanceOvertimeDurationTh,
+  formatAttendanceOvertimeHours,
+} from '@/lib/attendance/overtime-display';
 import {
   formatAttendanceHmRange,
   normalizeAttendanceHmInput,
@@ -266,7 +269,7 @@ export default function AttendanceOvertimeApprovalPage() {
           reviewedByUid: currentUser.id,
           reviewedByName: currentUser.displayName || currentUser.email || currentUser.id,
           reviewedAt: now,
-          rejectReason: `ถูกแทนที่ด้วยคำขอแก้ไข OT (${formatAttendanceOvertimeHours(recordedHours)} ชม.)`,
+          rejectReason: `ถูกแทนที่ด้วยคำขอแก้ไข OT (${formatAttendanceOvertimeDurationTh(recordedHours)})`,
         });
       }
 
@@ -279,8 +282,8 @@ export default function AttendanceOvertimeApprovalPage() {
       toast({
         title: 'อนุมัติ OT แล้ว',
         description: hasTimeRange && startHm && endHm
-          ? `${formatAttendanceHmRange(startHm, endHm)} · ${formatAttendanceOvertimeHours(recordedHours)} ชม. · ประมาณ ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท${segmentNote} (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`
-          : `${formatAttendanceOvertimeHours(recordedHours)} ชม. · ประมาณ ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`,
+          ? `${formatAttendanceHmRange(startHm, endHm)} · ${formatAttendanceOvertimeDurationTh(recordedHours)} · ประมาณ ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท${segmentNote} (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`
+          : `${formatAttendanceOvertimeDurationTh(recordedHours)} · ประมาณ ${amount.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท (รวมในงวดเงินเดือนเมื่อคำนวณใหม่)`,
       });
     } catch (e) {
       toast({
@@ -420,16 +423,18 @@ export default function AttendanceOvertimeApprovalPage() {
                         <div className="font-mono text-lg font-bold">
                           {formatAttendanceHmRange(row.requestedOtStartHm!, row.requestedOtEndHm!)}
                           <span className="text-sm font-normal text-muted-foreground ml-2">
-                            ({formatAttendanceOvertimeHours(Number(row.requestedOtHours))} ชม.)
+                            ({formatAttendanceOvertimeDurationTh(Number(row.requestedOtHours))})
                           </span>
                         </div>
                       ) : row.previousOtHours != null && Number(row.previousOtHours) > 0 ? (
                         <div className="font-mono text-lg font-bold">
-                          {formatAttendanceOvertimeHours(Number(row.previousOtHours))} →{' '}
-                          {formatAttendanceOvertimeHours(Number(row.requestedOtHours))} ชม.
+                          {formatAttendanceOvertimeDurationTh(Number(row.previousOtHours))} →{' '}
+                          {formatAttendanceOvertimeDurationTh(Number(row.requestedOtHours))}
                         </div>
                       ) : (
-                        <div className="font-mono text-lg font-bold">{row.requestedOtHours} ชม.</div>
+                        <div className="font-mono text-lg font-bold">
+                          {formatAttendanceOvertimeDurationTh(Number(row.requestedOtHours))}
+                        </div>
                       )}
                     </div>
                     <div className="space-y-2">
@@ -472,7 +477,7 @@ export default function AttendanceOvertimeApprovalPage() {
                           </div>
                           {computedHours != null ? (
                             <p className="text-xs text-muted-foreground font-mono">
-                              รวม {formatAttendanceOvertimeHours(computedHours)} ชม.
+                              รวม {formatAttendanceOvertimeDurationTh(computedHours)}
                             </p>
                           ) : null}
                         </>

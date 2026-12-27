@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { collection, onSnapshot, type Firestore } from 'firebase/firestore';
 import type { WorkerDrugTest } from '@/lib/types';
 
+export { drugTestPassesPreDeparture } from '@/lib/safety/boarding-check-status';
+
 /** ฟังผลตรวจของลูกจ้างหลายคนจากชุดเดียวกับทะเบียน `workers/{id}/drug_tests` */
 export function useWorkersDrugTests(firestore: Firestore | null, workerIds: string[]) {
   const key = [...new Set(workerIds.filter(Boolean))].sort().join('|');
@@ -27,11 +29,4 @@ export function useWorkersDrugTests(firestore: Firestore | null, workerIds: stri
   }, [firestore, key]);
 
   return byWorker;
-}
-
-export function drugTestPassesPreDeparture(test: WorkerDrugTest): boolean {
-  if (test.conclusion === 'fail') return false;
-  if (test.prohibitedResults?.some((r) => r.pass === false)) return false;
-  if (test.conclusion === 'pass') return true;
-  return test.result === 'negative';
 }
