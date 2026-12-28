@@ -78,6 +78,21 @@ export function formatAttendanceHmRange(startHm: string, endHm: string): string 
   return `${s} – ${e}`;
 }
 
+const DURATION_HM_RE = /^(\d{1,3}):(\d{2})$/;
+
+/** แปลงระยะเวลา ชม.:นาที → ชั่วโมงทศนิยม (ไม่ใช่ช่วงเวลาเริ่ม–สิ้นสุด) */
+export function otDecimalHoursFromDurationHm(hm: string | null | undefined): number | null {
+  if (!hm || typeof hm !== 'string') return null;
+  const m = DURATION_HM_RE.exec(hm.trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(mi) || h < 0 || mi < 0 || mi > 59) return null;
+  const totalMin = h * 60 + mi;
+  if (totalMin <= 0) return null;
+  return Math.round((totalMin / 60) * 10000) / 10000;
+}
+
 /** เปรียบเทียบช่วงเวลา HH:mm (หลัง normalize) */
 export function isSameAttendanceHmRange(
   startA: string | null | undefined,

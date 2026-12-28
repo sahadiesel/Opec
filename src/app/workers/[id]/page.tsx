@@ -109,6 +109,7 @@ import {
 import { WorkerCredentialsTab } from './_components/worker-credentials-tab';
 import { WorkerMedicalTab } from './_components/worker-medical-tab';
 import { WorkerDrugTab } from './_components/worker-drug-tab';
+import { resolveVitalThresholds } from '@/lib/safety/vital-thresholds';
 import { WorkerWorklogTab } from './_components/worker-worklog-tab';
 import { WorkerPositionStoreTab } from './_components/worker-position-store-tab';
 import { WorkerMonthlyTimesheetTab } from './_components/worker-monthly-timesheet-tab';
@@ -1181,6 +1182,7 @@ function WorkerDetailContent({ id }: { id: string }) {
               panelSubstances={panelSubstances}
               prohibitedItems={drugPanelConfig?.prohibitedItems ?? []}
               validityDays={drugValidityDays}
+              vitalThresholds={resolveVitalThresholds(drugPanelConfig)}
               canEdit={canMutateWorkerRecords}
               currentUser={currentUser}
             />

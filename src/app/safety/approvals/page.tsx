@@ -14,7 +14,7 @@ import type { DailyTimesheet, SafetyHourReset, SafetyIncident } from '@/lib/type
 import { hoursAfterReset, latestResetYmd } from '@/lib/safety/hours';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
-import { safetyIncidentInjuryLabel } from '@/lib/safety/incident-injury';
+import { safetyIncidentInjuryLabel, safetyIncidentKindLabel } from '@/lib/safety/incident-injury';
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
 
 function recordedAtMs(): number {
@@ -137,8 +137,10 @@ export default function SafetyApprovalsPage() {
             {pending.map((row) => (
               <div key={row.id} className="space-y-2 rounded-md border p-3 text-sm">
                 <div className="font-medium">{row.incidentDate} · {row.workerName || 'ไม่ระบุคน'} · {row.projectName || '—'}</div>
-                <div className="text-muted-foreground">{safetyIncidentInjuryLabel(row)}</div>
+                <div className="text-muted-foreground">{safetyIncidentKindLabel(row.kind)} · {safetyIncidentInjuryLabel(row)}</div>
                 <p>{row.description}</p>
+                {row.cause ? <p className="text-muted-foreground">สาเหตุ: {row.cause}</p> : null}
+                {row.correctiveAction ? <p className="text-muted-foreground">แก้ไข: {row.correctiveAction}</p> : null}
                 {(row.photos ?? []).length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {row.photos.map((photo) => (

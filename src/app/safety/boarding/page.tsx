@@ -33,6 +33,7 @@ import { sanitizeFirestorePayload } from '@/lib/utils';
 import { canDeleteSafetyRecord } from '@/lib/safety/access';
 import { useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
 import { boardingPersonStatus, boardingPersonStatusLabel } from '@/lib/safety/boarding-check-status';
+import { drugTestVitalsPass, resolveVitalThresholds, vitalThresholdMessageTh } from '@/lib/safety/vital-thresholds';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
 import { SafetyAdminDeleteButton } from '@/components/safety/safety-admin-delete-button';
 import { SafetyBoardingDetailDialog } from '@/components/safety/safety-boarding-detail-dialog';
@@ -215,6 +216,7 @@ function BoardingInner() {
 
   const cycle = selected?.mobCycleNumber || 1;
   const validityDays = resolveDrugTestValidityDays(panel?.validityDays);
+  const vitalThresholds = resolveVitalThresholds(panel);
   const personStatus = (m: Assignment) =>
     boardingPersonStatus({
       assignmentId: m.id,
@@ -222,6 +224,7 @@ function BoardingInner() {
       tests: testsByWorker[m.workerId] ?? [],
       legacyChecks,
       validityDays,
+      vitalThresholds,
     });
 
   const workerNameById = useMemo(() => {
@@ -373,7 +376,12 @@ function BoardingInner() {
     }));
     const checklistOk = checklistResultsPass(prohibitedResults);
     const kitsOk = kitResults.every((k) => k.result === 'negative');
-    const finalConclusion: DrugTestScreeningConclusion = checklistOk && kitsOk && conclusion === 'pass' ? 'pass' : 'fail';
+    const vitalsOk = drugTestVitalsPass(
+      { bodyTemperatureC: temp, bloodPressureSystolic: sys, bloodPressureDiastolic: dia, alcoholMgPercent: alc },
+      vitalThresholds,
+    );
+    const finalConclusion: DrugTestScreeningConclusion =
+      checklistOk && kitsOk && vitalsOk && conclusion === 'pass' ? 'pass' : 'fail';
     const primary = kitResults.find((k) => k.result === 'positive') || kitResults[0];
 
     setSaving(true);
@@ -529,6 +537,7 @@ function BoardingInner() {
                 }}
               />
             </div>
+            <p className="text-xs text-red-600">{vitalThresholdMessageTh(vitalThresholds)}</p>
             <div className="grid gap-3 md:grid-cols-4">
               <div className="space-y-1">
                 <Label>อุณหภูมิ (°C)</Label>

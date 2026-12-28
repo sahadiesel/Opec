@@ -151,6 +151,43 @@ export function officeRestDayWorkedFractionFromScan(
   return 1;
 }
 
+/** อัตรารายวัน/ชม.จากเงินเดือน — สูตรเดียวกับสลิป office */
+export function officeHourlyRateFromMonthlySalary(
+  monthlySalary: number,
+  norm: MonthlyWorkNormPolicyConfig,
+): { dailyRate: number; hourlyRate: number; standardDays: number; hoursPerDay: number } {
+  const salary = Math.max(0, Number(monthlySalary) || 0);
+  const days = resolveMonthlyWorkNormDays(norm);
+  const hoursPerDay = resolveMonthlyWorkNormHoursPerDay(norm);
+  const dailyRate = round2(salary / days);
+  const hourlyRate = round2(dailyRate / hoursPerDay);
+  return { dailyRate, hourlyRate, standardDays: days, hoursPerDay };
+}
+
+/**
+ * ค่าแรงตามชั่วโมง × ตัวคูณ — ใช้ทดสอบ/สลิปเมื่อระบุชม.และตัวคูณโดยตรง
+ * ยอด = round2(อัตราชม. × ตัวคูณ × ชั่วโมง)
+ */
+export function computeOfficePayForHoursAndMultiplier(
+  monthlySalary: number,
+  norm: MonthlyWorkNormPolicyConfig,
+  hours: number,
+  multiplier: number,
+): OfficeOvertimePayBreakdown {
+  const { dailyRate, hourlyRate } = officeHourlyRateFromMonthlySalary(monthlySalary, norm);
+  const mult = Math.max(0, Number(multiplier) || 0);
+  const h = Math.max(0, Number(hours) || 0);
+  const amount = round2(hourlyRate * mult * h);
+  return {
+    monthlySalary: Math.max(0, Number(monthlySalary) || 0),
+    dailyRate,
+    hourlyRate,
+    multiplier: mult,
+    approvedHours: h,
+    amount,
+  };
+}
+
 /** ค่า OT แบบ legacy (ชั่วโมงเดียว × ตัวคูณ B) — ใช้เมื่อไม่มีช่วงเวลา */
 export function computeOfficeOvertimePayAmount(
   monthlySalary: number,

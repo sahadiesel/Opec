@@ -21,13 +21,39 @@ export function safetyIncidentInjuryLevel(
 }
 
 export function safetyIncidentInjuryLabel(
-  row: Pick<SafetyIncident, 'injuryLevel' | 'stoppedWork' | 'sentToHospital'>,
+  row: Pick<SafetyIncident, 'kind' | 'injuryLevel' | 'stoppedWork' | 'sentToHospital'>,
 ): string {
+  if (row.kind === 'NEAR_MISS') return 'เกือบเกิดอุบัติเหตุ';
   const level = safetyIncidentInjuryLevel(row);
   const option = SAFETY_INCIDENT_INJURY_OPTIONS.find((item) => item.value === level);
   return option?.label ?? 'ปฐมพยาบาล';
 }
 
+export function safetyIncidentKindLabel(kind: SafetyIncident['kind'] | undefined): string {
+  if (kind === 'NEAR_MISS') return 'เกือบเกิดอุบัติเหตุ';
+  if (kind === 'SERIOUS') return 'ร้ายแรง';
+  return 'ปฐมพยาบาล';
+}
+
 export function safetyIncidentIsSerious(level: SafetyIncidentInjuryLevel | null): boolean {
   return level === 'REST' || level === 'HOSPITAL';
+}
+
+export function safetyIncidentFormGaps(input: {
+  description: string;
+  nearMiss: boolean;
+  injuryLevel: SafetyIncidentInjuryLevel | null;
+  investigation: string;
+  cause: string;
+  correctiveAction: string;
+  correctiveDueYmd: string;
+}): string[] {
+  const gaps: string[] = [];
+  if (!input.description.trim()) gaps.push('รายละเอียดสิ่งที่เกิดขึ้น');
+  if (!input.nearMiss && !input.injuryLevel) gaps.push('ระดับการบาดเจ็บ');
+  if (!input.investigation.trim()) gaps.push('การสอบสวน');
+  if (!input.cause.trim()) gaps.push('สาเหตุ');
+  if (!input.correctiveAction.trim()) gaps.push('มาตรการแก้ไข');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.correctiveDueYmd.trim())) gaps.push('วันครบกำหนดแก้ไข');
+  return gaps;
 }

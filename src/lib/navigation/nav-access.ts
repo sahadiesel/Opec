@@ -312,6 +312,10 @@ export function userMayAccessPath(user: User, profile: PermissionProfile | null,
     return false;
   }
 
+  if (p === '/document-center' || p.startsWith('/document-center/')) {
+    return isSimpleInternalEligible(user) && !isClient(user);
+  }
+
   if (p === '/safety' || p.startsWith('/safety/')) {
     if (p === '/safety/approvals' || p.startsWith('/safety/approvals/')) {
       return isSystemAdmin(user) || isSimpleAdmin(user) || isHrManager(user) || isOperationManager(user);

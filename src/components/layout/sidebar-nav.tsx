@@ -46,6 +46,7 @@ import {
   ExternalLink,
   Wrench,
   X,
+  FolderOpen,
 } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
@@ -82,6 +83,8 @@ import {
 } from '@/lib/permissions';
 import { isSystemAdmin, isExecutiveViewer } from '@/lib/permission-core';
 import { canApproveSafetyIncident, canUseSafetyWork } from '@/lib/safety/access';
+import { canReadDocumentCenter } from '@/lib/document-center/access';
+import { DOCUMENT_CENTER_DEPARTMENT_INFO } from '@/lib/document-center/departments';
 import { isSimpleAccounting, isSimpleAdmin, isSimpleInternalEligible } from '@/lib/simple-tier-model';
 import { UI_LABELS } from '@/lib/constants/labels';
 import { HR_NAV_SUBSECTIONS } from '@/lib/navigation/hr-nav-items';
@@ -98,8 +101,10 @@ import { useAccountingSidebarAlerts } from '@/hooks/use-accounting-sidebar-alert
 import { useApprovalSidebarAlerts } from '@/hooks/use-approval-sidebar-alerts';
 import { AccountingNavAlertDot } from '@/components/layout/accounting-nav-alert-dot';
 
-/** ข้อความเมนูหลัก sidebar — ตัวหนา ขนาดเล็กกว่าเดิม (text-xs) ให้พอดีกับความกว้างแถบ */
-const SIDEBAR_MAIN_ITEM_TEXT = 'text-xs font-bold leading-snug tracking-tight text-foreground';
+/** ข้อความเมนู — ใหญ่ขึ้นเล็กน้อยจาก text-xs ให้อ่านชัด โดยไม่มีแถบพื้นหลัง */
+const SIDEBAR_MAIN_ITEM_TEXT = 'text-[13px] font-bold leading-snug tracking-tight text-foreground';
+const SIDEBAR_GROUP_LABEL =
+  'mb-1.5 h-8 rounded-md bg-[#d5e3f4] px-3 text-[12px] font-black tracking-wide text-[#16365c]';
 
 type NavAudience = 'internal' | 'client' | 'admin' | 'accounting';
 
@@ -391,6 +396,16 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    label: 'ศูนย์เอกสาร (Document Center)',
+    audience: 'internal',
+    items: DOCUMENT_CENTER_DEPARTMENT_INFO.map((item) => ({
+      key: 'employee_self_profile' as const,
+      title: item.title,
+      href: item.href,
+      icon: FolderOpen,
+    })),
+  },
+  {
     label: 'บัญชี (Accounting)',
     audience: 'accounting',
     accountingStructured: true,
@@ -447,6 +462,16 @@ function navGroupsForTimekeeper(): NavGroup[] {
           icon: QrCode,
         },
       ],
+    },
+    {
+      label: 'ศูนย์เอกสาร (Document Center)',
+      audience: 'internal',
+      items: DOCUMENT_CENTER_DEPARTMENT_INFO.map((item) => ({
+        key: 'employee_self_profile' as const,
+        title: item.title,
+        href: item.href,
+        icon: FolderOpen,
+      })),
     },
   ];
 }
@@ -658,7 +683,7 @@ export function SidebarNav({
 
             return (
               <SidebarGroup key={group.label} className="py-2">
-                <SidebarGroupLabel className="px-4 text-[9px] uppercase tracking-widest font-black text-muted-foreground/40 mb-1">
+                <SidebarGroupLabel className={SIDEBAR_GROUP_LABEL}>
                   {group.label}
                 </SidebarGroupLabel>
                 <SidebarGroupContent>
@@ -669,7 +694,7 @@ export function SidebarNav({
                           asChild
                           isActive={pathMatches(pathname, ACCOUNTING_DASHBOARD_ITEM.href)}
                           tooltip="ภาพรวมลูกหนี้ เจ้าหนี้ รายรับ-จ่าย เงินเดือน และแจ้งชำระจากลูกค้า"
-                          className="transition-all duration-200"
+                          className={`transition-all duration-200`}
                         >
                           <Link href={ACCOUNTING_DASHBOARD_ITEM.href}>
                             <ACCOUNTING_DASHBOARD_ITEM.icon
@@ -686,7 +711,7 @@ export function SidebarNav({
                         <Collapsible key={sub.title} defaultOpen={isSubActive} className="group">
                           <SidebarMenuItem>
                             <CollapsibleTrigger asChild>
-                              <SidebarMenuButton tooltip={sub.title} className="transition-all duration-200 h-auto min-h-10 py-2">
+                              <SidebarMenuButton tooltip={sub.title} className={`transition-all duration-200 h-auto min-h-10 py-2`}>
                                 <sub.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                                 <span className={cn(SIDEBAR_MAIN_ITEM_TEXT, 'text-left leading-snug line-clamp-2')}>
                                   {sub.title}
@@ -731,7 +756,7 @@ export function SidebarNav({
                         <Collapsible key={sub.title} defaultOpen={isSubActive} className="group">
                           <SidebarMenuItem>
                             <CollapsibleTrigger asChild>
-                              <SidebarMenuButton tooltip={sub.title} className="transition-all duration-200">
+                              <SidebarMenuButton tooltip={sub.title} className={`transition-all duration-200`}>
                                 <sub.icon className="h-4 w-4 text-muted-foreground" />
                                 <span className={cn(SIDEBAR_MAIN_ITEM_TEXT, 'truncate')}>{sub.title}</span>
                                 {payrollAlert ? (
@@ -841,7 +866,7 @@ export function SidebarNav({
 
             return (
               <SidebarGroup key={group.label} className="py-2">
-                <SidebarGroupLabel className="px-4 text-[9px] uppercase tracking-widest font-black text-muted-foreground/40 mb-1">
+                <SidebarGroupLabel className={SIDEBAR_GROUP_LABEL}>
                   {group.label}
                 </SidebarGroupLabel>
 
@@ -858,7 +883,7 @@ export function SidebarNav({
                               asChild
                               isActive={active}
                               tooltip={`${sub.title} — ${sub.description}`}
-                              className="transition-all duration-200"
+                              className={`transition-all duration-200`}
                             >
                               <Link href={item.href}>
                                 <item.icon
@@ -876,7 +901,7 @@ export function SidebarNav({
                             <CollapsibleTrigger asChild>
                               <SidebarMenuButton
                                 tooltip={`${sub.title} — ${sub.description}`}
-                                className="h-auto min-h-10 py-2 transition-all duration-200"
+                                className={`h-auto min-h-10 py-2 transition-all duration-200`}
                               >
                                 <sub.icon className="h-4 w-4 shrink-0 text-muted-foreground" />
                                 <div className="grid min-w-0 flex-1 gap-0.5 pr-1 text-left leading-tight">
@@ -932,6 +957,9 @@ export function SidebarNav({
             if (basePath === '/safety' || basePath.startsWith('/safety/')) {
               if (basePath === '/safety/approvals') return canApproveSafetyIncident(user);
               return canUseSafetyWork(user);
+            }
+            if (basePath === '/document-center' || basePath.startsWith('/document-center/')) {
+              return canReadDocumentCenter(user);
             }
             if (isPayrollOfficer(user) && OPS_WAREHOUSE_SUB_PATHS.some((p) => p === basePath)) {
               return false;
@@ -998,7 +1026,7 @@ export function SidebarNav({
             const SingleStoreBillingIcon = singleStoreBilling?.icon;
             return (
               <SidebarGroup key={group.label} className="py-2">
-                <SidebarGroupLabel className="px-4 text-[9px] uppercase tracking-widest font-black text-muted-foreground/40 mb-1">
+                <SidebarGroupLabel className={SIDEBAR_GROUP_LABEL}>
                   {group.label}
                 </SidebarGroupLabel>
                 <SidebarGroupContent>
@@ -1007,7 +1035,7 @@ export function SidebarNav({
                       <Collapsible defaultOpen={isStaffingOpen} className="group">
                         <SidebarMenuItem>
                           <CollapsibleTrigger asChild>
-                            <SidebarMenuButton tooltip="Wave → มอบหมาย → เตรียมส่งตัว" className="transition-all duration-200">
+                            <SidebarMenuButton tooltip="Wave → มอบหมาย → เตรียมส่งตัว" className={`transition-all duration-200`}>
                               <Waves className="h-4 w-4 text-muted-foreground" />
                               <span className={SIDEBAR_MAIN_ITEM_TEXT}>การจัดการ Manpower</span>
                               <ChevronRight className="ml-auto h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90" />
@@ -1041,7 +1069,7 @@ export function SidebarNav({
                           asChild
                           isActive={pathMatches(pathname, singleStoreBilling.href)}
                           tooltip={singleStoreBilling.title}
-                          className="transition-all duration-200"
+                          className={`transition-all duration-200`}
                         >
                           <Link href={singleStoreBilling.href}>
                             <SingleStoreBillingIcon
@@ -1058,7 +1086,7 @@ export function SidebarNav({
                           <CollapsibleTrigger asChild>
                             <SidebarMenuButton
                               tooltip="คลัง · คู่ค้า · PR · ใบสั่งซื้อ · รับวางบิล · หัก ณ ที่จ่าย (ภงด.3 / 53)"
-                              className="transition-all duration-200"
+                              className={`transition-all duration-200`}
                             >
                               <Warehouse className="h-4 w-4 text-muted-foreground" />
                               <span className={SIDEBAR_MAIN_ITEM_TEXT}>การจัดการคลังสินค้า/เอกสาร</span>
@@ -1093,7 +1121,7 @@ export function SidebarNav({
                           <CollapsibleTrigger asChild>
                             <SidebarMenuButton
                               tooltip="แดชบอร์ด · ตรวจก่อนขึ้นเรือ · อุบัติเหตุ · แผงงานเซฟตี้"
-                              className="transition-all duration-200"
+                              className={`transition-all duration-200`}
                             >
                               <HardHat className="h-4 w-4 text-muted-foreground" />
                               <span className={SIDEBAR_MAIN_ITEM_TEXT}>งานด้านความปลอดภัย</span>
@@ -1128,7 +1156,7 @@ export function SidebarNav({
                           asChild
                           isActive={pathMatches(pathname, item.href)}
                           tooltip={item.title}
-                          className="transition-all duration-200"
+                          className={`transition-all duration-200`}
                         >
                           <Link href={item.href}>
                             <item.icon
@@ -1145,10 +1173,56 @@ export function SidebarNav({
             );
           }
 
+          if (group.label.startsWith('ศูนย์เอกสาร')) {
+            const isDocumentCenterOpen = visibleItems.some((it) => pathMatches(pathname, it.href));
+            return (
+              <SidebarGroup key={group.label} className="py-2">
+                <SidebarGroupLabel className={SIDEBAR_GROUP_LABEL}>{group.label}</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <Collapsible defaultOpen={isDocumentCenterOpen} className="group">
+                      <SidebarMenuItem>
+                        <CollapsibleTrigger asChild>
+                          <SidebarMenuButton
+                            tooltip="ศูนย์เอกสาร (Document Center)"
+                            className={`transition-all duration-200`}
+                          >
+                            <FolderOpen className="h-4 w-4 text-muted-foreground" />
+                            <span className={SIDEBAR_MAIN_ITEM_TEXT}>ศูนย์เอกสาร (Document Center)</span>
+                            <ChevronRight className="ml-auto h-4 w-4 shrink-0 transition-transform duration-200 group-data-[state=open]:rotate-90" />
+                          </SidebarMenuButton>
+                        </CollapsibleTrigger>
+                        <CollapsibleContent>
+                          <SidebarMenuSub>
+                            {visibleItems.map((item) => {
+                              const active = pathMatches(pathname, item.href);
+                              return (
+                                <SidebarMenuSubItem key={`${item.key}-${item.href}`}>
+                                  <SidebarMenuSubButton asChild isActive={active} size="sm">
+                                    <Link href={item.href}>
+                                      <item.icon
+                                        className={`h-3.5 w-3.5 ${active ? 'text-primary' : 'text-muted-foreground'}`}
+                                      />
+                                      <span>{item.title}</span>
+                                    </Link>
+                                  </SidebarMenuSubButton>
+                                </SidebarMenuSubItem>
+                              );
+                            })}
+                          </SidebarMenuSub>
+                        </CollapsibleContent>
+                      </SidebarMenuItem>
+                    </Collapsible>
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            );
+          }
+
           if (group.label === 'การจัดการระบบ (Administration)') {
             return (
               <SidebarGroup key={group.label} className="py-2">
-                <SidebarGroupLabel className="px-4 text-[9px] uppercase tracking-widest font-black text-muted-foreground/40 mb-1">
+                <SidebarGroupLabel className={SIDEBAR_GROUP_LABEL}>
                   {group.label}
                 </SidebarGroupLabel>
 
@@ -1160,7 +1234,7 @@ export function SidebarNav({
                           asChild
                           isActive={pathMatches(pathname, item.href)}
                           tooltip={item.title}
-                          className="transition-all duration-200"
+                          className={`transition-all duration-200`}
                         >
                           <Link href={item.href}>
                             <item.icon
@@ -1179,7 +1253,7 @@ export function SidebarNav({
 
           return (
             <SidebarGroup key={group.label} className="py-2">
-              <SidebarGroupLabel className="px-4 text-[9px] uppercase tracking-widest font-black text-muted-foreground/40 mb-1">
+              <SidebarGroupLabel className={SIDEBAR_GROUP_LABEL}>
                 {group.label}
               </SidebarGroupLabel>
 
@@ -1191,7 +1265,7 @@ export function SidebarNav({
                         asChild
                         isActive={pathMatches(pathname, item.href)}
                         tooltip={item.title}
-                        className="transition-all duration-200"
+                        className={`transition-all duration-200`}
                       >
                         <Link href={item.href}>
                           <item.icon

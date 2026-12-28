@@ -48,6 +48,12 @@ import {
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import { MAX_WORKER_DRUG_TEST_ATTACHMENTS, uploadWorkerDrugTestPhoto } from '@/lib/storage/worker-drug-test-photos';
 import { isPdfAttachment, isPdfFile, validateWorkerCredentialAttachmentFile } from '@/lib/storage/worker-credential-attachment';
+import {
+  DEFAULT_VITAL_THRESHOLDS,
+  drugTestVitalsPass,
+  vitalThresholdMessageTh,
+  type VitalThresholds,
+} from '@/lib/safety/vital-thresholds';
 import { WorkerCredentialAttachmentThumb } from '@/components/workers/worker-credential-attachment-thumb';
 import Link from 'next/link';
 import type {
@@ -72,6 +78,7 @@ interface WorkerDrugTabProps {
   prohibitedItems?: SafetyProhibitedItem[];
   /** จำนวนวันก่อนหมดอายุจากตั้งค่าระบบ — วันตรวจ + จำนวนนี้ = วันหมดอายุ */
   validityDays?: number;
+  vitalThresholds?: VitalThresholds;
   canEdit?: boolean;
   currentUser?: User | null;
 }
@@ -112,6 +119,7 @@ export function WorkerDrugTab({
   panelSubstances,
   prohibitedItems = [],
   validityDays = DRUG_TEST_VALIDITY_DAYS,
+  vitalThresholds,
   canEdit = false,
   currentUser = null,
 }: WorkerDrugTabProps) {
@@ -439,16 +447,26 @@ export function WorkerDrugTab({
           notes: itemNote,
           medicineStatus,
         }),
-        conclusion: checklistResultsPass(
-          buildChecklistResults({
-            items: checklistItems,
-            pass: itemPass,
-            notes: itemNote,
-            medicineStatus,
-          }),
-        )
-          ? conclusion
-          : 'fail',
+        conclusion:
+          checklistResultsPass(
+            buildChecklistResults({
+              items: checklistItems,
+              pass: itemPass,
+              notes: itemNote,
+              medicineStatus,
+            }),
+          ) &&
+          drugTestVitalsPass(
+            {
+              bodyTemperatureC: temp,
+              bloodPressureSystolic: sys,
+              bloodPressureDiastolic: dia,
+              alcoholMgPercent: alc,
+            },
+            vitalThresholds,
+          )
+            ? conclusion
+            : 'fail',
       };
 
       if (attachments[0]) {
@@ -799,6 +817,7 @@ export function WorkerDrugTab({
                 </div>
               ) : null}
 
+              <p className="text-xs text-red-600">{vitalThresholdMessageTh(vitalThresholds ?? DEFAULT_VITAL_THRESHOLDS)}</p>
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="space-y-2">
                   <Label htmlFor="drug-body-temp">2. อุณหภูมิร่างกาย (°C)</Label>

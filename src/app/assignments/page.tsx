@@ -789,9 +789,9 @@ function AssignmentsPageContent() {
         readinessStatus: 'ready',
         workMode: resolvedWorkMode,
         readinessSummary: {
-          passportValid: 'pass',
-          medicalValid: 'pass',
-          certificatesComplete: 'pass',
+          passportValid: 'missing',
+          medicalValid: 'missing',
+          certificatesComplete: 'missing',
           safetyTrainingComplete: 'pass',
           fitToWork: 'pass',
           ppeIssued: 'missing',

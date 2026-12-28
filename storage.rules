@@ -58,10 +58,22 @@ service firebase.storage {
       allow write: if request.auth != null;
     }
 
+    // ศูนย์เอกสาร — อ่านได้เมื่อล็อกอิน, อัปโหลด PDF ได้เมื่อล็อกอิน, ลบได้เฉพาะผู้ดูแลระบบ
+    match /document_center/{department}/{fileName} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && department in ['operations', 'hr', 'accounting', 'company']
+        && request.resource.contentType == 'application/pdf'
+        && request.resource.size <= 20 * 1024 * 1024;
+      allow delete: if request.auth != null
+        && firestore.exists(/databases/opec-data-sg/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/opec-data-sg/documents/users/$(request.auth.uid)).data.assignedRoleKey == 'system_admin';
+    }
+
     // โฟลเดอร์ย่อย
     match /{folder}/{rest=**} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null;
+      allow read: if request.auth != null && folder != 'document_center';
+      allow write: if request.auth != null && folder != 'document_center';
     }
   }
 }

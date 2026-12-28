@@ -15,6 +15,7 @@ import { collection, doc, query, where } from 'firebase/firestore';
 import type { Assignment, Customer, DailyTimesheet, DrugTestPanelConfig, MainContract, SafetyHourReset, SafetyIncident } from '@/lib/types';
 import { DRUG_TEST_PANEL_DOC_PATH, resolveDrugTestValidityDays } from '@/lib/drug-test-panel';
 import { boardingPersonStatus } from '@/lib/safety/boarding-check-status';
+import { resolveVitalThresholds } from '@/lib/safety/vital-thresholds';
 import { useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
 import { hoursAfterReset, hoursByContract, latestResetYmd } from '@/lib/safety/hours';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
@@ -101,12 +102,14 @@ export default function SafetyDashboardPage() {
   const openMobs = (mobs ?? []).filter((m) => OPEN_MOB.has(m.deploymentStatus));
   const testsByWorker = useWorkersDrugTests(firestore, openMobs.map((m) => m.workerId));
   const validityDays = resolveDrugTestValidityDays(panel?.validityDays);
+  const vitalThresholds = resolveVitalThresholds(panel);
   const pendingPeople = openMobs.filter((m) => {
     const status = boardingPersonStatus({
       assignmentId: m.id,
       cycle: m.mobCycleNumber || 1,
       tests: testsByWorker[m.workerId] ?? [],
       validityDays,
+      vitalThresholds,
     });
     return status !== 'passed';
   });

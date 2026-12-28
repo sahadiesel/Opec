@@ -28,9 +28,11 @@ import type {
 import { formatDateTimeThaiBE, formatStoredDateThaiBE } from '@/lib/date-thai';
 import {
   SAFETY_INCIDENT_INJURY_OPTIONS,
+  safetyIncidentFormGaps,
   safetyIncidentInjuryLabel,
   safetyIncidentInjuryLevel,
   safetyIncidentIsSerious,
+  safetyIncidentKindLabel,
 } from '@/lib/safety/incident-injury';
 import {
   MAX_SAFETY_INCIDENT_ATTACHMENTS,
@@ -109,6 +111,12 @@ export function SafetyIncidentDetailDialog({
   const [injuryLevel, setInjuryLevel] = useState<SafetyIncidentInjuryLevel | null>(
     incident ? safetyIncidentInjuryLevel(incident) : null,
   );
+  const [nearMiss, setNearMiss] = useState(incident?.kind === 'NEAR_MISS');
+  const [investigation, setInvestigation] = useState(incident?.investigation || '');
+  const [cause, setCause] = useState(incident?.cause || '');
+  const [correctiveAction, setCorrectiveAction] = useState(incident?.correctiveAction || '');
+  const [correctiveDueYmd, setCorrectiveDueYmd] = useState(incident?.correctiveDueYmd || '');
+  const [correctiveClosed, setCorrectiveClosed] = useState(incident?.correctiveStatus === 'CLOSED');
   const [recordedDate, setRecordedDate] = useState(() => recordedDateOf(incident));
   const [keptPhotos, setKeptPhotos] = useState<WaveMonthTimesheetPhotoAttachment[]>(incident?.photos ?? []);
   const [newFiles, setNewFiles] = useState<File[]>([]);
@@ -120,12 +128,17 @@ export function SafetyIncidentDetailDialog({
 
   const saveEdit = async () => {
     if (!incident) return;
-    if (!description.trim()) {
-      setError('กรอกรายละเอียด');
-      return;
-    }
-    if (!injuryLevel) {
-      setError('เลือกระดับการบาดเจ็บ');
+    const gaps = safetyIncidentFormGaps({
+      description,
+      nearMiss,
+      injuryLevel,
+      investigation,
+      cause,
+      correctiveAction,
+      correctiveDueYmd,
+    });
+    if (gaps.length > 0) {
+      setError(`กรอกให้ครบ: ${gaps.join(' · ')}`);
       return;
     }
     if (keptPhotos.length + newFiles.length > MAX_SAFETY_INCIDENT_ATTACHMENTS) {
@@ -144,10 +157,11 @@ export function SafetyIncidentDetailDialog({
       }
       const nextPhotos = [...keptPhotos, ...uploaded];
       const removed = (incident.photos ?? []).filter((photo) => !keptPhotos.some((kept) => kept.id === photo.id));
-      const serious = safetyIncidentIsSerious(injuryLevel);
+      const serious = !nearMiss && safetyIncidentIsSerious(injuryLevel);
       const lockedDecision = incident.status === 'APPROVED' || incident.status === 'REJECTED';
-      const nextKind = serious ? 'SERIOUS' : 'FIRST_AID';
+      const nextKind = nearMiss ? 'NEAR_MISS' : serious ? 'SERIOUS' : 'FIRST_AID';
       const nextStatus = lockedDecision ? incident.status : serious ? 'PENDING_APPROVAL' : 'RECORDED';
+      const nextCorrectiveStatus = correctiveClosed ? 'CLOSED' : 'OPEN';
 
       const changes: SafetyIncidentEditChange[] = [];
       pushChange(changes, 'incidentDate', 'วันที่เกิดเหตุ', incident.incidentDate, incidentDate);
@@ -155,7 +169,13 @@ export function SafetyIncidentDetailDialog({
       pushChange(changes, 'customerName', 'ชื่อบริษัท', incident.customerName || '', customerName.trim());
       pushChange(changes, 'projectName', 'โครงการ', incident.projectName || '', projectName.trim());
       pushChange(changes, 'description', 'รายละเอียด', incident.description || '', description.trim());
-      pushChange(changes, 'injuryLevel', 'ระดับการบาดเจ็บ', safetyIncidentInjuryLabel(incident), SAFETY_INCIDENT_INJURY_OPTIONS.find((item) => item.value === injuryLevel)?.label || '');
+      pushChange(changes, 'kind', 'ประเภท', safetyIncidentKindLabel(incident.kind), safetyIncidentKindLabel(nextKind));
+      pushChange(changes, 'injuryLevel', 'ระดับการบาดเจ็บ', safetyIncidentInjuryLabel(incident), nearMiss ? 'เกือบเกิดอุบัติเหตุ' : SAFETY_INCIDENT_INJURY_OPTIONS.find((item) => item.value === injuryLevel)?.label || '');
+      pushChange(changes, 'investigation', 'การสอบสวน', incident.investigation || '', investigation.trim());
+      pushChange(changes, 'cause', 'สาเหตุ', incident.cause || '', cause.trim());
+      pushChange(changes, 'correctiveAction', 'มาตรการแก้ไข', incident.correctiveAction || '', correctiveAction.trim());
+      pushChange(changes, 'correctiveDueYmd', 'วันครบกำหนดแก้ไข', incident.correctiveDueYmd || '', correctiveDueYmd);
+      pushChange(changes, 'correctiveStatus', 'สถานะการแก้ไข', incident.correctiveStatus || '', nextCorrectiveStatus);
       pushChange(changes, 'recordedDate', 'วันที่บันทึก', incident.recordedDate || '', recordedDate);
       pushChange(changes, 'photos', 'ไฟล์แนบ', attachmentSummary(incident.photos), attachmentSummary(nextPhotos));
       pushChange(changes, 'status', 'สถานะ', statusLabel(incident.status), statusLabel(nextStatus));
@@ -179,11 +199,22 @@ export function SafetyIncidentDetailDialog({
           customerName: customerName.trim(),
           projectName: projectName.trim(),
           description: description.trim(),
-          injuryLevel,
-          stoppedWork: injuryLevel === 'REST',
-          sentToHospital: injuryLevel === 'HOSPITAL',
+          injuryLevel: nearMiss ? '' : injuryLevel,
+          stoppedWork: !nearMiss && injuryLevel === 'REST',
+          sentToHospital: !nearMiss && injuryLevel === 'HOSPITAL',
           kind: nextKind,
           status: nextStatus,
+          investigation: investigation.trim(),
+          cause: cause.trim(),
+          correctiveAction: correctiveAction.trim(),
+          correctiveDueYmd,
+          correctiveStatus: nextCorrectiveStatus,
+          ...(nextCorrectiveStatus === 'CLOSED'
+            ? {
+                correctiveClosedAt: incident.correctiveClosedAt || Date.now(),
+                correctiveClosedByName: incident.correctiveClosedByName || currentUser.displayName || currentUser.email || '',
+              }
+            : {}),
           recordedDate: recordedDate || incident.recordedDate || '',
           photos: nextPhotos,
           editLogs: [...(incident.editLogs ?? []), log],
@@ -246,20 +277,65 @@ export function SafetyIncidentDetailDialog({
                   <Input value={projectName} onChange={(e) => setProjectName(e.target.value)} />
                 </div>
                 <div className="space-y-1">
-                  <Label>รายละเอียด</Label>
+                  <Label>รายละเอียดสิ่งที่เกิดขึ้น *</Label>
                   <Textarea value={description} onChange={(e) => setDescription(e.target.value)} />
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {SAFETY_INCIDENT_INJURY_OPTIONS.map((option) => (
-                    <label key={option.value} className="flex items-center gap-2">
-                      <Checkbox
-                        checked={injuryLevel === option.value}
-                        onCheckedChange={(checked) => setInjuryLevel(checked === true ? option.value : null)}
-                      />
-                      {option.label}
-                    </label>
-                  ))}
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-2">
+                    <Checkbox
+                      checked={!nearMiss}
+                      onCheckedChange={(checked) => {
+                        if (checked === true) setNearMiss(false);
+                      }}
+                    />
+                    มีผู้บาดเจ็บ
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <Checkbox
+                      checked={nearMiss}
+                      onCheckedChange={(checked) => {
+                        if (checked === true) {
+                          setNearMiss(true);
+                          setInjuryLevel(null);
+                        }
+                      }}
+                    />
+                    เกือบเกิดอุบัติเหตุ
+                  </label>
                 </div>
+                {nearMiss ? null : (
+                  <div className="flex flex-wrap gap-x-4 gap-y-2">
+                    {SAFETY_INCIDENT_INJURY_OPTIONS.map((option) => (
+                      <label key={option.value} className="flex items-center gap-2">
+                        <Checkbox
+                          checked={injuryLevel === option.value}
+                          onCheckedChange={(checked) => setInjuryLevel(checked === true ? option.value : null)}
+                        />
+                        {option.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <div className="space-y-1">
+                  <Label>การสอบสวน *</Label>
+                  <Textarea value={investigation} onChange={(e) => setInvestigation(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>สาเหตุ *</Label>
+                  <Textarea value={cause} onChange={(e) => setCause(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>มาตรการแก้ไข *</Label>
+                  <Textarea value={correctiveAction} onChange={(e) => setCorrectiveAction(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>วันครบกำหนดแก้ไข *</Label>
+                  <Input type="date" value={correctiveDueYmd} onChange={(e) => setCorrectiveDueYmd(e.target.value)} />
+                </div>
+                <label className="flex items-center gap-2">
+                  <Checkbox checked={correctiveClosed} onCheckedChange={(checked) => setCorrectiveClosed(checked === true)} />
+                  ปิดมาตรการแก้ไขแล้ว
+                </label>
                 <div className="space-y-2">
                   <Label>ไฟล์แนบ</Label>
                   {keptPhotos.map((photo) => (
@@ -299,9 +375,18 @@ export function SafetyIncidentDetailDialog({
                 <p><span className="text-muted-foreground">ชื่อพนักงาน</span> {incident.workerName || 'ไม่ระบุคน'}</p>
                 <p><span className="text-muted-foreground">ชื่อบริษัท</span> {incident.customerName || '—'}</p>
                 <p><span className="text-muted-foreground">โครงการ</span> {incident.projectName || '—'}</p>
+                <p><span className="text-muted-foreground">ประเภท</span> {safetyIncidentKindLabel(incident.kind)}</p>
                 <p><span className="text-muted-foreground">ระดับการบาดเจ็บ</span> {safetyIncidentInjuryLabel(incident)}</p>
                 <p><span className="text-muted-foreground">สถานะ</span> {statusLabel(incident.status)}</p>
                 <p className="whitespace-pre-wrap">{incident.description}</p>
+                <p className="whitespace-pre-wrap"><span className="text-muted-foreground">การสอบสวน</span> {incident.investigation || '—'}</p>
+                <p className="whitespace-pre-wrap"><span className="text-muted-foreground">สาเหตุ</span> {incident.cause || '—'}</p>
+                <p className="whitespace-pre-wrap"><span className="text-muted-foreground">มาตรการแก้ไข</span> {incident.correctiveAction || '—'}</p>
+                <p>
+                  <span className="text-muted-foreground">วันครบกำหนดแก้ไข</span>{' '}
+                  {incident.correctiveDueYmd ? formatStoredDateThaiBE(incident.correctiveDueYmd) : '—'}
+                  {incident.correctiveStatus === 'CLOSED' ? ' · ปิดแล้ว' : incident.correctiveStatus === 'OPEN' ? ' · ยังเปิด' : ''}
+                </p>
                 <p>
                   <span className="text-muted-foreground">วันที่บันทึก</span>{' '}
                   {formatDateTimeThaiBE(incident.recordedAt) || formatStoredDateThaiBE(incident.recordedDate)} · {incident.recordedByName}

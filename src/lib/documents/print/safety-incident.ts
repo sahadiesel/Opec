@@ -1,6 +1,6 @@
 import type { SafetyIncident, WaveMonthTimesheetPhotoAttachment } from '@/lib/types';
 import { formatDateTimeThaiBE, formatStoredDateThaiBE } from '@/lib/date-thai';
-import { safetyIncidentInjuryLabel } from '@/lib/safety/incident-injury';
+import { safetyIncidentInjuryLabel, safetyIncidentKindLabel } from '@/lib/safety/incident-injury';
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
 import {
   type CompanyProfilePrint,
@@ -53,8 +53,13 @@ function detailRows(row: SafetyIncident): string {
     ['ชื่อบริษัท', row.customerName || '—'],
     ['โครงการ', row.projectName || '—'],
     ['ระดับการบาดเจ็บ', safetyIncidentInjuryLabel(row)],
-    ['ประเภท', row.kind === 'SERIOUS' ? 'อุบัติเหตุร้ายแรง' : 'ปฐมพยาบาล'],
+    ['ประเภท', safetyIncidentKindLabel(row.kind)],
     ['สถานะ', statusLabel(row.status)],
+    ['การสอบสวน', row.investigation || '—'],
+    ['สาเหตุ', row.cause || '—'],
+    ['มาตรการแก้ไข', row.correctiveAction || '—'],
+    ['วันครบกำหนดแก้ไข', row.correctiveDueYmd ? formatStoredDateThaiBE(row.correctiveDueYmd) : '—'],
+    ['สถานะการแก้ไข', row.correctiveStatus === 'CLOSED' ? 'ปิดแล้ว' : row.correctiveStatus === 'OPEN' ? 'ยังเปิด' : '—'],
     ['วันที่เกิดเหตุ', formatStoredDateThaiBE(row.incidentDate)],
     ['วันที่บันทึก', recordedWhen(row)],
     ['ผู้บันทึก', row.recordedByName || '—'],

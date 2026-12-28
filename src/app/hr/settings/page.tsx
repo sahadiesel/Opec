@@ -25,6 +25,7 @@ import {
   Plus,
   Printer,
   Trash2,
+  Coins,
 } from 'lucide-react';
 import {
   cloneDefaultPitBands,
@@ -94,6 +95,11 @@ import {
 } from '@/components/hr/monthly-work-norm-policy-fields';
 import type { PayrollPolicyRecord } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
+import { otDecimalHoursFromDurationHm } from '@/lib/attendance/overtime-time';
+import {
+  computeOfficePayForHoursAndMultiplier,
+  officeHourlyRateFromMonthlySalary,
+} from '@/lib/payroll/office-overtime-pay';
 import { useAppUser } from '@/hooks/use-app-user';
 import { canEditHrStatutoryPayrollSettings } from '@/lib/permission-core';
 import {
@@ -144,6 +150,23 @@ const LABOR_EVENT_MULT_FIELDS: readonly { key: keyof WorkerGlobalLaborCostMultip
   { key: 'mobilization', label: 'Mob' },
   { key: 'demobilization', label: 'Demob' },
 ];
+
+const DURATION_HM_EXACT = /^\d{2}:\d{2}$/;
+
+function maskDurationHmInput(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (digits.length <= 2) return digits;
+  return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+}
+
+function normalizeDurationHm(raw: string): string {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (!digits) return '00:00';
+  const padded = digits.length <= 2 ? `${digits.padStart(2, '0')}00` : digits.padEnd(4, '0');
+  const hours = Number(padded.slice(0, 2));
+  const minutes = Math.min(59, Number(padded.slice(2, 4)));
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
+}
 
 function CompactLaborMultInput({
   value,
@@ -426,6 +449,9 @@ export default function HrSettingsPage() {
   const [pitBands, setPitBands] = useState<PitProgressiveBand[]>(() => cloneDefaultPitBands());
   /** ฐานรายได้รายเดือนสำหรับกล่องทดสอบ ภงด.1 (ไม่บันทึกแยก — สะท้อนสูตร payroll) */
   const [demoMonthlyGross, setDemoMonthlyGross] = useState(50_000);
+  const [demoWageSalary, setDemoWageSalary] = useState(15_000);
+  const [demoWageMultiplier, setDemoWageMultiplier] = useState('1.5');
+  const [demoWageDurationHm, setDemoWageDurationHm] = useState('00:30');
 
   const [workDaysPerMonth, setWorkDaysPerMonth] = useState(DEFAULT_MONTHLY_WORK_NORM.standardWorkingDaysPerMonth);
   const [normalWorkHoursPerDay, setNormalWorkHoursPerDay] = useState(
@@ -602,6 +628,42 @@ export default function HrSettingsPage() {
       monthlyPit,
     };
   }, [demoMonthlyGross, annualAllowance, pitBands, ssoRate, ssoCeiling]);
+
+  const wageDemoCalc = useMemo(() => {
+    const norm: MonthlyWorkNormPolicyConfig = {
+      ...DEFAULT_MONTHLY_WORK_NORM,
+      standardWorkingDaysPerMonth: workDaysPerMonth,
+      normalWorkingHoursPerDay: normalWorkHoursPerDay,
+    };
+    const hours = DURATION_HM_EXACT.test(demoWageDurationHm)
+      ? otDecimalHoursFromDurationHm(demoWageDurationHm)
+      : null;
+    const mult = Number(demoWageMultiplier);
+    const rates = officeHourlyRateFromMonthlySalary(demoWageSalary, norm);
+    if (hours === null || !Number.isFinite(mult)) {
+      return {
+        ...rates,
+        hours: null as number | null,
+        multiplier: mult,
+        amount: null as number | null,
+        valid: false,
+      };
+    }
+    const breakdown = computeOfficePayForHoursAndMultiplier(demoWageSalary, norm, hours, mult);
+    return {
+      ...rates,
+      hours,
+      multiplier: mult,
+      amount: breakdown.amount,
+      valid: true,
+    };
+  }, [
+    demoWageSalary,
+    demoWageMultiplier,
+    demoWageDurationHm,
+    workDaysPerMonth,
+    normalWorkHoursPerDay,
+  ]);
 
   const handlePrintPitDemo = useCallback(async () => {
     const body = buildPitSettingsDemoPrintHtml({
@@ -1258,7 +1320,8 @@ export default function HrSettingsPage() {
           </div>
         </div>
 
-        <Card>
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+        <Card className="h-full">
           <CardHeader>
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
               <div className="min-w-0">
@@ -1284,9 +1347,9 @@ export default function HrSettingsPage() {
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-2 sm:grid-cols-2 sm:gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">ฐานเงินได้รายเดือน (บาท) — สำหรับประมาณการ ภงด.1</Label>
+            <div className="grid grid-cols-2 items-end gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <Label className="flex min-h-8 items-end text-xs text-muted-foreground">ฐานเงินได้รายเดือน (บาท)</Label>
                 <Input
                   type="number"
                   min={0}
@@ -1297,10 +1360,8 @@ export default function HrSettingsPage() {
                   className="font-mono"
                 />
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-xs text-muted-foreground">
-                  ลดหย่อนรายปี (บาท) — ค่าเดียวกับช่องบันทึกนโยบาย (เดือน × 12 − ลดหย่อน)
-                </Label>
+              <div className="min-w-0 space-y-1.5">
+                <Label className="flex min-h-8 items-end text-xs text-muted-foreground">ลดหย่อนรายปี (บาท)</Label>
                 <Input
                   type="number"
                   min={0}
@@ -1312,6 +1373,9 @@ export default function HrSettingsPage() {
                 />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              ฐานรายเดือนใช้ประมาณการ ภงด.1 · ลดหย่อนรายปีเป็นค่าเดียวกับช่องบันทึกนโยบาย (เดือน × 12 − ลดหย่อน)
+            </p>
             <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground space-y-1">
               <p>
                 รายได้รวม/ปี (เดือน × 12, ก่อน ปสง.):{' '}
@@ -1365,6 +1429,112 @@ export default function HrSettingsPage() {
             </div>
           </CardContent>
         </Card>
+
+        <Card className="h-full">
+          <CardHeader>
+            <CardTitle className="text-base flex items-center gap-2">
+              <Coins className="h-5 w-5 text-primary shrink-0" /> ทดสอบคำนวณค่าแรง (ตัวอย่าง)
+            </CardTitle>
+            <CardDescription className="mt-1.5">
+              สูตรเดียวกับสลิปพนักงานออฟฟิศ: อัตราชม. = (เงินเดือน ÷ วันทำงานมาตรฐาน/เดือน) ÷ ชม./วัน แล้ว ×
+              ตัวคูณ × ชั่วโมง — ใช้ค่า «วัน/เดือน» และ «ชม./วัน» จากการ์ดเวลางานด้านบน
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-3 items-end gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <Label className="flex min-h-8 items-end text-xs text-muted-foreground">เงินเดือน (บาท)</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step={100}
+                  disabled={loading}
+                  value={demoWageSalary}
+                  onChange={(e) => setDemoWageSalary(Math.max(0, Number(e.target.value) || 0))}
+                  className="font-mono"
+                />
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label className="flex min-h-8 items-end text-xs text-muted-foreground">ตัวคูณ</Label>
+                <Select
+                  value={demoWageMultiplier}
+                  onValueChange={setDemoWageMultiplier}
+                  disabled={loading}
+                >
+                  <SelectTrigger className="font-mono h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">0</SelectItem>
+                    <SelectItem value="1.5">1.5</SelectItem>
+                    <SelectItem value="2">2</SelectItem>
+                    <SelectItem value="3">3</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label className="flex min-h-8 items-end text-xs text-muted-foreground">ชั่วโมง (00:00)</Label>
+                <Input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="00:00"
+                  maxLength={5}
+                  disabled={loading}
+                  value={demoWageDurationHm}
+                  onChange={(e) => setDemoWageDurationHm(maskDurationHmInput(e.target.value))}
+                  onBlur={() => setDemoWageDurationHm((prev) => normalizeDurationHm(prev))}
+                  className="font-mono"
+                />
+              </div>
+            </div>
+            <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground space-y-1">
+              <p>
+                อัตรารายวัน:{' '}
+                <span className="font-mono text-foreground">
+                  {wageDemoCalc.dailyRate.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                  บาท
+                </span>
+                <span className="text-[10px]"> (÷ {wageDemoCalc.standardDays} วัน)</span>
+              </p>
+              <p>
+                อัตราชม.:{' '}
+                <span className="font-mono text-foreground">
+                  {wageDemoCalc.hourlyRate.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}{' '}
+                  บาท
+                </span>
+                <span className="text-[10px]"> (÷ {wageDemoCalc.hoursPerDay} ชม./วัน)</span>
+              </p>
+              <p>
+                ชั่วโมงที่ใช้:{' '}
+                <span className="font-mono text-foreground">
+                  {wageDemoCalc.valid && wageDemoCalc.hours != null
+                    ? wageDemoCalc.hours.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+                    : '—'}
+                </span>
+              </p>
+              <p className="font-mono text-[11px] text-foreground/90">
+                = อัตราชม. × {demoWageMultiplier} × ชม.
+              </p>
+            </div>
+            <div>
+              <p className="text-xs font-medium text-muted-foreground mb-1">ยอดค่าแรง (บาท)</p>
+              <p className="text-3xl font-black text-primary tabular-nums">
+                {wageDemoCalc.valid && wageDemoCalc.amount != null
+                  ? wageDemoCalc.amount.toLocaleString('th-TH', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })
+                  : '—'}{' '}
+                บาท
+              </p>
+              {!wageDemoCalc.valid ? (
+                <p className="text-[11px] text-destructive mt-1">กรอกเวลาเป็นรูปแบบ 00:00 เช่น 00:30 หรือ 01:15</p>
+              ) : null}
+            </div>
+          </CardContent>
+        </Card>
+        </div>
 
         <Card>
           <CardHeader>

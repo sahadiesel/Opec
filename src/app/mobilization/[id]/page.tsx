@@ -53,7 +53,15 @@ import {
   ChecklistItemStatus,
   Wave,
   WorkerCertificate,
+  WorkerDocument,
+  WorkerDocumentCatalogItem,
   WorkerDrugTest,
+  WorkerMedicalRecord,
+  WorkerRequirementSkip,
+  PositionCertificateRequirement,
+  PositionPPERequirement,
+  PositionToolRequirement,
+  MobilizationRequirementFulfillmentLine,
   DeploymentStatus,
   PurchaseOrder,
   MainContract,
@@ -84,7 +92,6 @@ import {
   addDaysToYmd,
   assignmentAssignedYmd,
   assignmentHasMobLocationForPhase1,
-  canRunFinalClearanceStep,
   canSaveFinalClearanceBrief,
   canSaveFinalClearanceMob,
   canSaveFinalClearancePreMob,
@@ -147,8 +154,15 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { computeMobCycleDrugReady, drugTestsForMobCycle } from '@/lib/safety/mob-cycle-drug-gate';
+import { resolveVitalThresholds } from '@/lib/safety/vital-thresholds';
 import {
-  computeDrugPanelMobDrugOk,
+  fulfillmentMapFromLines,
+  liveMobilizationChecklist,
+  offshoreSiteReadinessDone,
+} from '@/lib/ops/mobilization-live-readiness';
+import { MOBILIZATION_FULFILLMENT_SUBCOLLECTION } from '@/lib/store/mobilization-fulfillment';
+import {
   computeMobDrugTestChecklistStatus,
   DRUG_TEST_PANEL_DOC_PATH,
   mobDrugTestGateMessageTh,
@@ -179,6 +193,10 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   const [standbyDateDraft, setStandbyDateDraft] = useState('');
   const [preMobDateDraft, setPreMobDateDraft] = useState('');
   const [workingStartDateDraft, setWorkingStartDateDraft] = useState('');
+  const [siteInductionDraft, setSiteInductionDraft] = useState('');
+  const [toolboxTalkDraft, setToolboxTalkDraft] = useState('');
+  const [riskAssessmentDraft, setRiskAssessmentDraft] = useState('');
+  const [siteReadinessSaving, setSiteReadinessSaving] = useState(false);
   const [unassignDialogOpen, setUnassignDialogOpen] = useState(false);
   const [autoDailySyncing, setAutoDailySyncing] = useState(false);
   const [clearanceSavingStep, setClearanceSavingStep] = useState<0 | 2 | 3>(0);
@@ -268,11 +286,71 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   );
   const { data: workerDrugTests } = useCollection<WorkerDrugTest>(workerDrugTestsQuery as any);
 
+  const workerDocsQuery = useMemoFirebase(
+    () => (firestore && assignment ? collection(firestore, 'workers', assignment.workerId, 'documents') : null),
+    [firestore, assignment?.workerId],
+  );
+  const { data: workerDocs } = useCollection<WorkerDocument>(workerDocsQuery as never);
+  const medicalsQuery = useMemoFirebase(
+    () => (firestore && assignment ? collection(firestore, 'workers', assignment.workerId, 'medical_records') : null),
+    [firestore, assignment?.workerId],
+  );
+  const { data: workerMedicals } = useCollection<WorkerMedicalRecord>(medicalsQuery as never);
+  const skipsQuery = useMemoFirebase(
+    () => (firestore && assignment ? collection(firestore, 'workers', assignment.workerId, 'requirement_skips') : null),
+    [firestore, assignment?.workerId],
+  );
+  const { data: requirementSkips } = useCollection<WorkerRequirementSkip>(skipsQuery as never);
+  const catalogQuery = useMemoFirebase(
+    () => (firestore ? collection(firestore, 'worker_document_catalog') : null),
+    [firestore],
+  );
+  const { data: workerDocCatalog } = useCollection<WorkerDocumentCatalogItem>(catalogQuery as never);
+  const certReqQuery = useMemoFirebase(
+    () =>
+      firestore && assignment?.positionId
+        ? collection(firestore, 'positions', assignment.positionId, 'certificate_requirements')
+        : null,
+    [firestore, assignment?.positionId],
+  );
+  const { data: positionCertRequirements } = useCollection<PositionCertificateRequirement>(certReqQuery as never);
+  const ppeReqQuery = useMemoFirebase(
+    () =>
+      firestore && assignment?.positionId
+        ? collection(firestore, 'positions', assignment.positionId, 'ppe_requirements')
+        : null,
+    [firestore, assignment?.positionId],
+  );
+  const { data: ppeRequirements } = useCollection<PositionPPERequirement>(ppeReqQuery as never);
+  const toolReqQuery = useMemoFirebase(
+    () =>
+      firestore && assignment?.positionId
+        ? collection(firestore, 'positions', assignment.positionId, 'tool_requirements')
+        : null,
+    [firestore, assignment?.positionId],
+  );
+  const { data: toolRequirements } = useCollection<PositionToolRequirement>(toolReqQuery as never);
+  const fulfillmentQuery = useMemoFirebase(
+    () =>
+      firestore && assignment
+        ? collection(firestore, 'mobilizations', assignment.id, MOBILIZATION_FULFILLMENT_SUBCOLLECTION)
+        : null,
+    [firestore, assignment?.id],
+  );
+  const { data: fulfillmentLines } = useCollection<MobilizationRequirementFulfillmentLine>(fulfillmentQuery as never);
+
   const panelDocRef = useMemoFirebase(
     () => (firestore ? doc(firestore, DRUG_TEST_PANEL_DOC_PATH[0], DRUG_TEST_PANEL_DOC_PATH[1]) : null),
     [firestore],
   );
-  const { data: drugPanelDoc } = useDoc<{ substances?: DrugTestPanelSubstance[]; validityDays?: number }>(panelDocRef as any);
+  const { data: drugPanelDoc } = useDoc<{
+    substances?: DrugTestPanelSubstance[];
+    validityDays?: number;
+    maxBodyTemperatureC?: number;
+    maxBloodPressureSystolic?: number;
+    maxBloodPressureDiastolic?: number;
+    maxAlcoholMgPercent?: number;
+  }>(panelDocRef as any);
   const panelSubstances = useMemo(
     () => (drugPanelDoc?.substances ?? []).filter((s) => s?.id && (s.label || '').trim()),
     [drugPanelDoc?.substances],
@@ -285,13 +363,94 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     return resolveMobReferenceDateYmd(assignment);
   }, [assignment]);
 
+  const vitalThresholds = useMemo(() => resolveVitalThresholds(drugPanelDoc), [drugPanelDoc]);
+  const cycleDrugTests = useMemo(
+    () =>
+      assignment
+        ? drugTestsForMobCycle(workerDrugTests || [], assignment.id, assignment.mobCycleNumber || 1)
+        : [],
+    [assignment, workerDrugTests],
+  );
+
   const mobDrugOk = useMemo(() => {
-    return computeDrugPanelMobDrugOk(panelSubstances, workerDrugTests || [], mobReferenceYmd, drugValidityDays);
-  }, [panelSubstances, workerDrugTests, mobReferenceYmd, drugValidityDays]);
+    if (!assignment) return false;
+    return computeMobCycleDrugReady({
+      panelSubstances,
+      tests: workerDrugTests || [],
+      assignmentId: assignment.id,
+      cycle: assignment.mobCycleNumber || 1,
+      validityDays: drugValidityDays,
+      vitalThresholds,
+    });
+  }, [assignment, panelSubstances, workerDrugTests, drugValidityDays, vitalThresholds]);
 
   const drugTestChecklistStatus = useMemo((): ChecklistItemStatus => {
-    return computeMobDrugTestChecklistStatus(panelSubstances, workerDrugTests || [], mobReferenceYmd, drugValidityDays);
-  }, [panelSubstances, workerDrugTests, mobReferenceYmd, drugValidityDays]);
+    if (mobDrugOk) return 'pass';
+    return computeMobDrugTestChecklistStatus(panelSubstances, cycleDrugTests, mobReferenceYmd, drugValidityDays);
+  }, [mobDrugOk, panelSubstances, cycleDrugTests, mobReferenceYmd, drugValidityDays]);
+
+  const catalogLookup = useMemo(() => {
+    const map = new Map((workerDocCatalog || []).map((item) => [(item.itemCode || '').toLowerCase(), item]));
+    return (code: string | undefined) => map.get((code || '').toLowerCase()) ?? null;
+  }, [workerDocCatalog]);
+
+  const readinessSourcesLoaded =
+    workerDocs != null &&
+    workerMedicals != null &&
+    requirementSkips != null &&
+    workerDocCatalog != null &&
+    positionCertRequirements != null &&
+    ppeRequirements != null &&
+    toolRequirements != null &&
+    fulfillmentLines != null;
+
+  const liveChecklist = useMemo(() => {
+    if (!assignment || !readinessSourcesLoaded) return null;
+    return liveMobilizationChecklist({
+      assignment,
+      worker,
+      documents: workerDocs || [],
+      medicals: workerMedicals || [],
+      certificates: workerCerts || [],
+      requirements: (positionCertRequirements || []).filter((req) => req.required),
+      skips: requirementSkips || [],
+      catalogLookup,
+      ppeRequirements: ppeRequirements || [],
+      toolRequirements: toolRequirements || [],
+      fulfillment: fulfillmentMapFromLines(fulfillmentLines || []),
+    });
+  }, [
+    assignment,
+    worker,
+    workerDocs,
+    workerMedicals,
+    workerCerts,
+    positionCertRequirements,
+    requirementSkips,
+    catalogLookup,
+    ppeRequirements,
+    toolRequirements,
+    fulfillmentLines,
+    readinessSourcesLoaded,
+  ]);
+
+  useEffect(() => {
+    if (!firestore || !assignment || !liveChecklist || !canEditMobilization) return;
+    const current = assignment.readinessSummary;
+    if (
+      current?.passportValid === liveChecklist.passportValid &&
+      current?.medicalValid === liveChecklist.medicalValid &&
+      current?.certificatesComplete === liveChecklist.certificatesComplete &&
+      current?.ppeIssued === liveChecklist.ppeIssued &&
+      current?.toolsIssued === liveChecklist.toolsIssued
+    ) {
+      return;
+    }
+    void updateDoc(doc(firestore, 'mobilizations', assignment.id), {
+      readinessSummary: { ...current, ...liveChecklist },
+      updatedAt: Date.now(),
+    }).catch((e) => console.warn('[mob] live readiness sync', e));
+  }, [firestore, assignment, liveChecklist, canEditMobilization]);
 
   const posRef = useMemoFirebase(() => (firestore && assignment ? doc(firestore, 'positions', assignment.positionId) : null), [firestore, assignment?.positionId]);
   const { data: position } = useDoc<Position>(posRef as any);
@@ -389,6 +548,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     const work = (assignment.mobWorkingStartDate || '').trim();
     const baseStandby = standby || thailandTodayYmd();
     setWorkingStartDateDraft(work || addDaysToYmd(baseStandby, 1));
+    setSiteInductionDraft((assignment.siteInductionYmd || '').trim());
+    setToolboxTalkDraft((assignment.toolboxTalkYmd || '').trim());
+    setRiskAssessmentDraft((assignment.riskAssessmentYmd || '').trim());
   }, [
     assignment?.id,
     assignment?.mobBriefDate,
@@ -396,6 +558,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     assignment?.mobPreMobDate,
     assignment?.mobStandbyDate,
     assignment?.mobWorkingStartDate,
+    assignment?.siteInductionYmd,
+    assignment?.toolboxTalkYmd,
+    assignment?.riskAssessmentYmd,
     clearanceFormEditing,
   ]);
 
@@ -406,12 +571,20 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     setTripMobDemobLocationDraft((assignment.tripMobDemobLocationKey || '').trim());
   }, [assignment?.id, assignment?.workLocation, assignment?.tripMobDemobLocationKey, clearanceFormEditing]);
 
-  /** เมื่อสถานที่บันทึกแล้วและ checklist 1–4 ผ่านทีหลัง — stamp READY_TO_MOB อัตโนมัติ */
+  const readinessAssignment = useMemo(() => {
+    if (!assignment || !liveChecklist) return assignment;
+    return {
+      ...assignment,
+      readinessSummary: { ...assignment.readinessSummary, ...liveChecklist },
+    };
+  }, [assignment, liveChecklist]);
+
+  /** เมื่อสถานที่บันทึกแล้วและ checklist ผ่านทีหลัง — stamp READY_TO_MOB อัตโนมัติ */
   useEffect(() => {
     if (!firestore || !assignment || !currentUser?.id || !canEditMobilization) return;
     if (isMobUnassigned(assignment)) return;
     if (!assignmentHasMobLocationForPhase1(assignment)) return;
-    if (!isTravelReadyDisplay(assignment, mobDrugOk)) return;
+    if (!readinessAssignment || !isTravelReadyDisplay(readinessAssignment, mobDrugOk)) return;
     if (isFinalClearanceStep1Done(assignment)) return;
     if (isFinalClearanceMobDone(assignment)) return;
     const now = Date.now();
@@ -430,6 +603,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     currentUser?.id,
     canEditMobilization,
     mobDrugOk,
+    readinessAssignment,
   ]);
 
   /** Waiting MOB หลังจบงานแต่ยังมีค่า Final clearance / ไซต์รอบเก่าค้าง — เคลียร์ให้เริ่มรอบใหม่ */
@@ -522,13 +696,16 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   }, [firestore, assignment, worker, canEditMobilization]);
 
   const travelReady = useMemo(
-    () => (assignment ? isTravelReadyDisplay(assignment, mobDrugOk) : false),
-    [assignment, mobDrugOk],
+    () => (readinessAssignment ? isTravelReadyDisplay(readinessAssignment, mobDrugOk) : false),
+    [readinessAssignment, mobDrugOk],
   );
 
   const travelBadge = useMemo(
-    () => (assignment ? travelReadyBadgeState(assignment, mobDrugOk) : { ready: false, label: 'blocked' as const }),
-    [assignment, mobDrugOk],
+    () =>
+      readinessAssignment
+        ? travelReadyBadgeState(readinessAssignment, mobDrugOk)
+        : { ready: false, label: 'blocked' as const },
+    [readinessAssignment, mobDrugOk],
   );
 
   const briefSaveGate = useMemo(() => {
@@ -562,15 +739,13 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
 
   const step3SaveGate = useMemo(() => {
     if (!assignment) return { ok: false as const, message: '' };
-    const drugOpts = { drugOk: mobDrugOk, drugMessage: drugGateMessage };
-    if (clearanceFormEditing || clearanceEditMode === 4) {
-      return canSaveFinalClearanceWorkStart(assignment, { editingExisting: true, ...drugOpts });
-    }
-    return canRunFinalClearanceStep(assignment, 3, {
-      readinessOk: true,
-      ...drugOpts,
+    return canSaveFinalClearanceWorkStart(assignment, {
+      editingExisting: clearanceFormEditing || clearanceEditMode === 4,
+      drugOk: mobDrugOk,
+      drugMessage: drugGateMessage,
+      travelReady,
     });
-  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, drugGateMessage]);
+  }, [assignment, clearanceFormEditing, clearanceEditMode, mobDrugOk, drugGateMessage, travelReady]);
 
   const syncClearanceDraftsFromAssignment = (a: Assignment) => {
     setLocationCustomDraft((a.workLocation || '').trim());
@@ -1475,6 +1650,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
     const gate = canSaveFinalClearanceWorkStart(assignment, {
       editingExisting: editing,
       drugOk: mobDrugOk,
+      travelReady,
       drugMessage: drugGateMessage,
     });
     if (!gate.ok) {
@@ -1650,7 +1826,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       if (!alreadyPastTravel || !isFinalClearanceMobDone(assignment)) {
         patch.mobLocationPhase = 'location_selected';
       }
-      if (isTravelReadyDisplay(assignment, mobDrugOk) && !alreadyPastTravel) {
+      if (readinessAssignment && isTravelReadyDisplay(readinessAssignment, mobDrugOk) && !alreadyPastTravel) {
         const today = thailandTodayYmd();
         patch.mobReadyToTravelDate = today;
         patch.mobReadyToTravelAt = now;
@@ -1672,7 +1848,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
         toast({
           title: 'บันทึกสถานที่แล้ว',
           description:
-            isTravelReadyDisplay(assignment, mobDrugOk) && !alreadyPastTravel
+            readinessAssignment && isTravelReadyDisplay(readinessAssignment, mobDrugOk) && !alreadyPastTravel
               ? `${custom} · พร้อมเดินทาง (READY_TO_MOB)`
               : custom,
         });
@@ -1680,6 +1856,45 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
       return true;
     } finally {
       setLocationSaving(false);
+    }
+  };
+
+  const saveOffshoreSiteReadiness = async () => {
+    if (!firestore || !assignment || !currentUser || !canEditMobilization) return;
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(siteInductionDraft) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(toolboxTalkDraft) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(riskAssessmentDraft)
+    ) {
+      toast({
+        variant: 'destructive',
+        title: 'บันทึกไม่ครบ',
+        description: 'ใส่วันที่ปฐมนิเทศ Toolbox talk และประเมินความเสี่ยง',
+      });
+      return;
+    }
+    setSiteReadinessSaving(true);
+    try {
+      const now = Date.now();
+      const patch = {
+        siteInductionYmd: siteInductionDraft,
+        toolboxTalkYmd: toolboxTalkDraft,
+        riskAssessmentYmd: riskAssessmentDraft,
+        siteReadinessRecordedAt: now,
+        siteReadinessRecordedByName: currentUser.displayName || currentUser.email || '',
+        updatedAt: now,
+      };
+      await updateDoc(doc(firestore, 'mobilizations', assignment.id), patch);
+      setAssignment((prev) => (prev ? { ...prev, ...patch } : prev));
+      toast({ title: 'บันทึกแล้ว', description: 'ความพร้อมก่อนเริ่มงานถูกบันทึก' });
+    } catch (e: unknown) {
+      toast({
+        variant: 'destructive',
+        title: 'บันทึกไม่สำเร็จ',
+        description: e instanceof Error ? e.message : 'ลองใหม่',
+      });
+    } finally {
+      setSiteReadinessSaving(false);
     }
   };
 
@@ -1908,9 +2123,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                       </TableHeader>
                       <TableBody>
                         <TableRow>
-                          <TableCell>{getChecklistIcon(assignment.readinessSummary.passportValid)}</TableCell>
+                          <TableCell>{getChecklistIcon(readinessAssignment?.readinessSummary.passportValid || 'missing')}</TableCell>
                           <TableCell className="font-medium text-sm">หนังสือเดินทาง / บัตรประชาชน (Passport/ID Valid)</TableCell>
-                          <TableCell className="text-left capitalize text-xs">{assignment.readinessSummary.passportValid}</TableCell>
+                          <TableCell className="text-left capitalize text-xs">{readinessAssignment?.readinessSummary.passportValid}</TableCell>
                           <TableCell className="text-right p-2">
                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดทะเบียนลูกจ้าง — ข้อมูลบัตร/พาส">
                               <Link href={workerManageHref('info')}>
@@ -1920,9 +2135,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           </TableCell>
                         </TableRow>
                         <TableRow>
-                          <TableCell>{getChecklistIcon(assignment.readinessSummary.medicalValid)}</TableCell>
+                          <TableCell>{getChecklistIcon(readinessAssignment?.readinessSummary.medicalValid || 'missing')}</TableCell>
                           <TableCell className="font-medium text-sm">ใบรับรองแพทย์ (Medical Certificate Valid)</TableCell>
-                          <TableCell className="text-left capitalize text-xs">{assignment.readinessSummary.medicalValid}</TableCell>
+                          <TableCell className="text-left capitalize text-xs">{readinessAssignment?.readinessSummary.medicalValid}</TableCell>
                           <TableCell className="text-right p-2">
                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดทะเบียน — ตรวจร่างกาย">
                               <Link href={workerManageHref('medical')}>
@@ -1932,9 +2147,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           </TableCell>
                         </TableRow>
                         <TableRow>
-                          <TableCell>{getChecklistIcon(assignment.readinessSummary.certificatesComplete)}</TableCell>
+                          <TableCell>{getChecklistIcon(readinessAssignment?.readinessSummary.certificatesComplete || 'missing')}</TableCell>
                           <TableCell className="font-medium text-sm">ใบเซอร์บังคับประจำตำแหน่ง (Position Certificates)</TableCell>
-                          <TableCell className="text-left capitalize text-xs">{assignment.readinessSummary.certificatesComplete}</TableCell>
+                          <TableCell className="text-left capitalize text-xs">{readinessAssignment?.readinessSummary.certificatesComplete}</TableCell>
                           <TableCell className="text-right p-2">
                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดทะเบียน — ใบเซอร์">
                               <Link href={workerManageHref('certs')}>
@@ -1948,7 +2163,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           <TableCell className="font-medium text-sm">
                             ตรวจความพร้อม สารเสพติดและอื่นๆ ก่อนเดินทาง
                             <span className="block text-[10px] font-normal text-muted-foreground">
-                              ผลตรวจใหม่ต้อง NEGATIVE และยังไม่ถึงวันหมดอายุ ({drugValidityDays} วันนับจากวันตรวจ) — ตรวจซ้ำผ่านแล้วสามารถ mob ได้
+                              ใช้ผลตรวจของรอบงานนี้เท่านั้น ต้อง NEGATIVE และยังไม่ถึงวันหมดอายุ ({drugValidityDays} วันนับจากวันตรวจ)
                             </span>
                           </TableCell>
                           <TableCell className="text-left capitalize text-xs">
@@ -1969,9 +2184,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           </TableCell>
                         </TableRow>
                         <TableRow>
-                          <TableCell>{getChecklistIcon(assignment.readinessSummary.ppeIssued)}</TableCell>
+                          <TableCell>{getChecklistIcon(readinessAssignment?.readinessSummary.ppeIssued || 'missing')}</TableCell>
                           <TableCell className="font-medium text-sm">เบิกอุปกรณ์ PPE ครบถ้วน (PPE Issued)</TableCell>
-                          <TableCell className="text-left capitalize text-xs">{assignment.readinessSummary.ppeIssued}</TableCell>
+                          <TableCell className="text-left capitalize text-xs">{readinessAssignment?.readinessSummary.ppeIssued}</TableCell>
                           <TableCell className="text-right p-2">
                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดทะเบียน — รายการ PPE">
                               <Link href={workerManageHref('ppe_list')}>
@@ -1981,9 +2196,9 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           </TableCell>
                         </TableRow>
                         <TableRow>
-                          <TableCell>{getChecklistIcon(assignment.readinessSummary.toolsIssued)}</TableCell>
+                          <TableCell>{getChecklistIcon(readinessAssignment?.readinessSummary.toolsIssued || 'missing')}</TableCell>
                           <TableCell className="font-medium text-sm">เบิกเครื่องมือช่าง (Tools Issued)</TableCell>
-                          <TableCell className="text-left capitalize text-xs">{assignment.readinessSummary.toolsIssued}</TableCell>
+                          <TableCell className="text-left capitalize text-xs">{readinessAssignment?.readinessSummary.toolsIssued}</TableCell>
                           <TableCell className="text-right p-2">
                             <Button variant="ghost" size="icon" className="h-8 w-8" asChild title="เปิดทะเบียน — รายการอุปกรณ์">
                               <Link href={workerManageHref('tools_list')}>
@@ -2039,7 +2254,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           )}
                         </div>
                         <p className="text-xs text-muted-foreground leading-relaxed">
-                          ต้องผ่าน checklist 1–4: พาส/บัตร · แพทย์ · ใบเซอร์ · สารเสพติด
+                          ต้องผ่าน พาส/บัตร · แพทย์ · ใบเซอร์ตามตำแหน่ง · ผลตรวจรอบนี้ · PPE · เครื่องมือ
                           {travelBadge.label === 'passed' ? (
                             <span className="block mt-1 text-emerald-800 dark:text-emerald-200">
                               พนักงานอยู่ในสถานะเดินทาง/กำลังทำงานแล้ว — ไม่บล็อกด้วย checklist ที่หมดอายุหลังเดินทาง
@@ -2050,10 +2265,12 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                           ) : !travelReady ? (
                             <span className="block mt-1 text-amber-800 dark:text-amber-200">
                               {[
-                                assignment.readinessSummary?.passportValid !== 'pass' ? 'พาส/บัตร' : null,
-                                assignment.readinessSummary?.medicalValid !== 'pass' ? 'แพทย์' : null,
-                                assignment.readinessSummary?.certificatesComplete !== 'pass' ? 'ใบเซอร์' : null,
-                                !mobDrugOk ? 'สารเสพติด' : null,
+                                readinessAssignment?.readinessSummary?.passportValid !== 'pass' ? 'พาส/บัตร' : null,
+                                readinessAssignment?.readinessSummary?.medicalValid !== 'pass' ? 'แพทย์' : null,
+                                readinessAssignment?.readinessSummary?.certificatesComplete !== 'pass' ? 'ใบเซอร์' : null,
+                                !mobDrugOk ? 'สารเสพติดรอบนี้' : null,
+                                readinessAssignment?.readinessSummary?.ppeIssued !== 'pass' ? 'PPE' : null,
+                                readinessAssignment?.readinessSummary?.toolsIssued !== 'pass' ? 'เครื่องมือ' : null,
                               ]
                                 .filter(Boolean)
                                 .join(' · ') || 'ตรวจ checklist'}
@@ -2667,6 +2884,49 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
 
                       <Separator />
 
+                      {assignment.workMode === 'OFFSHORE' ? (
+                        <div className="space-y-3 rounded-md border p-3">
+                          <p className="text-xs font-bold text-muted-foreground uppercase">ก่อนเริ่มงาน offshore</p>
+                          <p className="text-xs text-muted-foreground">
+                            บันทึกปฐมนิเทศหน้างาน Toolbox talk และการประเมินความเสี่ยงก่อนเริ่มวันทำงาน
+                          </p>
+                          <div className="grid gap-3 md:grid-cols-3">
+                            <div className="space-y-1">
+                              <Label>ปฐมนิเทศหน้างาน</Label>
+                              <DatePickerThaiBE
+                                value={htmlDateValueToTimestampMs(siteInductionDraft)}
+                                onChange={(ms) => setSiteInductionDraft(timestampToHtmlDateValue(ms))}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label>Toolbox talk</Label>
+                              <DatePickerThaiBE
+                                value={htmlDateValueToTimestampMs(toolboxTalkDraft)}
+                                onChange={(ms) => setToolboxTalkDraft(timestampToHtmlDateValue(ms))}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label>ประเมินความเสี่ยง</Label>
+                              <DatePickerThaiBE
+                                value={htmlDateValueToTimestampMs(riskAssessmentDraft)}
+                                onChange={(ms) => setRiskAssessmentDraft(timestampToHtmlDateValue(ms))}
+                              />
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={!canEditMobilization || siteReadinessSaving}
+                            onClick={() => void saveOffshoreSiteReadiness()}
+                          >
+                            บันทึกความพร้อมก่อนเริ่มงาน
+                          </Button>
+                          {!offshoreSiteReadinessDone(assignment) ? (
+                            <p className="text-xs text-amber-800">ยังบันทึกไม่ครบ — เริ่มงาน offshore ไม่ได้</p>
+                          ) : null}
+                        </div>
+                      ) : null}
+
                       <div className="space-y-2">
                         <p className="text-xs font-bold text-muted-foreground uppercase">ขั้น 6 · START WORKING DAY</p>
                         {assignment.poLineId && !primaryPoLine ? (
@@ -2960,7 +3220,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
               <CardContent className="text-sm space-y-2 pt-0">
                 <ol className="list-decimal pl-4 space-y-1.5">
                   <li>
-                    <strong>พร้อมเดินทาง</strong> — แสดงผลจาก checklist 1–4 (พาส/บัตร · แพทย์ · ใบเซอร์ · สารเสพติด)
+                    <strong>พร้อมเดินทาง</strong> — พาส/บัตร · แพทย์ · ใบเซอร์ตามตำแหน่ง · ผลตรวจรอบนี้ · PPE · เครื่องมือ
                   </li>
                   <li>
                     <strong>สถานที่</strong> — ระบุไซต์ปฏิบัติงาน · ถ้าพร้อมเดินทางจะ stamp{' '}
@@ -2977,7 +3237,7 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
                     <span className="font-mono">MOBILIZING</span> · หรือกด «ไม่มี Mob» — ตารางเวลาเริ่มที่วันทำงานเลย
                   </li>
                   <li>
-                    <strong>Start working day</strong> — ค่าเริ่มต้น = วันรุ่งขึ้นหลัง Mob →{' '}
+                    <strong>Start working day</strong> — งาน offshore ต้องบันทึกปฐมนิเทศ Toolbox talk และประเมินความเสี่ยงก่อน · ค่าเริ่มต้น = วันรุ่งขึ้นหลัง Mob →{' '}
                     <span className="font-mono">ACTIVE</span>
                   </li>
                 </ol>

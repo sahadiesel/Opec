@@ -103,6 +103,18 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
     ],
   },
   {
+    label: 'ศูนย์เอกสาร (Document Center)',
+    audience: 'internal',
+    items: [
+      {
+        moduleKey: 'employee_self_profile',
+        label: 'ศูนย์เอกสาร (Document Center)',
+        path: '/document-center',
+        note: 'อ่านได้ทุกแผนก · อัปโหลดเฉพาะแผนกของสิทธิ์ · ลบได้เฉพาะแอดมิน',
+      },
+    ],
+  },
+  {
     label: 'บัญชี (Accounting)',
     audience: 'accounting',
     items: [

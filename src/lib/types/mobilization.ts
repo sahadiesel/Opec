@@ -288,6 +288,12 @@ export interface Assignment {
   };
   clientComments?: string;
   notes?: string;
+  /** ปฐมนิเทศหน้างาน offshore ก่อนเริ่มงาน (yyyy-mm-dd) */
+  siteInductionYmd?: string;
+  toolboxTalkYmd?: string;
+  riskAssessmentYmd?: string;
+  siteReadinessRecordedAt?: number;
+  siteReadinessRecordedByName?: string;
   createdAt: number;
   updatedAt: number;
   updatedBy?: string;

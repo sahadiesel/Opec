@@ -48,11 +48,7 @@ function checklistPass(status: ChecklistItemStatus | string | undefined | null):
 }
 
 /**
- * ขั้น 1 (แสดงผล) — พร้อมเดินทางเมื่อ checklist 1–4 ผ่าน:
- * พาส/บัตร · แพทย์ · ใบเซอร์ · ผลตรวจสารเสพติด
- *
- * หมายเหตุ: ใช้ตรวจ live checklist เท่านั้น — คนที่ผ่านขั้นเดินทาง/กำลังทำงานแล้ว
- * ใช้ `isFinalClearanceStep1Done` / `travelReadyBadgeState` แทนเมื่อแสดง badge
+ * พร้อมเดินทางเมื่อพาส/บัตร แพทย์ ใบเซอร์ ผลตรวจรอบนี้ PPE และเครื่องมือผ่าน
  */
 export function isTravelReadyDisplay(
   a: Pick<Assignment, 'readinessSummary'>,
@@ -63,8 +59,17 @@ export function isTravelReadyDisplay(
     checklistPass(s?.passportValid) &&
     checklistPass(s?.medicalValid) &&
     checklistPass(s?.certificatesComplete) &&
+    checklistPass(s?.ppeIssued) &&
+    checklistPass(s?.toolsIssued) &&
     drugOk
   );
+}
+
+/** ออกเดินทางแล้ว — หลังจุดนี้ไม่ย้อนบล็อกด้วย checklist ที่หมดอายุ */
+export function mobilizationHasDeparted(
+  a: Pick<Assignment, 'deploymentStatus'>,
+): boolean {
+  return a.deploymentStatus === 'MOBILIZING' || a.deploymentStatus === 'ACTIVE';
 }
 
 /** ขั้น 1 เสร็จเมื่อมี timestamp หรือสถานะเดิมผ่านขั้นนี้แล้ว (ข้อมูลเก่าก่อนเฟส 3) */
@@ -81,7 +86,7 @@ export function travelReadyBadgeState(
   a: Pick<Assignment, 'readinessSummary' | 'mobReadyToTravelAt' | 'deploymentStatus'>,
   drugOk: boolean,
 ): { ready: boolean; label: 'ready' | 'passed' | 'blocked' } {
-  if (isFinalClearanceStep1Done(a)) {
+  if (mobilizationHasDeparted(a)) {
     return {
       ready: true,
       label: isTravelReadyDisplay(a, drugOk) ? 'ready' : 'passed',
@@ -92,13 +97,13 @@ export function travelReadyBadgeState(
     : { ready: false, label: 'blocked' };
 }
 
-/** ผ่านขั้นเดินทางแล้ว — ไม่บังคับ checklist/ยาสำหรับแก้วันที่หรือสถานที่ย้อนหลัง */
+/** ยังไม่ได้ออกเดินทาง — ตรวจ checklist ซ้ำก่อนบันทึก Mob แม้เคย stamp พร้อมเดินทางแล้ว */
 export function shouldEnforceTravelChecklistForClearanceEdit(
   a: Pick<Assignment, 'mobReadyToTravelAt' | 'deploymentStatus'>,
   editingExisting?: boolean,
 ): boolean {
   if (editingExisting) return false;
-  if (isFinalClearanceStep1Done(a)) return false;
+  if (mobilizationHasDeparted(a)) return false;
   return true;
 }
 
@@ -242,7 +247,7 @@ export function canRunFinalClearanceStep(
       return { ok: false, message: 'ต้องบันทึกสถานที่ (ขั้นที่ 2) ก่อน' };
     }
     if (shouldEnforceTravelChecklistForClearanceEdit(a) && options && !options.readinessOk) {
-      return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจ checklist 1–4 ให้ผ่านก่อน' };
+      return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจพาส/บัตร แพทย์ ใบเซอร์ ผลตรวจรอบนี้ PPE และเครื่องมือให้ผ่านก่อน' };
     }
     if (isFinalClearanceStep2Done(a)) return { ok: false, message: 'บันทึก Mob แล้ว' };
     if (shouldEnforceTravelChecklistForClearanceEdit(a) && options?.drugOk === false) {
@@ -312,7 +317,7 @@ export function canSaveFinalClearanceBrief(
   }
   const enforceChecklist = shouldEnforceTravelChecklistForClearanceEdit(a, opts?.editingExisting);
   if (enforceChecklist && opts?.travelReady === false) {
-    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจ checklist 1–4 ให้ผ่านก่อน' };
+    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจพาส/บัตร แพทย์ ใบเซอร์ ผลตรวจรอบนี้ PPE และเครื่องมือให้ผ่านก่อน' };
   }
   if (isFinalClearanceBriefDone(a) && !opts?.editingExisting) {
     return { ok: false, message: 'บันทึก / ข้าม Brief แล้ว — ใช้ปุ่มแก้ไขหากต้องการเปลี่ยนวันที่' };
@@ -343,7 +348,7 @@ export function canSaveFinalClearancePreMob(
   }
   const enforceChecklist = shouldEnforceTravelChecklistForClearanceEdit(a, opts?.editingExisting);
   if (enforceChecklist && opts?.travelReady === false) {
-    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจ checklist 1–4 ให้ผ่านก่อน' };
+    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจพาส/บัตร แพทย์ ใบเซอร์ ผลตรวจรอบนี้ PPE และเครื่องมือให้ผ่านก่อน' };
   }
   if (isFinalClearancePreMobDone(a) && !opts?.editingExisting) {
     return { ok: false, message: 'บันทึก / ข้าม Pre-Mob แล้ว — ใช้ปุ่มแก้ไขหากต้องการเปลี่ยนวันที่' };
@@ -370,7 +375,7 @@ export function canSaveFinalClearanceMob(
   }
   const enforceChecklist = shouldEnforceTravelChecklistForClearanceEdit(a, opts?.editingExisting);
   if (enforceChecklist && opts?.travelReady === false) {
-    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจ checklist 1–4 ให้ผ่านก่อน' };
+    return { ok: false, message: 'ยังไม่พร้อมเดินทาง — ตรวจพาส/บัตร แพทย์ ใบเซอร์ ผลตรวจรอบนี้ PPE และเครื่องมือให้ผ่านก่อน' };
   }
   if (!isFinalClearancePreMobDone(a)) {
     return { ok: false, message: 'ต้องบันทึก Pre-Mob หรือกด «ไม่มี Pre-Mob» ก่อน' };
@@ -398,7 +403,7 @@ export function canSaveFinalClearanceStandby(
 /** เริ่มวันทำงาน (ครั้งแรกหรือแก้ไข) */
 export function canSaveFinalClearanceWorkStart(
   a: Assignment,
-  opts?: { editingExisting: boolean; drugOk?: boolean; drugMessage?: string },
+  opts?: { editingExisting: boolean; drugOk?: boolean; drugMessage?: string; travelReady?: boolean },
 ): FinalClearanceGate {
   if (isMobUnassigned(a)) {
     return { ok: false, message: 'รายการนี้ Unassign แล้ว — ไม่สามารถดำเนินการ Final clearance ต่อได้' };
@@ -410,10 +415,30 @@ export function canSaveFinalClearanceWorkStart(
     return { ok: false, message: 'เริ่มวันทำงานแล้ว — ใช้ปุ่มแก้ไขหากต้องการเปลี่ยนวันที่' };
   }
   const enforceChecklist = shouldEnforceTravelChecklistForClearanceEdit(a, opts?.editingExisting);
+  if (enforceChecklist && opts?.travelReady === false) {
+    return {
+      ok: false,
+      message: 'ยังไม่พร้อมเดินทาง — ตรวจพาส/บัตร แพทย์ ใบเซอร์ ผลตรวจรอบนี้ PPE และเครื่องมือให้ผ่านก่อน',
+    };
+  }
   if (enforceChecklist && opts?.drugOk === false) {
     return {
       ok: false,
       message: opts.drugMessage || 'ผลตรวจสารเสพติดหมดอายุหรือยังไม่ครบ — ตรวจใหม่ก่อนเริ่มงาน',
+    };
+  }
+  if (
+    a.workMode === 'OFFSHORE' &&
+    !opts?.editingExisting &&
+    !(
+      /^\d{4}-\d{2}-\d{2}$/.test((a.siteInductionYmd || '').trim()) &&
+      /^\d{4}-\d{2}-\d{2}$/.test((a.toolboxTalkYmd || '').trim()) &&
+      /^\d{4}-\d{2}-\d{2}$/.test((a.riskAssessmentYmd || '').trim())
+    )
+  ) {
+    return {
+      ok: false,
+      message: 'งาน offshore ต้องบันทึกปฐมนิเทศหน้างาน Toolbox talk และการประเมินความเสี่ยงก่อนเริ่มงาน',
     };
   }
   return { ok: true };

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { FirebaseApp } from 'firebase/app';
 import type { Firestore } from 'firebase/firestore';
 import { doc, updateDoc } from 'firebase/firestore';
+import { useDoc, useMemoFirebase } from '@/firebase';
 import { Button } from '@/components/ui/button';
 import { SafetyBoardingChecklistTable } from '@/components/safety/safety-boarding-checklist-table';
 import {
@@ -25,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import type {
+  DrugTestPanelConfig,
   DrugTestResult,
   DrugTestScreeningConclusion,
   SafetyMedicineStatus,
@@ -33,11 +35,12 @@ import type {
   WorkerDrugTest,
 } from '@/lib/types';
 import { formatDateTimeThaiBE, formatStoredDateThaiBE, htmlDateValueToTimestampMs, timestampToHtmlDateValue } from '@/lib/date-thai';
-import { displayLocation, kitResultsForDisplay, listWorkerDrugTestAttachments } from '@/lib/drug-test-panel';
+import { displayLocation, DRUG_TEST_PANEL_DOC_PATH, kitResultsForDisplay, listWorkerDrugTestAttachments } from '@/lib/drug-test-panel';
 import { DRUG_TEST_RESULT_OPTIONS, drugTestResultLabel } from '@/lib/safety/drug-test-result-label';
 import { MAX_WORKER_DRUG_TEST_ATTACHMENTS, uploadWorkerDrugTestPhoto } from '@/lib/storage/worker-drug-test-photos';
 import { deleteSafetyPersonPhotos } from '@/lib/storage/safety-photos';
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
+import { resolveVitalThresholds, drugTestVitalsPass } from '@/lib/safety/vital-thresholds';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { writeAuditLog } from '@/lib/services/audit-service';
 import { Loader2, Printer } from 'lucide-react';
@@ -92,6 +95,12 @@ export function SafetyBoardingDetailDialog({
   printing: boolean;
 }) {
   const kits = test ? kitResultsForDisplay(test) : [];
+  const panelRef = useMemoFirebase(
+    () => doc(firestore, DRUG_TEST_PANEL_DOC_PATH[0], DRUG_TEST_PANEL_DOC_PATH[1]),
+    [firestore],
+  );
+  const { data: panelConfig } = useDoc<DrugTestPanelConfig>(panelRef);
+  const vitalThresholds = resolveVitalThresholds(panelConfig);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -184,7 +193,13 @@ export function SafetyBoardingDetailDialog({
       }));
       const kitsOk = nextKits.every((kit) => kit.result === 'negative');
       const checklistOk = checklistResultsPass(nextProhibited);
-      const finalConclusion: DrugTestScreeningConclusion = checklistOk && kitsOk && conclusion === 'pass' ? 'pass' : 'fail';
+      const finalConclusion: DrugTestScreeningConclusion =
+        checklistOk && kitsOk && drugTestVitalsPass(
+          { bodyTemperatureC: temp, bloodPressureSystolic: sys, bloodPressureDiastolic: dia, alcoholMgPercent: alc },
+          vitalThresholds,
+        ) && conclusion === 'pass'
+          ? 'pass'
+          : 'fail';
       const primary = nextKits.find((kit) => kit.result === 'positive') || nextKits[0];
       const nextTestDate = htmlDateValueToTimestampMs(checkDate) ?? test.testDate;
 

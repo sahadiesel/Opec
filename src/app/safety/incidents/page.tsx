@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import type { Assignment, Customer, DailyTimesheet, SafetyHourReset, SafetyIncident, SafetyIncidentInjuryLevel, WaveMonthTimesheetPhotoAttachment, Worker } from '@/lib/types';
+import type { Assignment, Customer, DailyTimesheet, SafetyHourReset, SafetyIncident, SafetyIncidentInjuryLevel, SafetyIncidentKind, WaveMonthTimesheetPhotoAttachment, Worker } from '@/lib/types';
 import { hoursAfterReset, latestResetYmd } from '@/lib/safety/hours';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import {
@@ -35,8 +35,10 @@ import {
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
 import {
   SAFETY_INCIDENT_INJURY_OPTIONS,
+  safetyIncidentFormGaps,
   safetyIncidentInjuryLabel,
   safetyIncidentIsSerious,
+  safetyIncidentKindLabel,
 } from '@/lib/safety/incident-injury';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { canDeleteSafetyRecord } from '@/lib/safety/access';
@@ -100,7 +102,12 @@ export default function SafetyIncidentsPage() {
   const companyBoxRef = useRef<HTMLDivElement>(null);
   const [incidentDate, setIncidentDate] = useState(thailandTodayYmd());
   const [description, setDescription] = useState('');
+  const [reportKind, setReportKind] = useState<'INJURY' | 'NEAR_MISS'>('INJURY');
   const [injuryLevel, setInjuryLevel] = useState<SafetyIncidentInjuryLevel | null>(null);
+  const [investigation, setInvestigation] = useState('');
+  const [cause, setCause] = useState('');
+  const [correctiveAction, setCorrectiveAction] = useState('');
+  const [correctiveDueYmd, setCorrectiveDueYmd] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -214,7 +221,17 @@ export default function SafetyIncidentsPage() {
       document.removeEventListener('keydown', onKey);
     };
   }, [personOpen, companyOpen]);
-  const serious = safetyIncidentIsSerious(injuryLevel);
+  const nearMiss = reportKind === 'NEAR_MISS';
+  const serious = !nearMiss && safetyIncidentIsSerious(injuryLevel);
+  const formGaps = safetyIncidentFormGaps({
+    description,
+    nearMiss,
+    injuryLevel,
+    investigation,
+    cause,
+    correctiveAction,
+    correctiveDueYmd,
+  });
   const currentHours = hoursAfterReset(timesheets ?? [], latestResetYmd(resets ?? []));
   const history = useMemo(
     () => [...(incidents ?? [])].sort((a, b) => b.recordedAt - a.recordedAt),
@@ -284,12 +301,12 @@ export default function SafetyIncidentsPage() {
 
   const save = async () => {
     if (!firestore || !currentUser) return;
-    if (!description.trim()) {
-      toast({ variant: 'destructive', title: 'กรอกรายละเอียด', description: 'ใส่สิ่งที่เกิดขึ้น' });
-      return;
-    }
-    if (!injuryLevel) {
-      toast({ variant: 'destructive', title: 'เลือกระดับการบาดเจ็บ', description: 'ติ๊กได้หนึ่งข้อในแถวเดียวกัน' });
+    if (formGaps.length > 0) {
+      toast({
+        variant: 'destructive',
+        title: 'กรอกฟอร์มไม่ครบ',
+        description: `ต้องกรอก ${formGaps.join(' · ')}`,
+      });
       return;
     }
     setSaving(true);
@@ -310,7 +327,7 @@ export default function SafetyIncidentsPage() {
             ? displayWorkerName(selected)
             : '';
       const payload = sanitizeFirestorePayload({
-        kind: serious ? 'SERIOUS' : 'FIRST_AID',
+        kind: (nearMiss ? 'NEAR_MISS' : serious ? 'SERIOUS' : 'FIRST_AID') as SafetyIncidentKind,
         status: serious ? 'PENDING_APPROVAL' : 'RECORDED',
         incidentDate,
         workerId: selectedWorker?.id || selected?.workerId || '',
@@ -319,9 +336,14 @@ export default function SafetyIncidentsPage() {
         projectName: selected?.projectName || '',
         customerName: selectedCompanyName || (selected?.customerId ? customerNameById.get(selected.customerId) || '' : ''),
         description: description.trim(),
-        injuryLevel,
-        stoppedWork: injuryLevel === 'REST',
-        sentToHospital: injuryLevel === 'HOSPITAL',
+        ...(nearMiss ? {} : { injuryLevel }),
+        stoppedWork: !nearMiss && injuryLevel === 'REST',
+        sentToHospital: !nearMiss && injuryLevel === 'HOSPITAL',
+        investigation: investigation.trim(),
+        cause: cause.trim(),
+        correctiveAction: correctiveAction.trim(),
+        correctiveDueYmd: correctiveDueYmd || '',
+        correctiveStatus: 'OPEN',
         photos,
         ...(serious ? { hoursBeforeReset: currentHours } : {}),
         recordedByUserId: currentUser.id,
@@ -332,11 +354,20 @@ export default function SafetyIncidentsPage() {
       await addDoc(collection(firestore, 'safety_incidents'), payload);
       toast({
         title: 'บันทึกแล้ว',
-        description: serious ? 'ส่งให้ผู้จัดการอนุมัติแล้ว ชั่วโมงจะรีเซ็ตหลังอนุมัติ' : 'ปฐมพยาบาลถูกบันทึก ชั่วโมงเดินต่อ',
+        description: serious
+          ? 'ส่งให้ผู้จัดการอนุมัติแล้ว ชั่วโมงจะรีเซ็ตหลังอนุมัติ'
+          : nearMiss
+            ? 'บันทึกเกือบเกิดอุบัติเหตุแล้ว ชั่วโมงเดินต่อ'
+            : 'ปฐมพยาบาลถูกบันทึก ชั่วโมงเดินต่อ',
       });
       setDescription('');
       setFiles([]);
       setInjuryLevel(null);
+      setInvestigation('');
+      setCause('');
+      setCorrectiveAction('');
+      setCorrectiveDueYmd('');
+      setReportKind('INJURY');
       setRecordedDate(thailandTodayYmd());
     } catch (e: unknown) {
       toast({ variant: 'destructive', title: 'บันทึกไม่สำเร็จ', description: e instanceof Error ? e.message : 'ลองใหม่' });
@@ -351,7 +382,7 @@ export default function SafetyIncidentsPage() {
         <div>
           <SafetyBackButton href="/safety" />
           <h1 className="text-2xl font-bold text-primary">รายงานอุบัติเหตุ</h1>
-          <p className="text-sm text-muted-foreground">บาดเจ็บเล็กน้อยที่ยังทำงานได้ไม่รีเซ็ตชั่วโมง บาดเจ็บต้องหยุดพักหรือส่งโรงพยาบาลเป็นอุบัติเหตุร้ายแรง และต้องให้ผู้จัดการอนุมัติก่อนรีเซ็ต</p>
+          <p className="text-sm text-muted-foreground">บันทึกได้เมื่อกรอกประเภทเหตุการณ์ รายละเอียด การสอบสวน สาเหตุ และมาตรการแก้ไขครบ บาดเจ็บเล็กน้อยไม่รีเซ็ตชั่วโมง บาดเจ็บต้องหยุดพักหรือส่งโรงพยาบาลต้องให้ผู้จัดการอนุมัติก่อนรีเซ็ต</p>
         </div>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-3 space-y-0">
@@ -515,22 +546,73 @@ export default function SafetyIncidentsPage() {
                 />
               </div>
             </div>
-            <div className="space-y-1">
-              <Label>รายละเอียด</Label>
+            <div className="space-y-3 rounded-md border p-3">
+              <p className="text-sm font-medium">1. ประเภทเหตุการณ์</p>
+              <div className="flex flex-wrap gap-4 text-sm">
+                <label className="flex items-center gap-2">
+                  <Checkbox
+                    checked={reportKind === 'INJURY'}
+                    onCheckedChange={(checked) => {
+                      if (checked === true) setReportKind('INJURY');
+                    }}
+                  />
+                  มีผู้บาดเจ็บ
+                </label>
+                <label className="flex items-center gap-2">
+                  <Checkbox
+                    checked={reportKind === 'NEAR_MISS'}
+                    onCheckedChange={(checked) => {
+                      if (checked === true) {
+                        setReportKind('NEAR_MISS');
+                        setInjuryLevel(null);
+                      }
+                    }}
+                  />
+                  เกือบเกิดอุบัติเหตุ
+                </label>
+              </div>
+              {nearMiss ? null : (
+                <div className="flex flex-nowrap items-center gap-x-5 overflow-x-auto text-sm">
+                  {SAFETY_INCIDENT_INJURY_OPTIONS.map((option) => (
+                    <label key={option.value} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                      <Checkbox
+                        checked={injuryLevel === option.value}
+                        onCheckedChange={(checked) => setInjuryLevel(checked === true ? option.value : null)}
+                      />
+                      {option.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <p className="text-sm">
+                {nearMiss ? 'รายการนี้เป็นเกือบเกิดอุบัติเหตุ' : serious ? 'รายการนี้เป็นอุบัติเหตุร้ายแรง' : 'รายการนี้เป็นปฐมพยาบาล'}
+              </p>
+            </div>
+            <div className="space-y-1 rounded-md border p-3">
+              <Label>2. รายละเอียดสิ่งที่เกิดขึ้น *</Label>
               <Textarea value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
-            <div className="flex flex-nowrap items-center gap-x-5 overflow-x-auto text-sm">
-              {SAFETY_INCIDENT_INJURY_OPTIONS.map((option) => (
-                <label key={option.value} className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-                  <Checkbox
-                    checked={injuryLevel === option.value}
-                    onCheckedChange={(checked) => setInjuryLevel(checked === true ? option.value : null)}
-                  />
-                  {option.label}
-                </label>
-              ))}
+            <div className="space-y-1 rounded-md border p-3">
+              <Label>3. การสอบสวน *</Label>
+              <p className="text-xs text-muted-foreground">บันทึกสิ่งที่ตรวจพบ ลำดับเหตุการณ์ และผู้เกี่ยวข้อง</p>
+              <Textarea value={investigation} onChange={(e) => setInvestigation(e.target.value)} />
             </div>
-            <p className="text-sm">{serious ? 'รายการนี้เป็นอุบัติเหตุร้ายแรง' : 'รายการนี้เป็นปฐมพยาบาล'}</p>
+            <div className="space-y-1 rounded-md border p-3">
+              <Label>4. สาเหตุ *</Label>
+              <p className="text-xs text-muted-foreground">ระบุสาเหตุโดยตรงและสาเหตุที่ทำให้เกิดเหตุ</p>
+              <Textarea value={cause} onChange={(e) => setCause(e.target.value)} />
+            </div>
+            <div className="space-y-3 rounded-md border p-3">
+              <Label>5. มาตรการแก้ไข *</Label>
+              <p className="text-xs text-muted-foreground">ระบุสิ่งที่จะทำเพื่อไม่ให้เกิดซ้ำ และวันครบกำหนด</p>
+              <div className="grid gap-3 sm:grid-cols-[1fr_10.75rem]">
+                <Textarea value={correctiveAction} onChange={(e) => setCorrectiveAction(e.target.value)} />
+                <div className="space-y-1">
+                  <Label>วันครบกำหนดแก้ไข *</Label>
+                  <Input type="date" value={correctiveDueYmd} onChange={(e) => setCorrectiveDueYmd(e.target.value)} />
+                </div>
+              </div>
+            </div>
             <div className="space-y-1">
               <Label>แนบเอกสาร (ไม่เกิน {MAX_SAFETY_INCIDENT_ATTACHMENTS} ไฟล์ · รูปและ PDF)</Label>
               <Input
@@ -558,8 +640,13 @@ export default function SafetyIncidentsPage() {
                 </ul>
               ) : null}
             </div>
+            {formGaps.length > 0 ? (
+              <p className="text-sm text-amber-800">ยังบันทึกไม่ได้ — กรอกให้ครบ: {formGaps.join(' · ')}</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">กรอกครบแล้ว บันทึกได้</p>
+            )}
             <div className="flex flex-wrap items-end gap-3">
-              <Button type="button" onClick={save} disabled={saving}>
+              <Button type="button" onClick={save} disabled={saving || formGaps.length > 0}>
                 {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                 บันทึกรายงาน
               </Button>
@@ -639,7 +726,7 @@ export default function SafetyIncidentsPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">วันที่เกิดเหตุ {formatStoredDateThaiBE(row.incidentDate)}</span>
-                    <Badge variant="secondary">{row.kind === 'SERIOUS' ? 'ร้ายแรง' : 'ปฐมพยาบาล'}</Badge>
+                    <Badge variant="secondary">{safetyIncidentKindLabel(row.kind)}</Badge>
                     <Badge variant="outline">{safetyIncidentInjuryLabel(row)}</Badge>
                     <Badge>{row.status}</Badge>
                   </div>
@@ -667,6 +754,14 @@ export default function SafetyIncidentsPage() {
                 </div>
                 <div>{row.workerName || 'ไม่ระบุคน'} · {row.projectName || '—'}</div>
                 <p className="mt-1">{row.description}</p>
+                {row.cause ? <p className="text-muted-foreground">สาเหตุ: {row.cause}</p> : null}
+                {row.correctiveAction ? (
+                  <p className="text-muted-foreground">
+                    แก้ไข: {row.correctiveAction}
+                    {row.correctiveDueYmd ? ` · ครบกำหนด ${formatStoredDateThaiBE(row.correctiveDueYmd)}` : ''}
+                    {row.correctiveStatus === 'CLOSED' ? ' · ปิดแล้ว' : row.correctiveStatus === 'OPEN' ? ' · ยังเปิด' : ''}
+                  </p>
+                ) : null}
                 {(row.photos ?? []).length > 0 ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {row.photos.map((photo) => (

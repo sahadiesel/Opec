@@ -50,7 +50,7 @@ export interface SafetyBoardingCheck {
   updatedAt: number;
 }
 
-export type SafetyIncidentKind = 'FIRST_AID' | 'SERIOUS';
+export type SafetyIncidentKind = 'FIRST_AID' | 'SERIOUS' | 'NEAR_MISS';
 export type SafetyIncidentStatus = 'RECORDED' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED';
 /** ระดับการบาดเจ็บที่บันทึกในรายงานอุบัติเหตุ */
 export type SafetyIncidentInjuryLevel = 'MINOR_CAN_WORK' | 'REST' | 'HOSPITAL';
@@ -95,6 +95,13 @@ export interface SafetyIncident {
   approvedByName?: string;
   approvedAt?: number;
   rejectReason?: string;
+  investigation?: string;
+  cause?: string;
+  correctiveAction?: string;
+  correctiveDueYmd?: string;
+  correctiveStatus?: 'OPEN' | 'CLOSED';
+  correctiveClosedAt?: number;
+  correctiveClosedByName?: string;
   /** ประวัติการแก้ไข — ใครแก้อะไรเมื่อไหร่ */
   editLogs?: SafetyIncidentEditLog[];
 }

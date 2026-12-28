@@ -7,12 +7,14 @@ import {
 } from '@/lib/drug-test-panel';
 import { thailandTodayYmd } from '@/lib/ops/mobilization-final-clearance';
 import { checklistResultsPass } from '@/lib/safety/boarding-checklist';
+import { drugTestVitalsPass, type VitalThresholds } from '@/lib/safety/vital-thresholds';
 
 export type BoardingPersonStatus = 'passed' | 'retest' | 'needed';
 
-export function drugTestPassesPreDeparture(test: WorkerDrugTest): boolean {
+export function drugTestPassesPreDeparture(test: WorkerDrugTest, vitalThresholds?: VitalThresholds): boolean {
   if (test.conclusion === 'fail') return false;
   if (!checklistResultsPass(test.prohibitedResults)) return false;
+  if (!drugTestVitalsPass(test, vitalThresholds)) return false;
   if (test.conclusion === 'pass') return true;
   return test.result === 'negative';
 }
@@ -32,8 +34,9 @@ function boardingPassStillValid(
   test: WorkerDrugTest,
   validityDays: number,
   todayYmd: string,
+  vitalThresholds?: VitalThresholds,
 ): boolean {
-  if (!drugTestPassesPreDeparture(test)) return false;
+  if (!drugTestPassesPreDeparture(test, vitalThresholds)) return false;
   return computeDrugTestRecordValidityStatus(test, todayYmd, validityDays) === 'valid';
 }
 
@@ -55,14 +58,15 @@ export function boardingPersonStatus(input: {
   legacyChecks?: SafetyBoardingCheck[] | null;
   validityDays?: number;
   todayYmd?: string;
+  vitalThresholds?: VitalThresholds;
 }): BoardingPersonStatus {
   const validityDays = resolveDrugTestValidityDays(input.validityDays);
   const todayYmd = input.todayYmd || thailandTodayYmd();
   const latest = relevantBoardingTests(input.tests, input.assignmentId, input.cycle)[0];
 
   if (latest) {
-    if (boardingPassStillValid(latest, validityDays, todayYmd)) return 'passed';
-    if (drugTestPassesPreDeparture(latest)) return 'retest';
+    if (boardingPassStillValid(latest, validityDays, todayYmd, input.vitalThresholds)) return 'passed';
+    if (drugTestPassesPreDeparture(latest, input.vitalThresholds)) return 'retest';
     return 'needed';
   }
 
