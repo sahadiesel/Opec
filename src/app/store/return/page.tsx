@@ -21,7 +21,9 @@ import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebas
 import { useAppUser } from '@/hooks/use-app-user';
 import { canAccessDomain } from '@/lib/permission-core';
 import { collection, doc, query, where, writeBatch, increment } from 'firebase/firestore';
-import { StoreItem, Worker, Assignment, StoreTransaction, OfficeStaff, formatStoreItemLabel } from '@/lib/types';
+import { StoreItem, StoreItemUnit, Worker, Assignment, StoreTransaction, OfficeStaff, formatStoreItemLabel, storeItemRequiresCertificate } from '@/lib/types';
+import { StoreItemSerialPicker } from '@/components/store/store-item-serial-picker';
+import { issuedUnitsForHolder } from '@/lib/store/store-item-units';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -63,6 +65,7 @@ type ReturnLineItem = {
   quantity: number;
   condition: StoreReturnCondition;
   remarks: string;
+  serialIds?: string[];
 };
 
 export default function StoreReturnPage() {
@@ -205,6 +208,8 @@ export default function StoreReturnPage() {
 
   const itemsQuery = useMemoFirebase(() => (firestore && canAccess ? collection(firestore, 'store_items') : null), [firestore, canAccess]);
   const { data: allStoreItems } = useCollection<StoreItem>(itemsQuery as any);
+  const unitsQuery = useMemoFirebase(() => (firestore && canAccess ? collection(firestore, 'store_item_units') : null), [firestore, canAccess]);
+  const { data: storeUnits } = useCollection<StoreItemUnit>(unitsQuery as any);
 
   // Calculate Net Outstanding per Item
   const outstandingItems = useMemo(() => {
@@ -242,6 +247,7 @@ export default function StoreReturnPage() {
         quantity: item.issuedQty,
         condition: 'GOOD' as const,
         remarks: '',
+        serialIds: [],
       },
       ...returnList,
     ];
@@ -261,6 +267,7 @@ export default function StoreReturnPage() {
         quantity: item.issuedQty,
         condition: 'GOOD',
         remarks: '',
+        serialIds: [],
       },
     ]);
   };
@@ -304,6 +311,22 @@ export default function StoreReturnPage() {
           description: `กรุณาเลือกสภาพของ ${ret.itemName}`,
         });
         return;
+      }
+      const master = allStoreItems?.find((row) => row.id === ret.itemId);
+      if (storeItemRequiresCertificate(master)) {
+        const issued = issuedUnitsForHolder(storeUnits ?? [], ret.itemId, {
+          workerId: selectedWorkerId,
+          assignmentId: activeAsgn?.id,
+          officeStaffId: returnMode === 'office' ? selectedOfficeStaffId : undefined,
+        });
+        if (issued.length > 0 && (ret.serialIds ?? []).length !== ret.quantity) {
+          toast({
+            variant: 'destructive',
+            title: 'ระบุรหัสอุปกรณ์',
+            description: `${ret.itemName} ต้องเลือกรหัสที่คืนให้ครบ ${ret.quantity} ชิ้น`,
+          });
+          return;
+        }
       }
     }
 
@@ -357,8 +380,22 @@ export default function StoreReturnPage() {
           itemName: item.itemName,
           quantity: item.quantity,
           condition: item.condition,
-          remarks: item.remarks
+          remarks: item.remarks,
+          serialNos: (item.serialIds ?? [])
+            .map((id) => (storeUnits ?? []).find((unit) => unit.id === id)?.serialNo || '')
+            .filter(Boolean),
         });
+        for (const unitId of item.serialIds ?? []) {
+          const restock = storeReturnConditionRestocksInventory(item.condition);
+          batch.update(doc(firestore, 'store_item_units', unitId), {
+            status: restock ? 'IN_STOCK' : 'WRITTEN_OFF',
+            testingInProgress: false,
+            issuedWorkerId: '',
+            issuedAssignmentId: '',
+            issuedOfficeStaffId: '',
+            updatedAt: Date.now(),
+          });
+        }
 
         // Update Master Stock (ONLY if condition is GOOD)
         if (storeReturnConditionRestocksInventory(item.condition)) {
@@ -653,6 +690,20 @@ export default function StoreReturnPage() {
                             }}
                           />
                         </div>
+
+                        {storeItemRequiresCertificate(allStoreItems?.find((row) => row.id === item.itemId)) ? (
+                          <StoreItemSerialPicker
+                            units={issuedUnitsForHolder(storeUnits ?? [], item.itemId, {
+                              workerId: selectedWorkerId,
+                              assignmentId: activeAsgn?.id,
+                              officeStaffId: returnMode === 'office' ? selectedOfficeStaffId : undefined,
+                            })}
+                            selectedIds={item.serialIds ?? []}
+                            quantity={item.quantity}
+                            mode="return"
+                            onChange={(ids) => updateReturnLine(idx, { serialIds: ids, quantity: Math.max(1, ids.length || item.quantity) })}
+                          />
+                        ) : null}
 
                         <div className="space-y-1">
                           <Label className="text-[10px] uppercase font-bold text-muted-foreground">

@@ -23,12 +23,16 @@ import { canAccessDomain } from '@/lib/permission-core';
 import { collection, doc, query, where, getDoc, increment, writeBatch } from 'firebase/firestore';
 import {
   StoreItem,
+  StoreItemUnit,
   Worker,
   Assignment,
   Position,
   OfficeStaff,
   formatStoreItemLabel,
+  storeItemRequiresCertificate,
 } from '@/lib/types';
+import { StoreItemSerialPicker } from '@/components/store/store-item-serial-picker';
+import { issuableUnitsForItem, warehouseUnitsForItem } from '@/lib/store/store-item-units';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
@@ -109,6 +113,7 @@ export default function IssueItemsPage() {
   const [fieldLineQty, setFieldLineQty] = useState<Record<string, string>>({});
   /** เลือก SKU จริงเมื่อโควต้าเป็นกลุ่ม (หลายไซส์) — key = assignmentId__lineDocId */
   const [fieldLineSkuId, setFieldLineSkuId] = useState<Record<string, string>>({});
+  const [fieldLineSerialIds, setFieldLineSerialIds] = useState<Record<string, string[]>>({});
   const [fieldActionKey, setFieldActionKey] = useState<string | null>(null);
   const [queueRefreshTick, setQueueRefreshTick] = useState(0);
   const [topUpMobId, setTopUpMobId] = useState('');
@@ -133,6 +138,8 @@ export default function IssueItemsPage() {
 
   const itemsQuery = useMemoFirebase(() => (firestore && canAccess ? collection(firestore, 'store_items') : null), [firestore, canAccess]);
   const { data: storeItems } = useCollection<StoreItem>(itemsQuery as any);
+  const unitsQuery = useMemoFirebase(() => (firestore && canAccess ? collection(firestore, 'store_item_units') : null), [firestore, canAccess]);
+  const { data: storeUnits } = useCollection<StoreItemUnit>(unitsQuery as any);
 
   const officeStaffQuery = useMemoFirebase(() => {
     if (!firestore || !canAccess) return null;
@@ -310,6 +317,7 @@ export default function IssueItemsPage() {
         quantity: 1,
         unit: item.unit,
         remarks: '',
+        serialIds: [],
       },
     ]);
   };
@@ -390,6 +398,26 @@ export default function IssueItemsPage() {
       });
       return;
     }
+    const selectedSerialIds = fieldLineSerialIds[key] ?? [];
+    if (storeItemRequiresCertificate(item)) {
+      if (selectedSerialIds.length !== qty) {
+        toast({
+          variant: 'destructive',
+          title: 'ระบุรหัสอุปกรณ์',
+          description: `รายการนี้ต้องเลือกรหัสอุปกรณ์ให้ครบ ${qty} ชิ้น`,
+        });
+        return;
+      }
+      const issuable = new Set(issuableUnitsForItem(storeUnits ?? [], item.id).map((unit) => unit.id));
+      if (selectedSerialIds.some((id) => !issuable.has(id))) {
+        toast({
+          variant: 'destructive',
+          title: 'เบิกไม่ได้',
+          description: 'มีชิ้นที่กำลังทดสอบ ยังไม่มีใบเซอร์ หรือใบเซอร์หมดอายุ',
+        });
+        return;
+      }
+    }
 
     setFieldActionKey(key);
     try {
@@ -437,9 +465,23 @@ export default function IssueItemsPage() {
         quantity: qty,
         unit: item.unit,
         remarks: notes || '',
+        serialNos: selectedSerialIds
+          .map((id) => (storeUnits ?? []).find((unit) => unit.id === id)?.serialNo || '')
+          .filter(Boolean),
       });
 
       batch.update(doc(firestore, 'store_items', item.id), { currentStock: increment(-qty) });
+      for (const unitId of selectedSerialIds) {
+        batch.update(doc(firestore, 'store_item_units', unitId), {
+          status: 'ISSUED',
+          testingInProgress: false,
+          issuedWorkerId: asgn.workerId,
+          issuedAssignmentId: asgn.id,
+          issuedOfficeStaffId: '',
+          lastIssueSlipId: newIssueRef.id,
+          updatedAt: Date.now(),
+        });
+      }
 
       const txRef = doc(collection(firestore, 'store_transactions'));
       batch.set(txRef, {
@@ -482,6 +524,7 @@ export default function IssueItemsPage() {
       );
       toast({ title: 'เบิกสำเร็จ', description: `เลขที่ใบเบิก ${finalNo} · ${formatStoreItemLabel(item)} × ${qty}` });
       setFieldLineQty((prev) => ({ ...prev, [key]: String(Math.max(0, remaining - qty)) }));
+      setFieldLineSerialIds((prev) => ({ ...prev, [key]: [] }));
       setQueueRefreshTick((t) => t + 1);
     } catch (e) {
       console.error(e);
@@ -517,6 +560,20 @@ export default function IssueItemsPage() {
       return;
     }
 
+    for (const item of issueList) {
+      const master = storeItems?.find((row) => row.id === item.itemId);
+      if (!storeItemRequiresCertificate(master)) continue;
+      const selected = (item.serialIds as string[] | undefined) ?? [];
+      if (selected.length !== item.quantity) {
+        toast({
+          variant: 'destructive',
+          title: 'ระบุรหัสอุปกรณ์',
+          description: `${item.displayLabel || item.itemName} ต้องเลือกรหัสให้ครบ ${item.quantity} ชิ้น`,
+        });
+        return;
+      }
+    }
+
     setIsSubmitting(true);
 
     try {
@@ -550,16 +607,31 @@ export default function IssueItemsPage() {
       const itemsSubRef = collection(newIssueRef, 'items');
       for (const item of issueList) {
         const itemDocRef = doc(itemsSubRef);
+        const serialIds = (item.serialIds as string[] | undefined) ?? [];
         batch.set(itemDocRef, {
           itemId: item.itemId,
           itemName: item.itemName,
           quantity: item.quantity,
           unit: item.unit,
           remarks: item.remarks,
+          serialNos: serialIds
+            .map((id) => (storeUnits ?? []).find((unit) => unit.id === id)?.serialNo || '')
+            .filter(Boolean),
         });
 
         const masterItemRef = doc(firestore, 'store_items', item.itemId);
         batch.update(masterItemRef, { currentStock: increment(-item.quantity) });
+        for (const unitId of serialIds) {
+          batch.update(doc(firestore, 'store_item_units', unitId), {
+            status: 'ISSUED',
+            testingInProgress: false,
+            issuedWorkerId: '',
+            issuedAssignmentId: '',
+            issuedOfficeStaffId: selectedOfficeStaffId,
+            lastIssueSlipId: newIssueRef.id,
+            updatedAt: Date.now(),
+          });
+        }
 
         const txRef = doc(collection(firestore, 'store_transactions'));
         batch.set(txRef, {
@@ -686,6 +758,9 @@ export default function IssueItemsPage() {
                           setFieldLineQty={setFieldLineQty}
                           fieldLineSkuId={fieldLineSkuId}
                           setFieldLineSkuId={setFieldLineSkuId}
+                          fieldLineSerialIds={fieldLineSerialIds}
+                          setFieldLineSerialIds={setFieldLineSerialIds}
+                          storeUnits={storeUnits ?? []}
                           fieldActionKey={fieldActionKey}
                           onIssue={handleFieldLineIssue}
                           onWaive={handleFieldLineWaive}
@@ -739,6 +814,9 @@ export default function IssueItemsPage() {
                         setFieldLineQty={setFieldLineQty}
                         fieldLineSkuId={fieldLineSkuId}
                         setFieldLineSkuId={setFieldLineSkuId}
+                        fieldLineSerialIds={fieldLineSerialIds}
+                        setFieldLineSerialIds={setFieldLineSerialIds}
+                        storeUnits={storeUnits ?? []}
                         fieldActionKey={fieldActionKey}
                         onIssue={handleFieldLineIssue}
                         onWaive={handleFieldLineWaive}
@@ -918,6 +996,21 @@ export default function IssueItemsPage() {
                               <Input disabled className="h-8 text-[10px] bg-muted/50" value={item.unit} />
                             </div>
                           </div>
+                          {storeItemRequiresCertificate(storeItems?.find((row) => row.id === item.itemId)) ? (
+                            <div className="mt-2">
+                              <StoreItemSerialPicker
+                                units={warehouseUnitsForItem(storeUnits ?? [], item.itemId)}
+                                selectedIds={item.serialIds ?? []}
+                                quantity={item.quantity}
+                                mode="issue"
+                                onChange={(ids) => {
+                                  const newList = [...issueList];
+                                  newList[idx] = { ...newList[idx], serialIds: ids };
+                                  setIssueList(newList);
+                                }}
+                              />
+                            </div>
+                          ) : null}
                           <div className="mt-2 space-y-1">
                             <Label className="text-[10px] uppercase font-bold text-muted-foreground">หมายเหตุรายการ</Label>
                             <Input

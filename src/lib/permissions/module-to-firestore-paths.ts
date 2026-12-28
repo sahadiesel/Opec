@@ -197,6 +197,7 @@ export const MODULE_FIRESTORE_SPECS: ModuleFirestoreSpec[] = [
       { path: 'store_receipts/{id}', shape: 'crud' },
       { path: 'store_issue_slips/{id}', shape: 'crud' },
       { path: 'store_return_slips/{id}', shape: 'crud' },
+      { path: 'store_item_units/{id}', shape: 'crud' },
     ],
   },
 

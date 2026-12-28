@@ -31,6 +31,7 @@ import {
   Loader2,
   Printer,
   PackageCheck,
+  BadgeCheck,
 } from 'lucide-react';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
 import { useAppUser } from '@/hooks/use-app-user';
@@ -627,6 +628,13 @@ export default function StoreDashboardPage() {
             href="/store/ppe" 
             icon={HardHat} 
             color="bg-orange-600" 
+          />
+          <QuickActionCard
+            title="ใบเซอร์ อุปกรณ์/PPE ใกล้หมดอายุ"
+            sub="Certificate Expiry"
+            href="/store/certificates"
+            icon={BadgeCheck}
+            color="bg-amber-600"
           />
         </div>
 

@@ -21,6 +21,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { WorkerPayrollWhtBatchDialog } from '@/components/payroll/worker-payroll-wht-batch-dialog';
+import { WorkerPayrollWhtSingleDialog } from '@/components/payroll/worker-payroll-wht-single-dialog';
+import { PayslipDialog } from '@/components/payroll/payslip-dialog';
 import { useNormalBatchesAndLines } from '@/hooks/use-normal-batches-and-lines';
 import { usePoPartyLabels } from '@/hooks/use-po-party-labels';
 import { useWorkerPayrollRestSchedule } from '@/hooks/use-worker-payroll-rest-schedule';
@@ -1194,7 +1196,7 @@ export function PayrollBatchDetailView({
           <TabsContent value="lines" className="mt-6">
             <Card className="shadow-lg border-none overflow-hidden">
               <CardContent className="p-0 overflow-x-auto">
-                <Table className="table-fixed min-w-[980px] w-full">
+                <Table className="table-fixed min-w-[1180px] w-full">
                   <TableHeader className="bg-muted/30">
                     <TableRow>
                       {showAccountingConfirm ? (
@@ -1215,17 +1217,19 @@ export function PayrollBatchDetailView({
                           />
                         </TableHead>
                       ) : null}
-                      <TableHead className="pl-6 py-[0.6rem] w-[26%] min-w-[160px] max-w-[300px] align-middle">
+                      <TableHead className="pl-6 py-[0.6rem] w-[20%] align-middle">
                         Worker (Snapshot)
                       </TableHead>
-                      <TableHead className="w-[118px] whitespace-nowrap align-middle">Payment Method</TableHead>
-                      <TableHead className="w-[108px] whitespace-nowrap align-middle">Export ธนาคาร</TableHead>
-                      <TableHead className="w-[108px] whitespace-nowrap align-middle">สถานะบัญชี</TableHead>
-                      <TableHead className="w-[92px] text-right tabular-nums align-middle">Gross</TableHead>
-                      <TableHead className="w-[96px] text-right tabular-nums align-middle">Deductions</TableHead>
-                      <TableHead className="w-[100px] text-right font-bold tabular-nums align-middle">Net Amount</TableHead>
-                      <TableHead className={`${showRemoveLineAction ? 'w-[88px]' : 'w-11'} pr-5 text-right align-middle`}>
-                        <span className="sr-only">การกระทำ</span>
+                      <TableHead className="w-[9%] whitespace-nowrap align-middle">Payment Method</TableHead>
+                      <TableHead className="w-[9%] whitespace-nowrap align-middle">Export ธนาคาร</TableHead>
+                      <TableHead className="w-[8%] whitespace-nowrap align-middle">สถานะบัญชี</TableHead>
+                      <TableHead className="w-[9%] text-right tabular-nums align-middle">Gross</TableHead>
+                      <TableHead className="w-[9%] text-right tabular-nums align-middle">Deductions</TableHead>
+                      <TableHead className="w-[10%] text-right font-bold tabular-nums align-middle">Net Amount</TableHead>
+                      <TableHead className="w-[8%] px-1 text-center align-middle">ใบหักฯ</TableHead>
+                      <TableHead className="w-[8%] px-1 text-center align-middle">สลิป</TableHead>
+                      <TableHead className={`${showRemoveLineAction ? 'w-[8%]' : 'w-[6%]'} pr-4 text-center align-middle`}>
+                        จัดการ
                       </TableHead>
                     </TableRow>
                   </TableHeader>
@@ -1312,8 +1316,42 @@ export function PayrollBatchDetailView({
                         <TableCell className="text-right font-black text-primary tabular-nums align-middle py-[0.6rem] text-sm">
                           {formatBaht(slipModel?.netPay ?? line.netAmount)}
                         </TableCell>
-                        <TableCell className="text-right align-middle py-[0.6rem] pr-3">
-                          <div className="inline-flex items-center justify-end gap-0.5">
+                        <TableCell className="px-1 py-[0.6rem] text-center align-middle">
+                          <div className="flex justify-center">
+                            {firestore && currentUser ? (
+                              <WorkerPayrollWhtSingleDialog
+                                firestore={firestore}
+                                batch={batch}
+                                line={line}
+                                periodLabel={period?.label || batch.payrollPeriodId}
+                                companyProfile={companyProfileForWht ?? null}
+                                currentUser={currentUser as User}
+                                disabled={!canPreviewWorkerPayrollWht(currentUser as User, batch.status)}
+                                disabledTitle={
+                                  !canPreviewWorkerPayrollWht(currentUser as User, batch.status)
+                                    ? 'งวดนี้ยังไม่พร้อมใบหัก ณ ที่จ่าย'
+                                    : undefined
+                                }
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="px-1 py-[0.6rem] text-center align-middle">
+                          <div className="flex justify-center">
+                            {slipModel ? (
+                              <PayslipDialog
+                                model={slipModel}
+                                title={isLumpSumPayrollLine(line) ? 'สลิปการทำงาน' : undefined}
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-center align-middle py-[0.6rem] pr-3">
+                          <div className="inline-flex items-center justify-center gap-0.5">
                             {showRemoveLineAction ? (
                               <Button
                                 type="button"
@@ -1343,7 +1381,7 @@ export function PayrollBatchDetailView({
                     {lumpSumPayrollLines.length > 0 ? (
                       <TableRow className="bg-amber-50/80 hover:bg-amber-50/80 dark:bg-amber-950/20">
                         <TableCell
-                          colSpan={showAccountingConfirm ? 9 : 8}
+                          colSpan={showAccountingConfirm ? 11 : 10}
                           className="py-2 pl-6 text-xs font-semibold text-amber-900 dark:text-amber-100"
                         >
                           ลูกจ้างแบบเหมา — สลิปการทำงาน (ไม่ใช่สลิปเงินเดือน) · หัก ณ ที่จ่าย 50ทวิ ตามสัญญา ไม่หัก ปสง./ภงด.1
@@ -1430,8 +1468,39 @@ export function PayrollBatchDetailView({
                         <TableCell className="text-right font-black text-primary tabular-nums align-middle py-[0.6rem] text-sm">
                           {formatBaht(slipModel?.netPay ?? line.netAmount)}
                         </TableCell>
-                        <TableCell className="text-right align-middle py-[0.6rem] pr-3">
-                          <div className="inline-flex items-center justify-end gap-0.5">
+                        <TableCell className="px-1 py-[0.6rem] text-center align-middle">
+                          <div className="flex justify-center">
+                            {firestore && currentUser ? (
+                              <WorkerPayrollWhtSingleDialog
+                                firestore={firestore}
+                                batch={batch}
+                                line={line}
+                                periodLabel={period?.label || batch.payrollPeriodId}
+                                companyProfile={companyProfileForWht ?? null}
+                                currentUser={currentUser as User}
+                                disabled={!canPreviewWorkerPayrollWht(currentUser as User, batch.status)}
+                                disabledTitle={
+                                  !canPreviewWorkerPayrollWht(currentUser as User, batch.status)
+                                    ? 'งวดนี้ยังไม่พร้อมใบหัก ณ ที่จ่าย'
+                                    : undefined
+                                }
+                              />
+                            ) : (
+                              '—'
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="px-1 py-[0.6rem] text-center align-middle">
+                          <div className="flex justify-center">
+                            {slipModel ? (
+                              <PayslipDialog model={slipModel} title="สลิปการทำงาน" />
+                            ) : (
+                              '—'
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-center align-middle py-[0.6rem] pr-3">
+                          <div className="inline-flex items-center justify-center gap-0.5">
                             {showRemoveLineAction ? (
                               <Button
                                 type="button"
@@ -1461,7 +1530,7 @@ export function PayrollBatchDetailView({
                     {linesSorted.length === 0 && !isLinesLoading && (
                       <TableRow>
                         <TableCell
-                          colSpan={showAccountingConfirm ? 9 : 8}
+                          colSpan={showAccountingConfirm ? 11 : 10}
                           className="text-center py-20 text-muted-foreground italic"
                         >
                           No settlement lines found in this batch.

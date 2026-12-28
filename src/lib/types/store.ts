@@ -1,4 +1,5 @@
 import type { PositionToolRequirement } from './worker';
+import type { WaveMonthTimesheetPhotoAttachment } from './misc';
 
 /** Domain types: store (from master types.ts split). */
 
@@ -32,7 +33,34 @@ export interface StoreItem {
   isTool: boolean;
   /** วัสดุสิ้นเปลือง — เบิกแล้วตัดสต็อก ไม่ติดตามรับคืน (ค่าเริ่มต้น = ต้องคืน) */
   isConsumable?: boolean;
+  /** อุปกรณ์/PPE ชิ้นนี้ต้องมีใบเซอร์หรือทะเบียนรายชิ้น */
+  requiresCertificate?: boolean;
+  /** จำนวนวันก่อนหมดอายุที่เริ่มแจ้งเตือน — ค่าเริ่มต้น 7 */
+  certificateWarningDays?: number;
+  /** จุดติดต่อทดสอบหรือต่ออายุใบเซอร์ เมื่อใกล้หมดอายุหรือหมดอายุแล้ว */
+  certificateRenewalNote?: string;
   active: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type StoreItemUnitStatus = 'IN_STOCK' | 'ISSUED' | 'TESTING' | 'WRITTEN_OFF';
+
+/** อุปกรณ์หรือ PPE รายชิ้นที่มีใบเซอร์/ทะเบียน (`store_item_units`) */
+export interface StoreItemUnit {
+  id: string;
+  itemId: string;
+  serialNo: string;
+  status: StoreItemUnitStatus;
+  testingInProgress?: boolean;
+  testDate?: string;
+  expiryDate?: string;
+  warningDays?: number;
+  certificate?: WaveMonthTimesheetPhotoAttachment | null;
+  issuedWorkerId?: string;
+  issuedAssignmentId?: string;
+  issuedOfficeStaffId?: string;
+  lastIssueSlipId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -45,6 +73,14 @@ export function storeItemIsPpeCatalog(item: Pick<StoreItem, 'isPPE' | 'category'
 export function storeItemIsConsumable(item: Pick<StoreItem, 'isConsumable'> | null | undefined): boolean {
   return item?.isConsumable === true;
 }
+
+export function storeItemRequiresCertificate(
+  item: Pick<StoreItem, 'requiresCertificate'> | null | undefined,
+): boolean {
+  return item?.requiresCertificate === true;
+}
+
+export const DEFAULT_CERTIFICATE_WARNING_DAYS = 7;
 
 /** ประเภทเบิกในตำแหน่งงาน — อิง `isConsumable` / `isTool` จากทะเบียนคลัง (ไม่ใช่หมวด Workwear = consumable) */
 export function storeItemToPositionToolItemType(

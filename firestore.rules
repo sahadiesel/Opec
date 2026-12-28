@@ -106,9 +106,34 @@ service cloud.firestore {
       return isAdmin()
         || (isInternalUser() && userRole() in ['system_admin', 'sales_manager', 'sales_officer', 'sales']);
     }
+    /** ผู้ถือกอง Petty Cash ที่ถูกกำหนดบนบัญชี / ธง users.pettyCashHolder */
+    function isPettyCashHolder() {
+      return isInternalUser() && (
+        userData().pettyCashHolder == true
+        || (userData().pettyCashAccountIds is list && userData().pettyCashAccountIds.size() > 0)
+      );
+    }
+    function isPettyCashAccountDoc() {
+      return resource.data.accountType == 'PETTY_CASH'
+        || resource.data.bankName == 'Petty Cash';
+    }
+    function pettyCashBalanceUpdateOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentBalance', 'updatedAt']);
+    }
+    function isHolderOfBankAccount(bankAccountId) {
+      return isInternalUser()
+        && bankAccountId is string
+        && bankAccountId.size() > 0
+        && exists(/databases/$(database)/documents/bank_accounts/$(bankAccountId))
+        && get(/databases/$(database)/documents/bank_accounts/$(bankAccountId)).data.holderUserId == request.auth.uid;
+    }
     /** เห็นเลขบัญชีและยอดคงเหลือ — ops ใช้ Petty Cash */
     function canReadBankAccountSensitiveDetails() {
-      return isExecutiveViewer() || (isInternalUser() && userRole() in ['system_admin', 'accounting_manager', 'operations_manager']);
+      return isExecutiveViewer()
+        || (isInternalUser() && userRole() in ['system_admin', 'accounting_manager', 'operations_manager'])
+        || isPettyCashHolder()
+        || (isInternalUser() && resource.data.holderUserId == request.auth.uid)
+        || (isInternalUser() && isPettyCashAccountDoc());
     }
     /**  append-only collection (audit logs, etc.) */
     function internalStaffFirestoreActor() {
@@ -237,7 +262,7 @@ service cloud.firestore {
     function internalWriteOk() { return isInternalUser() && blockExecutiveWrite(); }
     function canUploadDepartmentDocument(department) {
       return internalWriteOk() && (
-        (department == 'company' && userRole() == 'system_admin')
+        isAdmin()
         || (department == 'operations' && userRole() in ['operations_officer', 'operations_manager', 'store_officer', 'timekeeper'])
         || (department == 'hr' && userRole() in ['hr_officer', 'hr_manager', 'payroll_officer'])
         || (department == 'accounting' && userRole() in ['accounting_officer', 'accounting_manager'])
@@ -466,8 +491,8 @@ service cloud.firestore {
       allow write: if blockExecutiveWrite() && rs2();
     }
     match /petty_cash_entries/{id} {
-      allow read: if rs5();
-      allow write: if blockExecutiveWrite() && rs5();
+      allow read: if rs5() || isPettyCashHolder() || isHolderOfBankAccount(resource.data.bankAccountId);
+      allow write: if blockExecutiveWrite() && (rs5() || isPettyCashHolder() || isHolderOfBankAccount(request.resource.data.bankAccountId));
     }
     // ===== Store / Vendor - Match blocks =====
     match /vendors/{id} {
@@ -497,6 +522,10 @@ service cloud.firestore {
       allow write: if blockExecutiveWrite() && rs6();
     }
     match /store_items/{id} {
+      allow read: if rs7();
+      allow write: if blockExecutiveWrite() && rs7();
+    }
+    match /store_item_units/{id} {
       allow read: if rs7();
       allow write: if blockExecutiveWrite() && rs7();
     }
@@ -790,8 +819,10 @@ service cloud.firestore {
       allow write: if blockExecutiveWrite() && rs19();
     }
     match /cashbook_entries/{id} {
-      allow read: if isExecutiveViewer() || isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager');
-      allow write: if isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager');
+      allow read: if isExecutiveViewer() || isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager') || isPettyCashHolder()
+        || isHolderOfBankAccount(resource.data.bankAccountId);
+      allow write: if isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager') || isPettyCashHolder()
+        || isHolderOfBankAccount(request.resource.data.bankAccountId);
     }
     match /bank_accounts/{id} {
       allow read: if canReadBankAccountSensitiveDetails();
@@ -947,7 +978,12 @@ service cloud.firestore {
       );
       allow list: if isAdmin() || isInternalUser();
       allow create: if request.auth != null && request.auth.uid == userId;
-      allow update: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      allow update: if request.auth != null && (request.auth.uid == userId || isAdmin())
+        || (
+          isAccounting()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['pettyCashHolder', 'pettyCashAccountIds', 'updatedAt'])
+        );
       allow delete: if isAdmin();
     }
     match /auth_register_pendings/{id} {
@@ -1011,15 +1047,26 @@ service cloud.firestore {
       allow update: if isAccountingManagerOrAdmin() || (
         userRole() == 'operations_manager'
         && resource.data.accountType == 'PETTY_CASH'
+      ) || (
+        (isPettyCashHolder() || resource.data.holderUserId == request.auth.uid)
+        && pettyCashBalanceUpdateOnly()
       );
     }
     match /cashbook_entries/{id} {
-      allow read: if isExecutiveViewer() || isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager');
-      allow write: if isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager');
+      allow read: if isExecutiveViewer() || isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager') || isPettyCashHolder()
+        || isHolderOfBankAccount(resource.data.bankAccountId);
+      allow write: if isAccountingManagerOrAdmin() || (isInternalUser() && userRole() == 'operations_manager') || isPettyCashHolder()
+        || isHolderOfBankAccount(request.resource.data.bankAccountId);
     }
     match /petty_cash_entries/{id} {
-      allow read: if isInternalUser() && userRole() in ['system_admin', 'operations_manager', 'accounting_manager', 'accounting_officer'];
-      allow write: if internalWriteOk() && userRole() in ['system_admin', 'operations_manager', 'accounting_manager', 'accounting_officer'];
+      allow read: if isInternalUser() && userRole() in ['system_admin', 'operations_manager', 'accounting_manager', 'accounting_officer']
+        || isPettyCashHolder()
+        || isHolderOfBankAccount(resource.data.bankAccountId);
+      allow write: if internalWriteOk() && (
+        userRole() in ['system_admin', 'operations_manager', 'accounting_manager', 'accounting_officer']
+        || isPettyCashHolder()
+        || isHolderOfBankAccount(request.resource.data.bankAccountId)
+      );
     }
     // permission_profiles: every signed-in user reads their own role's profile
     // to compute UI permissions; only admin can edit role templates.

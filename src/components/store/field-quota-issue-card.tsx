@@ -9,8 +9,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Loader2 } from 'lucide-react';
-import type { Assignment, Position, PositionPPERequirement, PositionToolRequirement, Worker } from '@/lib/types';
-import { formatStoreItemLabel } from '@/lib/types';
+import type { Assignment, Position, PositionPPERequirement, PositionToolRequirement, StoreItemUnit, Worker } from '@/lib/types';
+import { formatStoreItemLabel, storeItemRequiresCertificate } from '@/lib/types';
+import { StoreItemSerialPicker } from '@/components/store/store-item-serial-picker';
+import { warehouseUnitsForItem } from '@/lib/store/store-item-units';
 import type { FieldQuotaPendingLine } from '@/lib/store/field-quota-pending-lines';
 import { resolveFieldLineStoreItem } from '@/lib/store/field-quota-pending-lines';
 
@@ -28,6 +30,9 @@ type FieldQuotaIssueCardProps = {
   setFieldLineQty: Dispatch<SetStateAction<Record<string, string>>>;
   fieldLineSkuId: Record<string, string>;
   setFieldLineSkuId: Dispatch<SetStateAction<Record<string, string>>>;
+  fieldLineSerialIds: Record<string, string[]>;
+  setFieldLineSerialIds: Dispatch<SetStateAction<Record<string, string[]>>>;
+  storeUnits: StoreItemUnit[];
   fieldActionKey: string | null;
   onIssue: (assignment: Assignment, line: FieldQuotaPendingLine) => void;
   onWaive: (assignment: Assignment, line: FieldQuotaPendingLine) => void;
@@ -42,6 +47,9 @@ export function FieldQuotaIssueCard({
   setFieldLineQty,
   fieldLineSkuId,
   setFieldLineSkuId,
+  fieldLineSerialIds,
+  setFieldLineSerialIds,
+  storeUnits,
   fieldActionKey,
   onIssue,
   onWaive,
@@ -157,6 +165,17 @@ export function FieldQuotaIssueCard({
                     />
                   </TableCell>
                   <TableCell className="text-right">
+                    {picked && storeItemRequiresCertificate(picked) ? (
+                      <div className="mb-2 text-left">
+                        <StoreItemSerialPicker
+                          units={warehouseUnitsForItem(storeUnits, picked.id)}
+                          selectedIds={fieldLineSerialIds[lk] ?? []}
+                          quantity={Math.max(1, Number(fieldLineQty[lk] ?? remaining) || 1)}
+                          mode="issue"
+                          onChange={(ids) => setFieldLineSerialIds((prev) => ({ ...prev, [lk]: ids }))}
+                        />
+                      </div>
+                    ) : null}
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button
                         size="sm"

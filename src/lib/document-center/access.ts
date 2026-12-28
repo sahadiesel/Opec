@@ -34,16 +34,16 @@ function roleKey(user: User): string | null {
   return getPrimaryLegacyRole(user);
 }
 
-/** อัปโหลดได้เฉพาะแผนกของสิทธิ์ตนเอง — แอดมินอัปโหลดได้เฉพาะเอกสารบริษัทและระบบ */
+/** แอดมินอัปโหลดได้ทุกแผนก — พนักงานอื่นอัปโหลดได้เฉพาะแผนกของสิทธิ์ตนเอง */
 export function canUploadDocumentCenterDepartment(
   user: User | null | undefined,
   department: DocumentCenterDepartment,
 ): boolean {
   if (!user || !canReadDocumentCenter(user)) return false;
   if (isExecutiveViewer(user)) return false;
+  if (isDocumentCenterAdmin(user)) return true;
 
-  if (department === 'company') return isDocumentCenterAdmin(user);
-  if (isDocumentCenterAdmin(user)) return false;
+  if (department === 'company') return false;
 
   const role = roleKey(user);
   if (department === 'operations') {

@@ -24,11 +24,13 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import {
   StoreItem,
+  StoreItemUnit,
   STORE_ITEM_CATEGORIES,
   storeItemIsPpeCatalog,
   formatStoreItemLabel,
+  DEFAULT_CERTIFICATE_WARNING_DAYS,
 } from '@/lib/types';
-import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
+import { useFirestore, useCollection, useMemoFirebase, useUser, useFirebaseApp } from '@/firebase';
 import { useAppUser } from '@/hooks/use-app-user';
 import { canAccessDomain } from '@/lib/permission-core';
 import { collection, doc, query, where, getDocs, writeBatch } from 'firebase/firestore';
@@ -59,6 +61,15 @@ import Link from 'next/link';
 import { generateNextDocumentCode } from '@/lib/services/numbering-service';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { StoreItemConsumableField } from '@/components/store/store-item-consumable-field';
+import { StoreItemCertificateFields } from '@/components/store/store-item-certificate-fields';
+import {
+  emptyStoreItemUnitDraft,
+  storeItemUnitDraftFromUnit,
+  validateStoreItemUnitDrafts,
+  warehouseUnitsForItem,
+  type StoreItemUnitDraft,
+} from '@/lib/store/store-item-units';
+import { persistStoreItemUnitDrafts } from '@/lib/store/persist-store-item-units';
 import { StoreItemMovementDialog } from '@/components/store/store-item-movement-dialog';
 import {
   buildStoreCatalogListPrintHtml,
@@ -274,6 +285,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
   const { currentUser, isLoading: userLoading } = useAppUser();
   const { user: firebaseUser, isUserLoading } = useUser();
   const firestore = useFirestore();
+  const firebaseApp = useFirebaseApp();
   const { toast } = useToast();
   const accents = config.accents;
   const TitleIcon = config.icon;
@@ -284,6 +296,22 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     if (!firestore || userLoading || isUserLoading || !firebaseUser || !canAccess) return null;
     return collection(firestore, 'store_items');
   }, [firestore, userLoading, isUserLoading, firebaseUser, canAccess]);
+  const unitsQuery = useMemoFirebase(() => {
+    if (!firestore || userLoading || isUserLoading || !firebaseUser || !canAccess) return null;
+    return collection(firestore, 'store_item_units');
+  }, [firestore, userLoading, isUserLoading, firebaseUser, canAccess]);
+  const { data: itemUnits } = useCollection<StoreItemUnit>(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- useCollection query typing
+    unitsQuery as any,
+  );
+  const [unitDrafts, setUnitDrafts] = useState<StoreItemUnitDraft[]>([]);
+  const reservedUnitSerials = useMemo(() => {
+    const draftIds = new Set(unitDrafts.map((draft) => draft.id).filter(Boolean));
+    return (itemUnits ?? [])
+      .filter((unit) => !draftIds.has(unit.id))
+      .map((unit) => unit.serialNo || '')
+      .filter(Boolean);
+  }, [itemUnits, unitDrafts]);
   const { data: items, isLoading } = useCollection<StoreItem>(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- useCollection query typing
     itemsQuery as any,
@@ -440,10 +468,15 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     currentStock: 0,
     ...config.flagsFromCategory(config.defaultCategory),
     isConsumable: false,
+    requiresCertificate: false,
+    certificateWarningDays: DEFAULT_CERTIFICATE_WARNING_DAYS,
+    certificateRenewalNote: '',
     active: true,
   });
 
   const [newItem, setNewItem] = useState<Partial<StoreItem>>(() => blankNewItem());
+  const unitSerialPrefix =
+    (newItem.itemCode || '').trim() || (config.variant === 'ppe' ? 'PPE' : 'EQM');
 
   const editingParent = useMemo(
     () => (editingParentId ? catalogItems.find((x) => x.id === editingParentId) : undefined),
@@ -453,6 +486,17 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
   const resetNewItemForm = () => {
     setNewItem(blankNewItem());
     setVariantParentId('');
+    setUnitDrafts([]);
+  };
+
+  const certificateStockCount = Math.max(0, Number(newItem.currentStock) || 0);
+
+  const resizeUnitDrafts = (stock: number) => {
+    if (newItem.requiresCertificate !== true) return;
+    const warning = Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS;
+    setUnitDrafts((prev) =>
+      Array.from({ length: Math.max(0, stock) }, (_, index) => prev[index] ?? emptyStoreItemUnitDraft(warning)),
+    );
   };
 
   const openCreate = (mode: CatalogCreateMode) => {
@@ -466,6 +510,18 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     const colRef = collection(firestore, 'store_items');
     const actorName = currentUser.displayName?.trim() || currentUser.email || currentUser.id;
     const flags = config.flagsFromCategory;
+
+    if (
+      (createMode === 'variant' || createMode === 'standalone') &&
+      newItem.requiresCertificate === true
+    ) {
+      const stock = Math.max(0, Number(newItem.currentStock) || 0);
+      const unitError = validateStoreItemUnitDrafts(unitDrafts, stock, reservedUnitSerials);
+      if (unitError) {
+        toast({ variant: 'destructive', title: 'ใบเซอร์ยังไม่ครบ', description: unitError });
+        return;
+      }
+    }
 
     try {
       if (createMode === 'variant') {
@@ -501,7 +557,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
         });
         const gk = ((parent.variantGroupKey || parent.itemCode || '') as string).trim();
         const parentFlags = flags(parent.category);
-        await addDocumentNonBlocking(
+        const created = await addDocumentNonBlocking(
           colRef,
           sanitizeFirestorePayload({
             itemCode,
@@ -517,12 +573,24 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             isPPE: parentFlags.isPPE,
             isTool: parentFlags.isTool,
             isConsumable: newItem.isConsumable === true,
+            requiresCertificate: newItem.requiresCertificate === true,
+            certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+            certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
             productSpecification: (newItem.productSpecification || '').trim(),
             active: newItem.active !== false,
             createdAt: Date.now(),
             updatedAt: Date.now(),
           }),
         );
+        if (newItem.requiresCertificate === true && created?.id) {
+          await persistStoreItemUnitDrafts({
+            firestore,
+            firebaseApp,
+            itemId: created.id,
+            drafts: unitDrafts,
+            existingUnits: [],
+          });
+        }
         toast({ title: 'เพิ่มรุ่นย่อยแล้ว', description: itemCode });
       } else if (createMode === 'main') {
         if (!(newItem.itemName || '').trim()) {
@@ -553,6 +621,9 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             ...flags(newItem.category),
             productSpecification: (newItem.productSpecification || '').trim(),
             isConsumable: newItem.isConsumable === true,
+            requiresCertificate: newItem.requiresCertificate === true,
+            certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+            certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
             active: newItem.active !== false,
             createdAt: Date.now(),
             updatedAt: Date.now(),
@@ -572,19 +643,31 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
           actor: actorName,
           userId: currentUser.id,
         });
-        await addDocumentNonBlocking(
+        const created = await addDocumentNonBlocking(
           colRef,
           sanitizeFirestorePayload({
             ...newItem,
             itemCode,
             variantGroupKey: ((newItem.variantGroupKey || '').trim() || itemCode) as string,
             productSpecification: (newItem.productSpecification || '').trim(),
+            requiresCertificate: newItem.requiresCertificate === true,
+            certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+            certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
             ...flags(newItem.category),
             category: newItem.category || config.defaultCategory,
             createdAt: Date.now(),
             updatedAt: Date.now(),
           }),
         );
+        if (newItem.requiresCertificate === true && created?.id) {
+          await persistStoreItemUnitDrafts({
+            firestore,
+            firebaseApp,
+            itemId: created.id,
+            drafts: unitDrafts,
+            existingUnits: [],
+          });
+        }
         toast({ title: 'เพิ่มรายการเดี่ยวสำเร็จ' });
       }
 
@@ -600,6 +683,17 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     if (!firestore || !editingItemId || !editingCatalogRole) return;
     let syncChildrenCount = 0;
     const flags = config.flagsFromCategory;
+    if (
+      (editingCatalogRole === 'line' || editingCatalogRole === 'standalone') &&
+      newItem.requiresCertificate === true
+    ) {
+      const stock = Math.max(0, Number(newItem.currentStock) || 0);
+      const unitError = validateStoreItemUnitDrafts(unitDrafts, stock, reservedUnitSerials);
+      if (unitError) {
+        toast({ variant: 'destructive', title: 'ใบเซอร์ยังไม่ครบ', description: unitError });
+        return;
+      }
+    }
     try {
       if (editingCatalogRole === 'header') {
         const headerRef = doc(firestore, 'store_items', editingItemId);
@@ -611,6 +705,9 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
           category: categoryNext,
           unit: newItem.unit,
           isConsumable: newItem.isConsumable === true,
+          requiresCertificate: newItem.requiresCertificate === true,
+          certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+          certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
           active: newItem.active !== false,
           ...flags(categoryNext),
           updatedAt: Date.now(),
@@ -625,6 +722,9 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
           category: categoryNext,
           unit: newItem.unit,
           isConsumable: newItem.isConsumable === true,
+          requiresCertificate: newItem.requiresCertificate === true,
+          certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+          certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
           ...flags(categoryNext),
           updatedAt: Date.now(),
         });
@@ -641,10 +741,22 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             minimumStock: Number(newItem.minimumStock) || 0,
             currentStock: Number(newItem.currentStock) || 0,
             isConsumable: newItem.isConsumable === true,
+            requiresCertificate: newItem.requiresCertificate === true,
+            certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+            certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
             active: newItem.active !== false,
             updatedAt: Date.now(),
           }),
         );
+        if (newItem.requiresCertificate === true) {
+          await persistStoreItemUnitDrafts({
+            firestore,
+            firebaseApp,
+            itemId: editingItemId,
+            drafts: unitDrafts,
+            existingUnits: itemUnits ?? [],
+          });
+        }
       } else {
         updateDocumentNonBlocking(
           doc(firestore, 'store_items', editingItemId),
@@ -652,11 +764,23 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
             ...newItem,
             ...flags(newItem.category),
             isConsumable: newItem.isConsumable === true,
+            requiresCertificate: newItem.requiresCertificate === true,
+            certificateWarningDays: Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS,
+            certificateRenewalNote: (newItem.certificateRenewalNote || '').trim(),
             productSpecification: (newItem.productSpecification || '').trim(),
             category: newItem.category || config.defaultCategory,
             updatedAt: Date.now(),
           }),
         );
+        if (newItem.requiresCertificate === true) {
+          await persistStoreItemUnitDrafts({
+            firestore,
+            firebaseApp,
+            itemId: editingItemId,
+            drafts: unitDrafts,
+            existingUnits: itemUnits ?? [],
+          });
+        }
       }
       setIsEditOpen(false);
       setEditingItemId(null);
@@ -666,7 +790,7 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
         title: config.updateSuccessToast,
         ...(syncChildrenCount > 0
           ? {
-              description: `ปรับหมวดหมู่ หน่วย และวัสดุสิ้นเปลืองของรุ่นย่อย ${syncChildrenCount} แถวให้ตรงเมน`,
+              description: `ปรับหมวดหมู่ หน่วย วัสดุสิ้นเปลือง และใบเซอร์ของรุ่นย่อย ${syncChildrenCount} แถวให้ตรงเมน`,
             }
           : {}),
       });
@@ -696,6 +820,13 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
     const headerConsumable =
       item.isConsumable === true ||
       (headerChildren.length > 0 && headerChildren.every((c) => c.isConsumable === true));
+    const headerRequiresCertificate =
+      item.requiresCertificate === true ||
+      headerChildren.some((c) => c.requiresCertificate === true);
+    const certificateSource =
+      item.catalogGroupRole === 'header'
+        ? headerChildren.find((c) => c.requiresCertificate === true) ?? item
+        : item;
     setNewItem({
       itemCode: item.itemCode,
       itemName: item.itemName,
@@ -710,8 +841,25 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
       // Equipment preserves stored isTool on edit form; PPE always false via flags.
       isTool: config.variant === 'equipment' ? item.isTool : baseFlags.isTool,
       isConsumable: item.catalogGroupRole === 'header' ? headerConsumable : item.isConsumable === true,
+      requiresCertificate:
+        item.catalogGroupRole === 'header' ? headerRequiresCertificate : item.requiresCertificate === true,
+      certificateWarningDays:
+        item.certificateWarningDays ??
+        certificateSource.certificateWarningDays ??
+        DEFAULT_CERTIFICATE_WARNING_DAYS,
+      certificateRenewalNote:
+        (item.certificateRenewalNote || certificateSource.certificateRenewalNote || '').trim(),
       active: item.active,
     });
+    const warehouse = warehouseUnitsForItem(itemUnits ?? [], item.id);
+    const stock = Math.max(0, Number(item.currentStock) || 0);
+    setUnitDrafts(
+      Array.from({ length: stock }, (_, index) =>
+        warehouse[index]
+          ? storeItemUnitDraftFromUnit(warehouse[index])
+          : emptyStoreItemUnitDraft(item.certificateWarningDays ?? DEFAULT_CERTIFICATE_WARNING_DAYS),
+      ),
+    );
     setIsEditOpen(true);
   };
 
@@ -903,7 +1051,29 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                         const inherited =
                           parent.isConsumable === true ||
                           (siblings.length > 0 && siblings.every((c) => c.isConsumable === true));
-                        setNewItem((prev) => ({ ...prev, isConsumable: inherited }));
+                        const requiresCertificate =
+                          parent.requiresCertificate === true ||
+                          siblings.some((c) => c.requiresCertificate === true);
+                        const warning =
+                          parent.certificateWarningDays ??
+                          siblings.find((c) => c.certificateWarningDays != null)?.certificateWarningDays ??
+                          DEFAULT_CERTIFICATE_WARNING_DAYS;
+                        setNewItem((prev) => ({
+                          ...prev,
+                          isConsumable: inherited,
+                          requiresCertificate,
+                          certificateWarningDays: warning,
+                          certificateRenewalNote:
+                            (parent.certificateRenewalNote ||
+                              siblings.find((c) => (c.certificateRenewalNote || '').trim())?.certificateRenewalNote ||
+                              '').trim(),
+                        }));
+                        if (requiresCertificate) {
+                          const stock = Math.max(0, Number(newItem.currentStock) || 0);
+                          setUnitDrafts(Array.from({ length: stock }, () => emptyStoreItemUnitDraft(warning)));
+                        } else {
+                          setUnitDrafts([]);
+                        }
                       }
                     }}
                   >
@@ -1021,9 +1191,11 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                     <Input
                       type="number"
                       value={newItem.currentStock ?? 0}
-                      onChange={(e) =>
-                        setNewItem({ ...newItem, currentStock: parseInt(e.target.value, 10) || 0 })
-                      }
+                      onChange={(e) => {
+                        const stock = parseInt(e.target.value, 10) || 0;
+                        setNewItem({ ...newItem, currentStock: stock });
+                        resizeUnitDrafts(stock);
+                      }}
                     />
                   </div>
                 </div>
@@ -1063,9 +1235,11 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                     <Input
                       type="number"
                       value={newItem.currentStock ?? 0}
-                      onChange={(e) =>
-                        setNewItem({ ...newItem, currentStock: parseInt(e.target.value, 10) || 0 })
-                      }
+                      onChange={(e) => {
+                        const stock = parseInt(e.target.value, 10) || 0;
+                        setNewItem({ ...newItem, currentStock: stock });
+                        resizeUnitDrafts(stock);
+                      }}
                     />
                   </div>
                 </>
@@ -1089,6 +1263,34 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                   id={`consumable-create-${config.variant}`}
                   checked={newItem.isConsumable === true}
                   onCheckedChange={(v) => setNewItem({ ...newItem, isConsumable: v })}
+                />
+              )}
+
+              {(createMode === 'main' || createMode === 'variant' || createMode === 'standalone') && (
+                <StoreItemCertificateFields
+                  checked={newItem.requiresCertificate === true}
+                  warningDays={Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS}
+                  renewalNote={newItem.certificateRenewalNote || ''}
+                  headerHint={createMode === 'main'}
+                  showUnitEditor={createMode === 'variant' || createMode === 'standalone'}
+                  unitDrafts={unitDrafts}
+                  onUnitDraftsChange={setUnitDrafts}
+                  expectedCount={certificateStockCount}
+                  itemCode={unitSerialPrefix}
+                  itemName={newItem.itemName}
+                  reservedSerials={reservedUnitSerials}
+                  onCheckedChange={(on) => {
+                    setNewItem({ ...newItem, requiresCertificate: on });
+                    if (on && (createMode === 'variant' || createMode === 'standalone')) {
+                      const stock = Math.max(0, Number(newItem.currentStock) || 0);
+                      const warning = Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS;
+                      setUnitDrafts(Array.from({ length: stock }, () => emptyStoreItemUnitDraft(warning)));
+                    } else if (!on) {
+                      setUnitDrafts([]);
+                    }
+                  }}
+                  onWarningDaysChange={(days) => setNewItem({ ...newItem, certificateWarningDays: days })}
+                  onRenewalNoteChange={(note) => setNewItem({ ...newItem, certificateRenewalNote: note })}
                 />
               )}
             </div>
@@ -1198,9 +1400,11 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                     <Input
                       type="number"
                       value={newItem.currentStock ?? 0}
-                      onChange={(e) =>
-                        setNewItem({ ...newItem, currentStock: parseInt(e.target.value, 10) || 0 })
-                      }
+                      onChange={(e) => {
+                        const stock = parseInt(e.target.value, 10) || 0;
+                        setNewItem({ ...newItem, currentStock: stock });
+                        resizeUnitDrafts(stock);
+                      }}
                     />
                   </div>
                 </div>
@@ -1236,9 +1440,11 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                     <Input
                       type="number"
                       value={newItem.currentStock ?? 0}
-                      onChange={(e) =>
-                        setNewItem({ ...newItem, currentStock: parseInt(e.target.value, 10) || 0 })
-                      }
+                      onChange={(e) => {
+                        const stock = parseInt(e.target.value, 10) || 0;
+                        setNewItem({ ...newItem, currentStock: stock });
+                        resizeUnitDrafts(stock);
+                      }}
                     />
                   </div>
                 </>
@@ -1268,6 +1474,35 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                   id={`consumable-edit-${config.variant}`}
                   checked={newItem.isConsumable === true}
                   onCheckedChange={(v) => setNewItem({ ...newItem, isConsumable: v })}
+                />
+              )}
+
+              {(editingCatalogRole === 'header' ||
+                editingCatalogRole === 'line' ||
+                editingCatalogRole === 'standalone') && (
+                <StoreItemCertificateFields
+                  checked={newItem.requiresCertificate === true}
+                  warningDays={Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS}
+                  renewalNote={newItem.certificateRenewalNote || ''}
+                  headerHint={editingCatalogRole === 'header'}
+                  showUnitEditor={editingCatalogRole === 'line' || editingCatalogRole === 'standalone'}
+                  unitDrafts={unitDrafts}
+                  onUnitDraftsChange={setUnitDrafts}
+                  expectedCount={certificateStockCount}
+                  itemCode={unitSerialPrefix}
+                  itemName={newItem.itemName}
+                  reservedSerials={reservedUnitSerials}
+                  onCheckedChange={(on) => {
+                    setNewItem({ ...newItem, requiresCertificate: on });
+                    if (on && unitDrafts.length === 0 && editingCatalogRole !== 'header') {
+                      const warning = Number(newItem.certificateWarningDays) || DEFAULT_CERTIFICATE_WARNING_DAYS;
+                      setUnitDrafts(
+                        Array.from({ length: certificateStockCount }, () => emptyStoreItemUnitDraft(warning)),
+                      );
+                    }
+                  }}
+                  onWarningDaysChange={(days) => setNewItem({ ...newItem, certificateWarningDays: days })}
+                  onRenewalNoteChange={(note) => setNewItem({ ...newItem, certificateRenewalNote: note })}
                 />
               )}
             </div>
@@ -1402,6 +1637,11 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                           <span className="line-clamp-2" title={row.item.itemName}>
                             {row.item.itemName}
                           </span>
+                          {row.item.requiresCertificate === true ? (
+                            <Badge variant="outline" className="ml-2 text-[10px] border-amber-300 text-amber-800">
+                              ใบเซอร์
+                            </Badge>
+                          ) : null}
                         </TableCell>
                         <TableCell className={sc.variantCell}>
                           {(row.item.variantSpecification || '').trim() || '—'}
@@ -1472,6 +1712,12 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                               >
                                 เมน
                               </Badge>
+                              {row.header.requiresCertificate === true ||
+                              row.children.some((child) => child.requiresCertificate === true) ? (
+                                <Badge variant="outline" className="text-[10px] shrink-0 border-amber-300 text-amber-800">
+                                  ใบเซอร์
+                                </Badge>
+                              ) : null}
                               <StoreCatalogViewVariantsButton
                                 headerId={row.header.id}
                                 childCount={row.children.length}
@@ -1535,7 +1781,14 @@ export function StoreCatalogPage({ config }: StoreCatalogPageProps) {
                                 className={`hover:bg-muted/20 border-l-4 ${accents.childRowBorderClass}`}
                               >
                                 <TableCell className={sc.codeCellChild}>{child.itemCode}</TableCell>
-                                <TableCell className={sc.nameCellChild}>↳ รุ่นย่อย</TableCell>
+                                <TableCell className={sc.nameCellChild}>
+                                  ↳ รุ่นย่อย
+                                  {child.requiresCertificate === true ? (
+                                    <Badge variant="outline" className="ml-2 text-[10px] border-amber-300 text-amber-800">
+                                      ใบเซอร์
+                                    </Badge>
+                                  ) : null}
+                                </TableCell>
                                 <TableCell className={sc.variantCell}>
                                   {(child.variantSpecification || '').trim() || '—'}
                                   {(child.variantGroupKey || '').trim() ? (

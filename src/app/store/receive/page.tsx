@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { Fragment, useState, useMemo, useEffect } from 'react';
 import { AppShell } from '@/components/layout/app-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
@@ -21,11 +21,25 @@ import {
   FileText,
   TrendingUp
 } from 'lucide-react';
-import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
+import { useFirestore, useCollection, useMemoFirebase, useUser, useFirebaseApp } from '@/firebase';
 import { useAppUser } from '@/hooks/use-app-user';
 import { canAccessDomain } from '@/lib/permission-core';
 import { collection, doc, writeBatch, increment, query, orderBy } from 'firebase/firestore';
-import { StoreItem, Vendor, Purchase, PurchaseLine, formatStoreItemLabel } from '@/lib/types';
+import { StoreItem, StoreItemUnit, Vendor, Purchase, PurchaseLine, formatStoreItemLabel, storeItemRequiresCertificate, DEFAULT_CERTIFICATE_WARNING_DAYS } from '@/lib/types';
+import { StoreItemUnitEditor } from '@/components/store/store-item-unit-editor';
+import { StoreBarcodeScanInput } from '@/components/store/store-barcode-scan-input';
+import {
+  emptyStoreItemUnitDraft,
+  validateStoreItemUnitDrafts,
+  type StoreItemUnitDraft,
+} from '@/lib/store/store-item-units';
+import {
+  collectDraftSerials,
+  findStoreItemByCode,
+  findStoreItemUnitBySerial,
+  serialsMatch,
+} from '@/lib/store/store-item-unit-serial';
+import { persistStoreItemUnitDrafts } from '@/lib/store/persist-store-item-units';
 import { computePurchaseTotalsFromLines } from '@/lib/purchase/pr-totals';
 import {
   receiveLineFromStoreItem,
@@ -67,6 +81,7 @@ interface ReceiveLine {
   /** เมนมีรุ่นย่อย — ต้องเลือก SKU ก่อนรับเข้า */
   needsVariantSelection?: boolean;
   mappingHeaderId?: string;
+  unitDrafts?: StoreItemUnitDraft[];
 }
 
 function emptyReceiveLine(): ReceiveLine {
@@ -134,6 +149,7 @@ export default function StoreReceivePage() {
   const { currentUser, isLoading: userLoading } = useAppUser();
   const { user: firebaseUser, isUserLoading } = useUser();
   const firestore = useFirestore();
+  const firebaseApp = useFirebaseApp();
   const { toast } = useToast();
 
   const canAccess = useMemo(() => canAccessDomain(currentUser, 'store'), [currentUser]);
@@ -155,6 +171,11 @@ export default function StoreReceivePage() {
     return collection(firestore, 'store_items');
   }, [firestore, userLoading, isUserLoading, firebaseUser, canAccess]);
   const { data: allStoreItems } = useCollection<StoreItem>(itemsQuery as any);
+  const unitsQuery = useMemoFirebase(() => {
+    if (!firestore || userLoading || isUserLoading || !firebaseUser || !canAccess) return null;
+    return collection(firestore, 'store_item_units');
+  }, [firestore, userLoading, isUserLoading, firebaseUser, canAccess]);
+  const { data: storeUnits } = useCollection<StoreItemUnit>(unitsQuery as never);
 
   const vendorsQuery = useMemoFirebase(() => {
     if (!firestore || !canAccess) return null;
@@ -217,6 +238,12 @@ export default function StoreReceivePage() {
     if (po?.vendorId) setVendorId(po.vendorId);
   };
 
+  const draftsForItem = (item: StoreItem, quantity: number, existing?: StoreItemUnitDraft[]) => {
+    if (!storeItemRequiresCertificate(item)) return undefined;
+    const warning = item.certificateWarningDays ?? DEFAULT_CERTIFICATE_WARNING_DAYS;
+    return Array.from({ length: Math.max(0, quantity) }, (_, index) => existing?.[index] ?? emptyStoreItemUnitDraft(warning));
+  };
+
   const applyStoreItemToLine = (lineId: string, item: StoreItem) => {
     setReceiveLines((lines) =>
       lines.map((l) =>
@@ -232,6 +259,7 @@ export default function StoreReceivePage() {
                 },
                 item,
               ),
+              unitDrafts: draftsForItem(item, l.quantity),
             }
           : l,
       ),
@@ -291,12 +319,91 @@ export default function StoreReceivePage() {
     setReceiveLines((prev) => [...prev, emptyReceiveLine()]);
   };
 
+  const reservedSerialsForLine = (lineId: string) => {
+    const existing = (storeUnits ?? []).map((unit) => unit.serialNo || '');
+    const others = receiveLines
+      .filter((line) => line.id !== lineId)
+      .flatMap((line) => collectDraftSerials(line.unitDrafts));
+    return [...existing, ...others];
+  };
+
+  const handleReceiveScan = (code: string) => {
+    const existingUnit = findStoreItemUnitBySerial(storeUnits ?? [], code);
+    if (existingUnit) {
+      toast({
+        variant: 'destructive',
+        title: 'รหัสนี้มีในระบบแล้ว',
+        description: `${existingUnit.serialNo} เป็นรหัสรายชิ้นที่มีอยู่แล้ว`,
+      });
+      return;
+    }
+    const alreadyOnReceipt = receiveLines.some((line) =>
+      (line.unitDrafts ?? []).some((draft) => serialsMatch(draft.serialNo, code)),
+    );
+    if (alreadyOnReceipt) {
+      toast({ title: 'รหัสนี้อยู่ในรายการรับเข้าแล้ว', description: code });
+      return;
+    }
+    const item = findStoreItemByCode(allStoreItems ?? [], code);
+    if (!item) {
+      toast({ variant: 'destructive', title: 'ไม่พบรหัสนี้', description: 'สแกนรหัสสินค้าในทะเบียน หรือรหัสรายชิ้นที่ออกจากระบบ' });
+      return;
+    }
+    if (!item.active) {
+      toast({ variant: 'destructive', title: 'รายการนี้ปิดใช้งาน', description: item.itemCode });
+      return;
+    }
+    if (item.catalogGroupRole === 'header') {
+      toast({
+        variant: 'destructive',
+        title: 'ต้องเลือกรุ่นย่อย',
+        description: `${item.itemCode} เป็นรายการหลัก — สแกนรหัสรุ่นย่อย หรือเลือกในแถวรับเข้า`,
+      });
+      return;
+    }
+
+    setReceiveLines((prev) => {
+      const existing = prev.find((line) => line.itemId === item.id);
+      if (existing) {
+        const quantity = existing.quantity + 1;
+        return prev.map((line) =>
+          line.id === existing.id
+            ? { ...line, quantity, unitDrafts: draftsForItem(item, quantity, line.unitDrafts) }
+            : line,
+        );
+      }
+      const empty = prev.find((line) => !line.itemId && !line.purchaseLineId);
+      const nextLine: ReceiveLine = {
+        ...receiveLineFromStoreItem(
+          {
+            id: empty?.id || Math.random().toString(36).slice(2, 11),
+            quantity: 1,
+            unitCost: 0,
+          },
+          item,
+        ),
+        unitDrafts: draftsForItem(item, 1),
+      };
+      if (empty) return prev.map((line) => (line.id === empty.id ? nextLine : line));
+      return [...prev, nextLine];
+    });
+    toast({ title: 'รับเข้าจากบาร์โค้ด', description: `${item.itemCode} · ${item.itemName}` });
+  };
+
   const handleRemoveLine = (id: string) => {
     setReceiveLines(receiveLines.filter(l => l.id !== id));
   };
 
   const updateLine = (id: string, field: keyof ReceiveLine, value: any) => {
-    setReceiveLines(receiveLines.map(l => l.id === id ? { ...l, [field]: value } : l));
+    setReceiveLines(receiveLines.map((l) => {
+      if (l.id !== id) return l;
+      const next = { ...l, [field]: value };
+      if (field === 'quantity') {
+        const item = allStoreItems?.find((row) => row.id === l.itemId);
+        if (item) next.unitDrafts = draftsForItem(item, Number(value) || 0, l.unitDrafts);
+      }
+      return next;
+    }));
   };
 
   const summaryTotals = useMemo(() => {
@@ -329,6 +436,25 @@ export default function StoreReceivePage() {
         description: 'กรุณาเลือกสินค้าคลังและรุ่นย่อย (ถ้ามี) ให้ครบทุกบรรทัดก่อนยืนยันรับของ',
       });
       return;
+    }
+    for (const line of receiveLines) {
+      const item = allStoreItems?.find((row) => row.id === line.itemId);
+      if (!storeItemRequiresCertificate(item)) continue;
+      const reserved = [
+        ...(storeUnits ?? []).map((unit) => unit.serialNo || ''),
+        ...receiveLines
+          .filter((row) => row.id !== line.id)
+          .flatMap((row) => collectDraftSerials(row.unitDrafts)),
+      ];
+      const unitError = validateStoreItemUnitDrafts(line.unitDrafts ?? [], line.quantity, reserved);
+      if (unitError) {
+        toast({
+          variant: 'destructive',
+          title: 'ใบเซอร์ยังไม่ครบ',
+          description: `${line.itemName}: ${unitError}`,
+        });
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -396,6 +522,18 @@ export default function StoreReceivePage() {
       }
 
       await batch.commit();
+
+      for (const line of receiveLines) {
+        const item = allStoreItems?.find((row) => row.id === line.itemId);
+        if (!storeItemRequiresCertificate(item) || !line.unitDrafts?.length) continue;
+        await persistStoreItemUnitDrafts({
+          firestore,
+          firebaseApp,
+          itemId: line.itemId,
+          drafts: line.unitDrafts,
+          existingUnits: [],
+        });
+      }
 
       toast({ title: "รับของเข้าคลังสำเร็จ", description: `บันทึกรายการเลขที่ ${finalNo} เรียบร้อยแล้ว` });
       router.push(`/store/receipts/${receiptRef.id}`);
@@ -498,6 +636,21 @@ export default function StoreReceivePage() {
               </CardContent>
             </Card>
 
+            <Card className="shadow-md">
+              <CardHeader className="bg-muted/20 border-b">
+                <CardTitle className="text-lg">สแกนบาร์โค้ดรับเข้า</CardTitle>
+                <CardDescription>ยิงบาร์โค้ดรหัสสินค้าเพื่อเพิ่มรายการ หรือเพิ่มจำนวนรับเข้า</CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <StoreBarcodeScanInput
+                  id="receive-barcode-scan"
+                  label="สแกนรหัสสินค้า"
+                  placeholder="ยิงบาร์โค้ดรหัสสินค้า เช่น PPE-0031"
+                  onScan={handleReceiveScan}
+                />
+              </CardContent>
+            </Card>
+
             <Card className="shadow-md overflow-hidden">
               <CardHeader className="bg-muted/20 border-b flex flex-row items-center justify-between gap-4">
                 <div>
@@ -528,7 +681,8 @@ export default function StoreReceivePage() {
                   </TableHeader>
                   <TableBody>
                     {receiveLines.map((line) => (
-                      <TableRow key={line.id} className="hover:bg-muted/10">
+                      <Fragment key={line.id}>
+                      <TableRow className="hover:bg-muted/10">
                         <TableCell className="pl-6">
                           {line.needsStockMapping && !line.itemId ? (
                             <div className="flex flex-col gap-2 max-w-md">
@@ -625,6 +779,27 @@ export default function StoreReceivePage() {
                           </div>
                         </TableCell>
                       </TableRow>
+                      {line.itemId && storeItemRequiresCertificate(allStoreItems?.find((item) => item.id === line.itemId)) ? (
+                        <TableRow>
+                          <TableCell colSpan={7} className="bg-muted/20 px-6 py-3">
+                            <StoreItemUnitEditor
+                              drafts={line.unitDrafts ?? []}
+                              expectedCount={line.quantity}
+                              warningDaysDefault={
+                                allStoreItems?.find((item) => item.id === line.itemId)?.certificateWarningDays ??
+                                DEFAULT_CERTIFICATE_WARNING_DAYS
+                              }
+                              itemCode={line.itemCode}
+                              itemName={line.itemName}
+                              reservedSerials={reservedSerialsForLine(line.id)}
+                              onChange={(drafts) =>
+                                setReceiveLines((prev) => prev.map((row) => (row.id === line.id ? { ...row, unitDrafts: drafts } : row)))
+                              }
+                            />
+                          </TableCell>
+                        </TableRow>
+                      ) : null}
+                      </Fragment>
                     ))}
                     {receiveLines.length === 0 && (
                       <TableRow>

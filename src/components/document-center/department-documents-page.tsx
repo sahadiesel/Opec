@@ -20,7 +20,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { FileText, Loader2, Trash2, Upload } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { FileText, Loader2, Plus, Search, Trash2, Upload } from 'lucide-react';
 import {
   DOCUMENT_CENTER_COLLECTION,
   documentCenterDepartmentInfo,
@@ -58,6 +66,8 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
   const [title, setTitle] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
   const [pendingDelete, setPendingDelete] = useState<DepartmentDocument | null>(null);
   const [deleting, setDeleting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -79,9 +89,27 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
     });
   }, [rows]);
 
+  const filteredDocuments = useMemo(() => {
+    const needle = searchTerm.trim().toLocaleLowerCase('th');
+    if (!needle) return documents;
+    return documents.filter((row) => (row.title || '').toLocaleLowerCase('th').includes(needle));
+  }, [documents, searchTerm]);
+
   const canRead = canReadDocumentCenter(currentUser);
   const canUpload = canUploadDocumentCenterDepartment(currentUser, department);
   const canDelete = canDeleteDocumentCenterDocument(currentUser);
+
+  const resetForm = () => {
+    setTitle('');
+    setFile(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const setAddDialogOpen = (open: boolean) => {
+    if (saving) return;
+    setAddOpen(open);
+    if (!open) resetForm();
+  };
 
   const save = async () => {
     if (!firestore || !firebaseApp || !currentUser || !canUpload) return;
@@ -122,9 +150,8 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
           createdAt: now,
         }),
       );
-      setTitle('');
-      setFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      resetForm();
+      setAddOpen(false);
       toast({ title: 'อัปโหลดแล้ว', description: name });
     } catch (e: unknown) {
       if (storagePath) {
@@ -193,52 +220,46 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
             {info.title}
           </h1>
           <p className="mt-1 text-muted-foreground">
-            อ่านเอกสารได้ทุกแผนก อัปโหลดได้เฉพาะแผนกของสิทธิ์ตนเอง และลบได้เฉพาะผู้ดูแลระบบ
+            อ่านเอกสารได้ทุกแผนก ผู้ดูแลระบบอัปโหลดได้ทุกแผนก พนักงานอื่นอัปโหลดได้เฉพาะแผนกของสิทธิ์ตนเอง และลบได้เฉพาะผู้ดูแลระบบ
           </p>
         </div>
 
-        {canUpload ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>อัปโหลดเอกสาร</CardTitle>
-              <CardDescription>{info.uploadHint} · ไฟล์ PDF เท่านั้น</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-1">
-                <Label htmlFor="document-title">ชื่อเอกสาร</Label>
-                <Input
-                  id="document-title"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="เช่น ขั้นตอนการส่งตัวขึ้นแท่น"
-                  maxLength={200}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="document-file">ไฟล์ PDF</Label>
-                <Input
-                  ref={fileInputRef}
-                  id="document-file"
-                  type="file"
-                  accept={DOCUMENT_CENTER_PDF_ACCEPT}
-                  onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                />
-                {file ? <p className="text-xs text-muted-foreground">{file.name}</p> : null}
-              </div>
-              <Button type="button" onClick={() => void save()} disabled={saving} className="gap-2">
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                อัปโหลด
-              </Button>
-            </CardContent>
-          </Card>
-        ) : (
+        {!canUpload ? (
           <p className="text-sm text-muted-foreground">{info.uploadHint} แผนกอื่นอ่านได้อย่างเดียว</p>
-        )}
+        ) : null}
+
+        <div className="flex flex-col gap-4 rounded-lg border bg-card p-4 shadow-sm md:flex-row md:items-center md:justify-between">
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="ค้นหาตามชื่อเอกสาร..."
+              className="h-11 pl-9"
+              aria-label="ค้นหาตามชื่อเอกสาร"
+            />
+          </div>
+          {canUpload ? (
+            <Button
+              type="button"
+              className="h-11 gap-2 px-6 font-bold shadow-md"
+              onClick={() => setAddOpen(true)}
+            >
+              <Plus className="h-5 w-5" />
+              เพิ่มเอกสาร
+            </Button>
+          ) : null}
+        </div>
 
         <Card>
           <CardHeader>
             <CardTitle>รายการเอกสาร</CardTitle>
-            <CardDescription>เรียงจากรายการที่อัปโหลดล่าสุด</CardDescription>
+            <CardDescription>
+              {searchTerm.trim()
+                ? `พบ ${filteredDocuments.length} รายการจากชื่อที่ค้นหา`
+                : 'เรียงจากรายการที่อัปโหลดล่าสุด'}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {rowsLoading ? (
@@ -247,6 +268,8 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
               </div>
             ) : documents.length === 0 ? (
               <p className="py-6 text-sm text-muted-foreground">ยังไม่มีเอกสารในแผนกนี้</p>
+            ) : filteredDocuments.length === 0 ? (
+              <p className="py-6 text-sm text-muted-foreground">ไม่พบเอกสารที่ตรงกับชื่อที่ค้นหา</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -259,7 +282,7 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
                     </tr>
                   </thead>
                   <tbody>
-                    {documents.map((row) => (
+                    {filteredDocuments.map((row) => (
                       <tr key={row.id} className="border-b last:border-0">
                         <td className="py-3 pr-3">
                           <div className="font-medium">{row.title}</div>
@@ -297,6 +320,49 @@ export function DepartmentDocumentsPage({ department }: { department: DocumentCe
           </CardContent>
         </Card>
       </div>
+
+      <Dialog open={addOpen} onOpenChange={setAddDialogOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>เพิ่มเอกสาร</DialogTitle>
+            <DialogDescription>{info.uploadHint} · ไฟล์ PDF เท่านั้น</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1">
+              <Label htmlFor="document-title">ชื่อเอกสาร</Label>
+              <Input
+                id="document-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="เช่น ขั้นตอนการส่งตัวขึ้นแท่น"
+                maxLength={200}
+                disabled={saving}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="document-file">ไฟล์ PDF</Label>
+              <Input
+                ref={fileInputRef}
+                id="document-file"
+                type="file"
+                accept={DOCUMENT_CENTER_PDF_ACCEPT}
+                disabled={saving}
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+              {file ? <p className="text-xs text-muted-foreground">{file.name}</p> : null}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setAddDialogOpen(false)}>
+              ยกเลิก
+            </Button>
+            <Button type="button" onClick={() => void save()} disabled={saving} className="gap-2">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+              อัปโหลด
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <AlertDialogContent>

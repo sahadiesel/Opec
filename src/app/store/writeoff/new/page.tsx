@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { AppShell } from '@/components/layout/app-shell';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -20,7 +20,11 @@ import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebas
 import { useAppUser } from '@/hooks/use-app-user';
 import { canAccessDomain } from '@/lib/permission-core';
 import { collection, doc, writeBatch, increment } from 'firebase/firestore';
-import { StoreItem } from '@/lib/types';
+import { StoreItem, StoreItemUnit, storeItemRequiresCertificate } from '@/lib/types';
+import { StoreItemSerialPicker } from '@/components/store/store-item-serial-picker';
+import { StoreBarcodeScanInput } from '@/components/store/store-barcode-scan-input';
+import { warehouseUnitsForItem } from '@/lib/store/store-item-units';
+import { findStoreItemByCode, findStoreItemUnitBySerial } from '@/lib/store/store-item-unit-serial';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
@@ -54,6 +58,7 @@ interface WriteOffLine {
   quantity: number;
   unit: string;
   stockBefore: number;
+  serialIds?: string[];
 }
 
 export default function StoreWriteOffNewPage() {
@@ -80,6 +85,11 @@ export default function StoreWriteOffNewPage() {
     return collection(firestore, 'store_items');
   }, [firestore, userLoading, isUserLoading, firebaseUser, canAccess]);
   const { data: allStoreItems } = useCollection<StoreItem>(itemsQuery);
+  const unitsQuery = useMemoFirebase(() => {
+    if (!firestore || userLoading || isUserLoading || !firebaseUser || !canAccess) return null;
+    return collection(firestore, 'store_item_units');
+  }, [firestore, userLoading, isUserLoading, firebaseUser, canAccess]);
+  const { data: storeUnits } = useCollection<StoreItemUnit>(unitsQuery as never);
 
   const handleAddItem = (itemId: string) => {
     const item = allStoreItems?.find((i) => i.id === itemId);
@@ -102,12 +112,99 @@ export default function StoreWriteOffNewPage() {
         quantity: 1,
         unit: item.unit,
         stockBefore: item.currentStock,
+        serialIds: [],
       },
     ]);
   };
 
   const handleRemoveLine = (id: string) => {
     setLines(lines.filter((l) => l.id !== id));
+  };
+
+  const handleWriteOffScan = (code: string) => {
+    const unit = findStoreItemUnitBySerial(storeUnits ?? [], code);
+    if (unit) {
+      if (unit.status !== 'IN_STOCK' && unit.status !== 'TESTING') {
+        toast({
+          variant: 'destructive',
+          title: 'ตัดชิ้นนี้ไม่ได้',
+          description: unit.status === 'ISSUED' ? 'ชิ้นนี้ถูกเบิกออกแล้ว' : 'ชิ้นนี้ถูกตัดออกจากคลังแล้ว',
+        });
+        return;
+      }
+      const item = allStoreItems?.find((row) => row.id === unit.itemId);
+      if (!item) {
+        toast({ variant: 'destructive', title: 'ไม่พบสินค้าของรหัสนี้', description: unit.serialNo });
+        return;
+      }
+      if (lines.some((line) => (line.serialIds ?? []).includes(unit.id))) {
+        toast({ title: 'รหัสนี้เลือกไว้แล้ว', description: unit.serialNo });
+        return;
+      }
+      setLines((prev) => {
+        const existing = prev.find((line) => line.itemId === item.id);
+        if (existing) {
+          if ((existing.serialIds ?? []).includes(unit.id)) return prev;
+          const serialIds = [...(existing.serialIds ?? []), unit.id];
+          const quantity = Math.min(existing.stockBefore, Math.max(existing.quantity, serialIds.length));
+          return prev.map((line) => (line.id === existing.id ? { ...line, serialIds, quantity } : line));
+        }
+        if (item.currentStock <= 0) return prev;
+        return [
+          ...prev,
+          {
+            id: Math.random().toString(36).slice(2, 11),
+            itemId: item.id,
+            itemName: item.itemName,
+            itemCode: item.itemCode,
+            variantSpecification: item.variantSpecification,
+            quantity: 1,
+            unit: item.unit,
+            stockBefore: item.currentStock,
+            serialIds: [unit.id],
+          },
+        ];
+      });
+      toast({ title: 'สแกนตัดสต็อก', description: `${item.itemCode} · ${unit.serialNo}` });
+      return;
+    }
+
+    const item = findStoreItemByCode(allStoreItems ?? [], code);
+    if (!item) {
+      toast({ variant: 'destructive', title: 'ไม่พบรหัสนี้', description: 'สแกนรหัสสินค้า หรือรหัสรายชิ้นที่ติดอุปกรณ์' });
+      return;
+    }
+    if (item.catalogGroupRole === 'header') {
+      toast({ variant: 'destructive', title: 'ต้องสแกนรุ่นย่อย', description: `${item.itemCode} เป็นรายการหลัก` });
+      return;
+    }
+    setLines((prev) => {
+      const existing = prev.find((line) => line.itemId === item.id);
+      if (existing) {
+        const quantity = Math.min(existing.stockBefore, existing.quantity + 1);
+        return prev.map((line) => (line.id === existing.id ? { ...line, quantity } : line));
+      }
+      if (item.currentStock <= 0) return prev;
+      return [
+        ...prev,
+        {
+          id: Math.random().toString(36).slice(2, 11),
+          itemId: item.id,
+          itemName: item.itemName,
+          itemCode: item.itemCode,
+          variantSpecification: item.variantSpecification,
+          quantity: 1,
+          unit: item.unit,
+          stockBefore: item.currentStock,
+          serialIds: [],
+        },
+      ];
+    });
+    if (item.currentStock <= 0) {
+      toast({ variant: 'destructive', title: 'สต็อกเป็นศูนย์', description: item.itemCode });
+      return;
+    }
+    toast({ title: 'เพิ่มรายการจากบาร์โค้ด', description: `${item.itemCode} · ${item.itemName}` });
   };
 
   const updateLineQuantity = (id: string, qty: number) => {
@@ -126,6 +223,18 @@ export default function StoreWriteOffNewPage() {
     if (!firestore || !currentUser || lines.length === 0 || !reason) {
       toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'กรุณาระบุรายการและเหตุผลการตัดจ่าย' });
       return;
+    }
+    for (const line of lines) {
+      const master = allStoreItems?.find((item) => item.id === line.itemId);
+      if (!storeItemRequiresCertificate(master)) continue;
+      if ((line.serialIds ?? []).length !== line.quantity) {
+        toast({
+          variant: 'destructive',
+          title: 'ระบุรหัสอุปกรณ์',
+          description: `${line.itemName} ต้องเลือกรหัสที่ตัดออกให้ครบ ${line.quantity} ชิ้น`,
+        });
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -167,6 +276,13 @@ export default function StoreWriteOffNewPage() {
           currentStock: increment(-line.quantity),
           updatedAt: Date.now(),
         });
+        for (const unitId of line.serialIds ?? []) {
+          batch.update(doc(firestore, 'store_item_units', unitId), {
+            status: 'WRITTEN_OFF',
+            testingInProgress: false,
+            updatedAt: Date.now(),
+          });
+        }
 
         const txRef = doc(collection(firestore, 'store_transactions'));
         batch.set(txRef, {
@@ -280,6 +396,21 @@ export default function StoreWriteOffNewPage() {
               </CardContent>
             </Card>
 
+            <Card className="shadow-md">
+              <CardHeader className="bg-muted/20 border-b">
+                <CardTitle className="text-lg">สแกนบาร์โค้ดตัดสต็อก</CardTitle>
+                <CardDescription>ยิงบาร์โค้ดรหัสรายชิ้นเพื่อเลือกชิ้นที่ตัดออก หรือยิงรหัสสินค้าเพื่อเพิ่มรายการ</CardDescription>
+              </CardHeader>
+              <CardContent className="pt-4">
+                <StoreBarcodeScanInput
+                  id="writeoff-barcode-scan"
+                  label="สแกนรหัสอุปกรณ์หรือรหัสสินค้า"
+                  placeholder="ยิงบาร์โค้ดที่ติดอุปกรณ์"
+                  onScan={handleWriteOffScan}
+                />
+              </CardContent>
+            </Card>
+
             <Card className="shadow-md overflow-hidden">
               <CardHeader className="bg-muted/20 border-b flex flex-row items-center justify-between">
                 <div>
@@ -317,7 +448,8 @@ export default function StoreWriteOffNewPage() {
                   </TableHeader>
                   <TableBody>
                     {lines.map((line) => (
-                      <TableRow key={line.id} className="hover:bg-destructive/5 transition-colors">
+                      <Fragment key={line.id}>
+                      <TableRow className="hover:bg-destructive/5 transition-colors">
                         <TableCell className="pl-6">
                           <div className="flex flex-col">
                             <span className="font-bold text-sm text-primary">{line.itemName}</span>
@@ -351,6 +483,22 @@ export default function StoreWriteOffNewPage() {
                           </Button>
                         </TableCell>
                       </TableRow>
+                      {storeItemRequiresCertificate(allStoreItems?.find((item) => item.id === line.itemId)) ? (
+                        <TableRow>
+                          <TableCell colSpan={5} className="bg-muted/20 px-6 py-3">
+                            <StoreItemSerialPicker
+                              units={warehouseUnitsForItem(storeUnits ?? [], line.itemId)}
+                              selectedIds={line.serialIds ?? []}
+                              quantity={line.quantity}
+                              mode="writeoff"
+                              onChange={(ids) =>
+                                setLines((prev) => prev.map((row) => (row.id === line.id ? { ...row, serialIds: ids } : row)))
+                              }
+                            />
+                          </TableCell>
+                        </TableRow>
+                      ) : null}
+                      </Fragment>
                     ))}
                     {lines.length === 0 && (
                       <TableRow>

@@ -23,7 +23,13 @@ import {
   Phone,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import { User, BusinessRoleKey, ApprovalStatus } from '@/lib/types';
+import { User, BusinessRoleKey, ApprovalStatus, type OfficeStaff, type Worker, type ExecutivePayrollStaff } from '@/lib/types';
+import {
+  USER_EMPLOYMENT_KIND_OPTIONS,
+  resolveUserEmploymentKind,
+  userEmploymentKindLabel,
+  type UserEmploymentKind,
+} from '@/lib/users/user-employment-kind';
 import { Badge } from '@/components/ui/badge';
 import { 
   Dialog, 
@@ -100,6 +106,8 @@ export default function UsersPage() {
   const [notes, setNotes] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
+  const [roleFilter, setRoleFilter] = useState<string>('all');
+  const [employmentFilter, setEmploymentFilter] = useState<UserEmploymentKind | 'all'>('all');
   const [listTab, setListTab] = useState<'all' | 'pending'>('pending');
 
   /** แก้ไขชื่อ / อีเมล / เบอร์ (ไม่รวมสิทธิ์) */
@@ -137,6 +145,36 @@ export default function UsersPage() {
 
   const { data: users, isLoading: isCollectionLoading } = useCollection<User>(usersQuery as any);
 
+  const officeStaffQuery = useMemoFirebase(() => {
+    if (!firestore || !currentUser || !canViewUsers) return null;
+    return collection(firestore, 'office_staff');
+  }, [firestore, currentUser, canViewUsers]);
+  const workersQuery = useMemoFirebase(() => {
+    if (!firestore || !currentUser || !canViewUsers) return null;
+    return collection(firestore, 'workers');
+  }, [firestore, currentUser, canViewUsers]);
+  const executivesQuery = useMemoFirebase(() => {
+    if (!firestore || !currentUser || !canViewUsers) return null;
+    return collection(firestore, 'executive_payroll_staff');
+  }, [firestore, currentUser, canViewUsers]);
+  const { data: officeStaff, isLoading: officeStaffLoading } = useCollection<OfficeStaff>(officeStaffQuery as never);
+  const { data: workers, isLoading: workersLoading } = useCollection<Worker>(workersQuery as never);
+  const { data: executives, isLoading: executivesLoading } = useCollection<ExecutivePayrollStaff>(executivesQuery as never);
+  const registriesLoading = officeStaffLoading || workersLoading || executivesLoading;
+
+  const employmentKindByUserId = useMemo(() => {
+    const map = new Map<string, UserEmploymentKind>();
+    const registries = {
+      officeStaff: officeStaff ?? [],
+      workers: workers ?? [],
+      executives: executives ?? [],
+    };
+    for (const user of users ?? []) {
+      map.set(user.id, resolveUserEmploymentKind(user, registries));
+    }
+    return map;
+  }, [users, officeStaff, workers, executives]);
+
   const pendingCount = useMemo(
     () => (users || []).filter((u) => (u.approvalStatus || 'PENDING') === 'PENDING').length,
     [users]
@@ -156,12 +194,18 @@ export default function UsersPage() {
     return base.filter((u) => {
       const name = u.displayName || '';
       const email = u.email || '';
-      return (
-        name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        email.toLowerCase().includes(searchTerm.toLowerCase())
-      );
+      const phone = u.phone || '';
+      const q = searchTerm.toLowerCase();
+      const matchesSearch =
+        name.toLowerCase().includes(q) ||
+        email.toLowerCase().includes(q) ||
+        phone.toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+      if (roleFilter !== 'all' && deriveBusinessRoleKey(u) !== roleFilter) return false;
+      if (employmentFilter === 'all') return true;
+      return employmentKindByUserId.get(u.id) === employmentFilter;
     });
-  }, [users, searchTerm, listTab]);
+  }, [users, searchTerm, listTab, roleFilter, employmentFilter, employmentKindByUserId]);
 
   /**
    * Detection of unsaved changes (Dirty state)
@@ -470,32 +514,69 @@ export default function UsersPage() {
           </Alert>
         )}
 
-        <div className="flex items-center gap-3 bg-card p-4 rounded-lg border shadow-sm">
+        <div className="flex flex-col gap-3 bg-card p-4 rounded-lg border shadow-sm md:flex-row md:items-center">
           <div className="relative w-full max-w-sm">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input 
-              placeholder="ค้นหาตามชื่อ หรือ อีเมล..." 
+              placeholder="ค้นหาตามชื่อ อีเมล หรือเบอร์โทร..." 
               className="pl-9 h-11" 
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
             />
           </div>
-          <Button variant="outline" className="h-11 gap-2"><Filter className="h-4 w-4" /> ตัวกรอง</Button>
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-muted-foreground" />
+            <Select value={roleFilter} onValueChange={setRoleFilter}>
+              <SelectTrigger className="h-11 w-[240px]">
+                <SelectValue placeholder="กรองตามบทบาท" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">ทุกบทบาท</SelectItem>
+                {roleKeysForSelect.map((roleKey) => {
+                  const role = getRoleCatalogEntry(roleKey);
+                  if (!role) return null;
+                  return (
+                    <SelectItem key={role.key} value={role.key}>
+                      {role.displayNameTh} ({role.displayNameEn})
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          </div>
+          <Select
+            value={employmentFilter}
+            onValueChange={(value) => setEmploymentFilter(value as UserEmploymentKind | 'all')}
+          >
+            <SelectTrigger className="h-11 w-[220px]">
+              <SelectValue placeholder="กรองตามสถานะพนักงาน" />
+            </SelectTrigger>
+            <SelectContent>
+              {USER_EMPLOYMENT_KIND_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
 
         <Card className="shadow-lg border-none overflow-hidden">
           <CardContent className="p-0">
-            {isCollectionLoading ? (
+            {isCollectionLoading || registriesLoading ? (
               <div className="py-20 text-center text-muted-foreground italic animate-pulse">กำลังโหลดข้อมูลผู้ใช้งาน...</div>
             ) : (
               <Table>
                 <TableHeader className="bg-muted/50">
                   <TableRow>
-                    <TableHead className="pl-6 py-4">ผู้ใช้งาน (User)</TableHead>
-                    <TableHead>สถานะบัญชี</TableHead>
-                    <TableHead>บทบาทหน้าที่ (Role)</TableHead>
-                    <TableHead>กลุ่มสิทธิ์</TableHead>
-                    <TableHead className="text-right pr-6">จัดการ</TableHead>
+                    <TableHead className="h-8 pl-6 py-2">ผู้ใช้งาน (User)</TableHead>
+                    <TableHead className="h-8 py-2 w-14">รูป</TableHead>
+                    <TableHead className="h-8 py-2">สถานะพนักงาน</TableHead>
+                    <TableHead className="h-8 py-2">เบอร์โทร</TableHead>
+                    <TableHead className="h-8 py-2">สถานะบัญชี</TableHead>
+                    <TableHead className="h-8 py-2">บทบาทหน้าที่ (Role)</TableHead>
+                    <TableHead className="h-8 py-2">กลุ่มสิทธิ์</TableHead>
+                    <TableHead className="h-8 py-2 text-right pr-6">จัดการ</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -504,33 +585,36 @@ export default function UsersPage() {
                     const roleMeta = getRoleCatalogEntry(rk);
                     return (
                       <TableRow key={u.id} className="hover:bg-muted/30 group transition-all">
-                        <TableCell className="py-4 pl-6">
+                        <TableCell className="py-2 pl-6">
                           <div className="flex min-w-0 flex-col">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className="truncate font-bold text-base text-primary">{fixExecutiveSpelling(u.displayName)}</span>
-                              <Avatar className="h-7 w-7 shrink-0 border border-border">
-                                {u.profilePhotoUrl ? (
-                                  <AvatarImage src={u.profilePhotoUrl} alt="" className="object-cover" />
-                                ) : null}
-                                <AvatarFallback className="bg-primary/10 text-[11px] font-bold text-primary">
-                                  {(u.displayName || '?').trim().charAt(0) || '?'}
-                                </AvatarFallback>
-                              </Avatar>
-                            </div>
+                            <span className="truncate font-bold text-sm text-primary">{fixExecutiveSpelling(u.displayName)}</span>
                             <span className="text-[10px] text-muted-foreground flex items-center gap-1 font-medium">
                               <Mail className="h-2.5 w-2.5" /> {u.email}
                             </span>
-                            {u.phone && (
-                              <span className="text-[10px] text-muted-foreground">{u.phone}</span>
-                            )}
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="py-2">
+                          <Avatar className="h-6 w-6 shrink-0 border border-border">
+                            {u.profilePhotoUrl ? (
+                              <AvatarImage src={u.profilePhotoUrl} alt="" className="object-cover" />
+                            ) : null}
+                            <AvatarFallback className="bg-primary/10 text-[10px] font-bold text-primary">
+                              {(u.displayName || '?').trim().charAt(0) || '?'}
+                            </AvatarFallback>
+                          </Avatar>
+                        </TableCell>
+                        <TableCell className="py-2 whitespace-nowrap text-xs">
+                          {userEmploymentKindLabel(employmentKindByUserId.get(u.id) || 'other')}
+                        </TableCell>
+                        <TableCell className="py-2 whitespace-nowrap font-mono text-xs">
+                          {u.phone?.trim() || '—'}
+                        </TableCell>
+                        <TableCell className="py-2">
                           <Badge className={u.approvalStatus === 'ACTIVE' ? 'bg-green-600' : u.approvalStatus === 'PENDING' ? 'bg-amber-500' : 'bg-destructive'}>
                             {u.approvalStatus || 'PENDING'}
                           </Badge>
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="py-2">
                           {u.approvalStatus === 'PENDING' && !u.assignedRoleKey ? (
                             <Badge variant="secondary" className="text-[9px] font-bold bg-amber-50 text-amber-900 border-amber-200">
                               รอแอดมินกำหนดบทบาท
@@ -541,8 +625,8 @@ export default function UsersPage() {
                             </Badge>
                           )}
                         </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col gap-1 items-start">
+                        <TableCell className="py-2">
+                          <div className="flex flex-row flex-nowrap items-center gap-1">
                             <Badge variant="outline" className="text-[9px] font-mono">
                               {u.accessGroup || roleMeta?.accessGroup || '—'}
                             </Badge>
@@ -551,13 +635,13 @@ export default function UsersPage() {
                             </Badge>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right pr-6">
+                        <TableCell className="py-2 text-right pr-6">
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className={`h-8 w-8 rounded-full ${(u.approvalStatus || 'PENDING') === 'PENDING' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+                                className={`h-7 w-7 rounded-full ${(u.approvalStatus || 'PENDING') === 'PENDING' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
                               >
                                 <MoreHorizontal className="h-4 w-4" />
                               </Button>
