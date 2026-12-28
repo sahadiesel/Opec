@@ -26,7 +26,10 @@ import {
   User,
   CashbookEntry,
   PettyCashEntry,
+  OfficeStaff,
 } from '@/lib/types';
+import { filterActiveOfficeStaffForSelection } from '@/lib/hr/office-staff-active';
+import { syncPettyCashHolderUserFlags } from '@/lib/petty-cash/sync-holder-flags';
 import { useToast } from '@/hooks/use-toast';
 import { canCreate } from '@/lib/permissions';
 import { syncBankCurrentBalanceIfDrift } from '@/lib/services/bank-balance-reconcile';
@@ -97,8 +100,88 @@ function BankAccountDetailContent({ id }: { id: string }) {
     openingBalance: 0,
     currentBalance: 0,
     status: 'ACTIVE',
-    notes: ''
+    notes: '',
+    holderUserId: '',
+    holderName: '',
+    holderStaffId: '',
   });
+
+  const staffQuery = useMemoFirebase(() => {
+    if (!firestore) return null;
+    return collection(firestore, 'office_staff');
+  }, [firestore]);
+  const usersQuery = useMemoFirebase(() => {
+    if (!firestore) return null;
+    return collection(firestore, 'users');
+  }, [firestore]);
+  const { data: officeStaffRows } = useCollection<OfficeStaff>(staffQuery);
+  const { data: userRows } = useCollection<User>(usersQuery);
+
+  const holderOptions = useMemo(() => {
+    const options: Array<{
+      key: string;
+      userId: string;
+      staffId: string;
+      name: string;
+      label: string;
+      disabled?: boolean;
+    }> = [];
+    const seenUserIds = new Set<string>();
+    const staffSorted = filterActiveOfficeStaffForSelection(officeStaffRows ?? []).sort((a, b) =>
+      String(a.fullName || '').localeCompare(String(b.fullName || ''), 'th', { sensitivity: 'base' }),
+    );
+    for (const staff of staffSorted) {
+      const userId = String(staff.linkedUserId || '').trim();
+      const name = String(staff.fullName || staff.linkedUserDisplayName || '').trim() || staff.staffCode;
+      if (!userId) {
+        options.push({
+          key: `staff-${staff.id}`,
+          userId: '',
+          staffId: staff.id,
+          name,
+          label: `${name} — ยังไม่มีบัญชีเข้าสู่ระบบ`,
+          disabled: true,
+        });
+        continue;
+      }
+      seenUserIds.add(userId);
+      options.push({
+        key: `staff-${staff.id}`,
+        userId,
+        staffId: staff.id,
+        name,
+        label: `${name}${staff.positionTitle ? ` · ${staff.positionTitle}` : ''}`,
+      });
+    }
+    const extraUsers = (userRows ?? [])
+      .filter((u) => {
+        if (!u?.id || seenUserIds.has(u.id)) return false;
+        if (u.userType === 'customer_portal' || u.user_type === 'customer_portal') return false;
+        if (u.isActive === false) return false;
+        return true;
+      })
+      .sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || ''), 'th', { sensitivity: 'base' }));
+    for (const u of extraUsers) {
+      options.push({
+        key: `user-${u.id}`,
+        userId: u.id,
+        staffId: '',
+        name: String(u.displayName || u.email || u.id),
+        label: `${u.displayName || u.email || u.id}${u.email ? ` · ${u.email}` : ''}`,
+      });
+    }
+    const currentHolderId = String(formData.holderUserId || '').trim();
+    if (currentHolderId && !options.some((o) => o.userId === currentHolderId)) {
+      options.unshift({
+        key: `current-${currentHolderId}`,
+        userId: currentHolderId,
+        staffId: String(formData.holderStaffId || ''),
+        name: String(formData.holderName || currentHolderId),
+        label: `${formData.holderName || currentHolderId} (ผู้ถือปัจจุบัน)`,
+      });
+    }
+    return options;
+  }, [officeStaffRows, userRows, formData.holderUserId, formData.holderStaffId, formData.holderName]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -364,6 +447,14 @@ function BankAccountDetailContent({ id }: { id: string }) {
       toast({ variant: "destructive", title: "ข้อมูลไม่ครบ", description: isPetty ? "กรุณาระบุชื่อกอง Petty" : "กรุณาระบุชื่อบัญชี" });
       return;
     }
+    if (isPetty && isNew && !String(formData.holderUserId || '').trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'ข้อมูลไม่ครบ',
+        description: 'กรุณาเลือกผู้ถือบัญชีจากรายชื่อพนักงานที่มีบัญชีเข้าสู่ระบบ',
+      });
+      return;
+    }
     if (!isPetty && !formData.accountNumber?.trim()) {
       toast({ variant: "destructive", title: "ข้อมูลไม่ครบ", description: "กรุณาระบุเลขที่บัญชี" });
       return;
@@ -386,6 +477,7 @@ function BankAccountDetailContent({ id }: { id: string }) {
         const { code: finalCode } = await generateNextDocumentCode(firestore, seqKey, { actor: currentUser.displayName });
 
         const newRef = doc(collection(firestore, 'bank_accounts'));
+        const holderUserId = isPetty ? String(formData.holderUserId || '').trim() : '';
         await setDoc(newRef, {
           ...formData,
           accountCode: finalCode,
@@ -393,22 +485,64 @@ function BankAccountDetailContent({ id }: { id: string }) {
           openingBalance,
           currentBalance,
           ...(odLimit != null ? { odLimit } : {}),
+          ...(isPetty
+            ? {
+                holderUserId,
+                holderName: String(formData.holderName || '').trim(),
+                holderStaffId: String(formData.holderStaffId || '').trim(),
+              }
+            : {
+                holderUserId: '',
+                holderName: '',
+                holderStaffId: '',
+              }),
           createdAt: now,
           updatedAt: now
         });
+        if (isPetty && holderUserId) {
+          try {
+            await syncPettyCashHolderUserFlags(firestore, {
+              accountId: newRef.id,
+              nextHolderUserId: holderUserId,
+            });
+          } catch {
+            toast({
+              title: 'บันทึกกองแล้ว แต่ยังอัปเดตเมนูผู้ถือบัญชีไม่สำเร็จ',
+              description: 'ให้ผู้ถือบัญชีรีเฟรชหน้า หรือบันทึกกองนี้อีกครั้ง',
+            });
+          }
+        }
         toast({
           title: isPetty ? "เพิ่มกอง Petty สำเร็จ" : "เพิ่มบัญชีธนาคารสำเร็จ",
           description: `รหัส: ${finalCode}`,
         });
         router.push('/bank-accounts');
       } else {
+        const holderUserId = isPetty ? String(formData.holderUserId || '').trim() : '';
         await updateDoc(accRef!, {
           ...formData,
           openingBalance,
           currentBalance,
           odLimit: odLimit ?? null,
+          holderUserId: isPetty ? holderUserId : '',
+          holderName: isPetty ? String(formData.holderName || '').trim() : '',
+          holderStaffId: isPetty ? String(formData.holderStaffId || '').trim() : '',
           updatedAt: now
         });
+        if (isPetty) {
+          try {
+            await syncPettyCashHolderUserFlags(firestore, {
+              accountId: id,
+              previousHolderUserId: accData?.holderUserId,
+              nextHolderUserId: holderUserId,
+            });
+          } catch {
+            toast({
+              title: 'บันทึกกองแล้ว แต่ยังอัปเดตเมนูผู้ถือบัญชีไม่สำเร็จ',
+              description: 'ให้ผู้ถือบัญชีรีเฟรชหน้า หรือบันทึกกองนี้อีกครั้ง',
+            });
+          }
+        }
         toast({ title: "อัปเดตข้อมูลสำเร็จ" });
         router.back();
       }
@@ -495,10 +629,46 @@ function BankAccountDetailContent({ id }: { id: string }) {
                 </div>
                 <div className="space-y-2">
                   <Label>
-                    {isPettyAccount ? 'ชื่อกอง / ผู้รับเงินสด (แสดงในระบบ) *' : 'ชื่อบัญชี (Account Name) *'}
+                    {isPettyAccount ? 'ชื่อกองเงินสดย่อย *' : 'ชื่อบัญชี (Account Name) *'}
                   </Label>
-                  <Input value={formData.accountName} onChange={e => setFormData({...formData, accountName: e.target.value})} />
+                  <Input
+                    value={formData.accountName}
+                    onChange={e => setFormData({...formData, accountName: e.target.value})}
+                    placeholder={isPettyAccount ? 'เช่น กองหน้างาน คุณสมชาย' : undefined}
+                  />
                 </div>
+                {isPettyAccount && (
+                  <div className="space-y-2 md:col-span-2">
+                    <Label>ผู้ถือบัญชี *</Label>
+                    <Select
+                      value={formData.holderUserId || ''}
+                      onValueChange={(userId) => {
+                        const opt = holderOptions.find((o) => o.userId === userId);
+                        setFormData({
+                          ...formData,
+                          holderUserId: userId,
+                          holderStaffId: opt?.staffId || '',
+                          holderName: opt?.name || '',
+                        });
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="เลือกพนักงานผู้ถือบัญชี" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {holderOptions.map((opt) => (
+                          <SelectItem key={opt.key} value={opt.userId || opt.key} disabled={opt.disabled || !opt.userId}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[11px] text-muted-foreground">
+                      ผู้ที่ถูกเลือกจะเห็นเมนู Petty Cash บนหน้าเว็บของตนเอง และลงรายการรับ-จ่ายได้ตามปกติ
+                      ฝ่ายบัญชียังเห็นความเคลื่อนไหวทุกกองตามเดิม
+                    </p>
+                  </div>
+                )}
                 <div className="space-y-2">
                   <Label>{isPettyAccount ? 'อ้างอิง/หมายเหตุ (ไม่บังคับ)' : 'เลขที่บัญชี *'}</Label>
                   <Input

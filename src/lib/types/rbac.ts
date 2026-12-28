@@ -121,6 +121,10 @@ export interface User {
   deactivatedAt?: number | null;
   deactivatedReason?: string | null;
 
+  /** ผู้ถือกอง Petty Cash — ใช้เปิดเมนู PCASH บนหน้าเว็บของตนเอง */
+  pettyCashHolder?: boolean;
+  pettyCashAccountIds?: string[];
+
   /** Migration flag: user needs manual review (do not remove until verified). */
   migrationNeedsReview?: boolean;
 }

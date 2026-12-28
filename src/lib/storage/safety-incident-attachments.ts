@@ -26,15 +26,15 @@ function isIncidentImageFile(file: File): boolean {
 export function validateSafetyIncidentAttachmentFile(file: File): string | null {
   if (isPdfFile(file)) {
     if (file.size > MAX_PDF_ORIGINAL_BYTES) {
-      return 'ไฟล์ PDF ต้นฉบับใหญ่เกินไป (จำกัด ~25 MB ก่อนลดขนาด)';
+      return 'ไฟล์เอกสารต้นฉบับใหญ่เกินไป (จำกัดประมาณ 25 เมกะไบต์ ก่อนลดขนาด)';
     }
     return null;
   }
   if (!isIncidentImageFile(file)) {
-    return 'แนบได้เฉพาะไฟล์รูปหรือ PDF';
+    return 'แนบได้เฉพาะไฟล์รูปหรือไฟล์เอกสาร';
   }
   if (file.size > MAX_IMAGE_ORIGINAL_BYTES) {
-    return 'ไฟล์รูปต้นฉบับใหญ่เกินไป (จำกัด ~25 MB ก่อนลดขนาด)';
+    return 'ไฟล์รูปต้นฉบับใหญ่เกินไป (จำกัดประมาณ 25 เมกะไบต์ ก่อนลดขนาด)';
   }
   return null;
 }
@@ -50,7 +50,7 @@ function loadImageFromBytes(bytes: Uint8Array, mime: string): Promise<HTMLImageE
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('อ่านรูปในไฟล์ PDF ไม่ได้'));
+      reject(new Error('อ่านรูปในไฟล์เอกสารไม่ได้'));
     };
     img.src = url;
   });
@@ -61,7 +61,7 @@ function canvasToJpegBytes(canvas: HTMLCanvasElement, quality: number): Promise<
     canvas.toBlob(
       async (blob) => {
         if (!blob) {
-          reject(new Error('ลดขนาดรูปใน PDF ไม่สำเร็จ'));
+          reject(new Error('ลดขนาดรูปในไฟล์เอกสารไม่สำเร็จ'));
           return;
         }
         resolve(new Uint8Array(await blob.arrayBuffer()));
@@ -255,13 +255,13 @@ async function compressRenderedPdf(file: File, maxBytes: number): Promise<Blob> 
   let built = new Uint8Array();
   for (let attempt = 0; attempt < 8; attempt++) {
     const images = await renderPdfPagesToJpegs(file, scale, quality);
-    if (images.length === 0) throw new Error('ไฟล์ PDF ไม่มีหน้าให้บันทึก');
+    if (images.length === 0) throw new Error('ไฟล์เอกสารไม่มีหน้าให้บันทึก');
     built = buildPdfFromJpegs(images);
     if (built.length <= maxBytes) return new Blob([built], { type: 'application/pdf' });
     if (quality > 0.42) quality -= 0.1;
     else scale *= 0.78;
   }
-  throw new Error('ลดขนาด PDF แล้วยังใหญ่เกิน 500 KB กรุณาใช้ไฟล์ที่เล็กลง');
+  throw new Error('ลดขนาดไฟล์เอกสารแล้วยังใหญ่เกิน 500 กิโลไบต์ กรุณาใช้ไฟล์ที่เล็กลง');
 }
 
 async function compressPdfByEmbeddedJpegs(file: File, maxBytes: number): Promise<Blob> {
@@ -277,7 +277,7 @@ async function compressPdfByEmbeddedJpegs(file: File, maxBytes: number): Promise
     }
   }
   if (decoded.length === 0) {
-    throw new Error('ลดขนาดไฟล์ PDF ไม่สำเร็จ กรุณาใช้ไฟล์ PDF ที่ไม่เกิน 500 KB');
+    throw new Error('ลดขนาดไฟล์เอกสารไม่สำเร็จ กรุณาใช้ไฟล์เอกสารที่ไม่เกิน 500 กิโลไบต์');
   }
 
   const overhead = 2048 + decoded.length * 512;
@@ -292,7 +292,7 @@ async function compressPdfByEmbeddedJpegs(file: File, maxBytes: number): Promise
     if (built.length <= maxBytes) return new Blob([built], { type: 'application/pdf' });
     budget = Math.max(16 * 1024, Math.floor(budget * (maxBytes / built.length) * 0.9));
   }
-  throw new Error('ลดขนาด PDF แล้วยังใหญ่เกิน 500 KB กรุณาใช้ไฟล์ที่เล็กลง');
+  throw new Error('ลดขนาดไฟล์เอกสารแล้วยังใหญ่เกิน 500 กิโลไบต์ กรุณาใช้ไฟล์ที่เล็กลง');
 }
 
 async function compressPdfFileToMaxSize(file: File, maxBytes: number): Promise<Blob> {
@@ -305,7 +305,7 @@ async function compressPdfFileToMaxSize(file: File, maxBytes: number): Promise<B
     } catch {
       throw renderError instanceof Error
         ? renderError
-        : new Error('ลดขนาดไฟล์ PDF ไม่สำเร็จ');
+        : new Error('ลดขนาดไฟล์เอกสารไม่สำเร็จ');
     }
   }
 }
@@ -318,7 +318,7 @@ export async function prepareSafetyIncidentAttachment(file: File): Promise<{ blo
   if (isPdfFile(file)) {
     const blob = await compressPdfFileToMaxSize(file, MAX_SAFETY_INCIDENT_ATTACHMENT_BYTES);
     if (blob.size > MAX_SAFETY_INCIDENT_ATTACHMENT_BYTES) {
-      throw new Error('ไฟล์ PDF ยังใหญ่เกิน 500 KB หลังลดขนาด');
+      throw new Error('ไฟล์เอกสารยังใหญ่เกิน 500 กิโลไบต์ หลังลดขนาด');
     }
     const base = file.name.replace(/\.[^.]+$/i, '') || 'document';
     return { blob, contentType: 'application/pdf', fileName: `${base}.pdf` };
@@ -326,7 +326,7 @@ export async function prepareSafetyIncidentAttachment(file: File): Promise<{ blo
 
   const blob = await compressImageFileToMaxSize(file, MAX_SAFETY_INCIDENT_ATTACHMENT_BYTES);
   if (blob.size > MAX_SAFETY_INCIDENT_ATTACHMENT_BYTES) {
-    throw new Error('ไฟล์รูปยังใหญ่เกิน 500 KB หลังลดขนาด');
+    throw new Error('ไฟล์รูปยังใหญ่เกิน 500 กิโลไบต์ หลังลดขนาด');
   }
   const base = file.name.replace(/\.[^.]+$/i, '') || 'photo';
   const contentType = blob.type || 'image/jpeg';

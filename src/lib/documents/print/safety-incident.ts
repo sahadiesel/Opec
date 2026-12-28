@@ -1,6 +1,11 @@
 import type { SafetyIncident, WaveMonthTimesheetPhotoAttachment } from '@/lib/types';
-import { formatDateTimeThaiBE, formatStoredDateThaiBE } from '@/lib/date-thai';
-import { safetyIncidentInjuryLabel, safetyIncidentKindLabel } from '@/lib/safety/incident-injury';
+import { formatDateTimeGregorian, formatDateTimeThaiBE, formatStoredDateGregorian, formatStoredDateThaiBE } from '@/lib/date-thai';
+import type { PrintDocumentLocale } from '@/lib/documents/document-print-i18n';
+import {
+  safetyIncidentInjuryLabel,
+  safetyIncidentKindLabel,
+  safetyIncidentStatusLabel,
+} from '@/lib/safety/incident-injury';
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
 import {
   type CompanyProfilePrint,
@@ -12,16 +17,17 @@ import {
 
 const PHOTO_SLOTS = 6;
 
-function statusLabel(status: SafetyIncident['status']): string {
-  if (status === 'PENDING_APPROVAL') return 'รออนุมัติ';
-  if (status === 'APPROVED') return 'อนุมัติแล้ว';
-  if (status === 'REJECTED') return 'ไม่อนุมัติ';
-  return 'บันทึกแล้ว';
-}
-
-function recordedWhen(row: SafetyIncident): string {
+function recordedWhen(row: SafetyIncident, locale: PrintDocumentLocale): string {
+  if (locale === 'en') {
+    return formatDateTimeGregorian(row.recordedAt) || formatStoredDateGregorian(row.recordedDate || row.incidentDate);
+  }
   const when = formatDateTimeThaiBE(row.recordedAt);
   return when || formatStoredDateThaiBE(row.recordedDate || row.incidentDate);
+}
+
+function storedDate(ymd: string | undefined, locale: PrintDocumentLocale): string {
+  if (!ymd) return '—';
+  return locale === 'en' ? formatStoredDateGregorian(ymd) : formatStoredDateThaiBE(ymd);
 }
 
 function imageAttachments(photos: WaveMonthTimesheetPhotoAttachment[] | undefined): WaveMonthTimesheetPhotoAttachment[] {
@@ -32,40 +38,51 @@ function pdfAttachments(photos: WaveMonthTimesheetPhotoAttachment[] | undefined)
   return (photos ?? []).filter((photo) => isPdfAttachment(photo) && String(photo.downloadUrl || '').trim());
 }
 
-function reportHeader(company: CompanyProfilePrint | null | undefined, row: SafetyIncident, title: string): string {
+function reportHeader(
+  company: CompanyProfilePrint | null | undefined,
+  row: SafetyIncident,
+  titleTh: string,
+  titleEn: string,
+  locale: PrintDocumentLocale,
+): string {
+  const en = locale === 'en';
   return buildStandardDocumentHeaderHtml({
     company,
-    documentTitleTh: title,
-    documentTitleEn: 'Incident Report',
+    documentTitleTh: titleTh,
+    documentTitleEn: titleEn,
     showLogo: true,
     metaRows: [
-      { line: `วันที่เกิดเหตุ: ${formatStoredDateThaiBE(row.incidentDate)}` },
-      { line: `วันที่บันทึก: ${recordedWhen(row)}` },
-      { line: `ผู้บันทึก: ${row.recordedByName || '—'}` },
+      { line: `${en ? 'Incident date' : 'วันที่เกิดเหตุ'}: ${storedDate(row.incidentDate, locale)}` },
+      { line: `${en ? 'Recorded' : 'วันที่บันทึก'}: ${recordedWhen(row, locale)}` },
+      { line: `${en ? 'Recorded by' : 'ผู้บันทึก'}: ${row.recordedByName || '—'}` },
     ],
-    locale: 'th',
+    locale,
   });
 }
 
-function detailRows(row: SafetyIncident): string {
+function detailRows(row: SafetyIncident, locale: PrintDocumentLocale): string {
+  const en = locale === 'en';
   const rows: Array<[string, string]> = [
-    ['ชื่อพนักงาน', row.workerName || 'ไม่ระบุคน'],
-    ['ชื่อบริษัท', row.customerName || '—'],
-    ['โครงการ', row.projectName || '—'],
-    ['ระดับการบาดเจ็บ', safetyIncidentInjuryLabel(row)],
-    ['ประเภท', safetyIncidentKindLabel(row.kind)],
-    ['สถานะ', statusLabel(row.status)],
-    ['การสอบสวน', row.investigation || '—'],
-    ['สาเหตุ', row.cause || '—'],
-    ['มาตรการแก้ไข', row.correctiveAction || '—'],
-    ['วันครบกำหนดแก้ไข', row.correctiveDueYmd ? formatStoredDateThaiBE(row.correctiveDueYmd) : '—'],
-    ['สถานะการแก้ไข', row.correctiveStatus === 'CLOSED' ? 'ปิดแล้ว' : row.correctiveStatus === 'OPEN' ? 'ยังเปิด' : '—'],
-    ['วันที่เกิดเหตุ', formatStoredDateThaiBE(row.incidentDate)],
-    ['วันที่บันทึก', recordedWhen(row)],
-    ['ผู้บันทึก', row.recordedByName || '—'],
+    [en ? 'Employee' : 'ชื่อพนักงาน', row.workerName || (en ? 'Not specified' : 'ไม่ระบุคน')],
+    [en ? 'Company' : 'ชื่อบริษัท', row.customerName || '—'],
+    [en ? 'Project' : 'โครงการ', row.projectName || '—'],
+    [en ? 'Injury level' : 'ระดับการบาดเจ็บ', safetyIncidentInjuryLabel(row, locale)],
+    [en ? 'Type' : 'ประเภท', safetyIncidentKindLabel(row.kind, locale)],
+    [en ? 'Status' : 'สถานะ', safetyIncidentStatusLabel(row.status, locale)],
+    [en ? 'Investigation' : 'การสอบสวน', row.investigation || '—'],
+    [en ? 'Cause' : 'สาเหตุ', row.cause || '—'],
+    [en ? 'Corrective action' : 'มาตรการแก้ไข', row.correctiveAction || '—'],
+    [en ? 'Corrective due date' : 'วันครบกำหนดแก้ไข', storedDate(row.correctiveDueYmd, locale)],
+    [
+      en ? 'Corrective status' : 'สถานะการแก้ไข',
+      row.correctiveStatus === 'CLOSED' ? (en ? 'Closed' : 'ปิดแล้ว') : row.correctiveStatus === 'OPEN' ? (en ? 'Open' : 'ยังเปิด') : '—',
+    ],
+    [en ? 'Incident date' : 'วันที่เกิดเหตุ', storedDate(row.incidentDate, locale)],
+    [en ? 'Recorded' : 'วันที่บันทึก', recordedWhen(row, locale)],
+    [en ? 'Recorded by' : 'ผู้บันทึก', row.recordedByName || '—'],
   ];
-  if (row.approvedByName) rows.push(['ผู้อนุมัติ', row.approvedByName]);
-  if (row.rejectReason) rows.push(['เหตุผลที่ไม่อนุมัติ', row.rejectReason]);
+  if (row.approvedByName) rows.push([en ? 'Approved by' : 'ผู้อนุมัติ', row.approvedByName]);
+  if (row.rejectReason) rows.push([en ? 'Rejection reason' : 'เหตุผลที่ไม่อนุมัติ', row.rejectReason]);
   return `<table class="sd-table">
     <tbody>
       ${rows
@@ -75,20 +92,25 @@ function detailRows(row: SafetyIncident): string {
         .join('')}
     </tbody>
   </table>
-  <p class="sd-notes"><strong>รายละเอียด:</strong> ${escapeHtmlDoc(row.description || '—')}</p>`;
+  <p class="sd-notes"><strong>${en ? 'Description' : 'รายละเอียด'}:</strong> ${escapeHtmlDoc(row.description || '—')}</p>`;
 }
 
-function photoPageHtml(company: CompanyProfilePrint | null | undefined, row: SafetyIncident): string {
+function photoPageHtml(
+  company: CompanyProfilePrint | null | undefined,
+  row: SafetyIncident,
+  locale: PrintDocumentLocale,
+): string {
+  const en = locale === 'en';
   const images = imageAttachments(row.photos);
   if (images.length === 0) return '';
   const slots = Array.from({ length: PHOTO_SLOTS }, (_, index) => {
     const photo = images[index];
     const caption = photo
-      ? `รูปที่ ${index + 1} · ${photo.fileName || 'รูปประกอบ'}`
-      : `รูปที่ ${index + 1}`;
+      ? `${en ? 'Photo' : 'รูปที่'} ${index + 1} · ${photo.fileName || (en ? 'Photo' : 'รูปประกอบ')}`
+      : `${en ? 'Photo' : 'รูปที่'} ${index + 1}`;
     const body = photo
       ? `<img src="${escapeHtmlDoc(photo.downloadUrl)}" alt="${escapeHtmlDoc(caption)}" />`
-      : `<div class="si-photo-empty">ไม่มีรูป</div>`;
+      : `<div class="si-photo-empty">${en ? 'No photo' : 'ไม่มีรูป'}</div>`;
     return `<figure class="si-photo-slot">
       <div class="si-photo-frame">${body}</div>
       <figcaption>${escapeHtmlDoc(caption)}</figcaption>
@@ -97,7 +119,7 @@ function photoPageHtml(company: CompanyProfilePrint | null | undefined, row: Saf
 
   return assembleStandardPrintPageHtml({
     printedAtMs: Date.now(),
-    headerHtml: reportHeader(company, row, 'รูปประกอบรายงานอุบัติเหตุ'),
+    headerHtml: reportHeader(company, row, 'รูปประกอบรายงานอุบัติเหตุ', 'Incident Report Photos', locale),
     mainHtml: `<style>
       .si-photo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
       .si-photo-slot { margin: 0; break-inside: avoid; }
@@ -108,13 +130,13 @@ function photoPageHtml(company: CompanyProfilePrint | null | undefined, row: Saf
     </style>
     <div class="si-photo-grid">${slots}</div>`,
     footerHtml: '',
-    locale: 'th',
+    locale,
   });
 }
 
-async function renderPdfPages(url: string): Promise<string[]> {
+async function renderPdfPages(url: string, locale: PrintDocumentLocale): Promise<string[]> {
   const response = await fetch(url);
-  if (!response.ok) throw new Error('เปิดไฟล์ PDF แนบไม่สำเร็จ');
+  if (!response.ok) throw new Error(locale === 'en' ? 'Could not open the attached document' : 'เปิดไฟล์เอกสารแนบไม่สำเร็จ');
   const data = new Uint8Array(await response.arrayBuffer());
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
@@ -128,7 +150,7 @@ async function renderPdfPages(url: string): Promise<string[]> {
       canvas.width = Math.max(1, Math.floor(viewport.width));
       canvas.height = Math.max(1, Math.floor(viewport.height));
       const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('ไม่รองรับการพิมพ์ไฟล์ PDF ในเบราว์เซอร์นี้');
+      if (!ctx) throw new Error(locale === 'en' ? 'This browser cannot print attached documents' : 'เบราว์เซอร์นี้พิมพ์ไฟล์เอกสารแนบไม่ได้');
       await page.render({ canvasContext: ctx, canvas, viewport }).promise;
       pages.push(canvas.toDataURL('image/jpeg', 0.82));
     }
@@ -141,23 +163,24 @@ async function renderPdfPages(url: string): Promise<string[]> {
 async function pdfPagesHtml(
   company: CompanyProfilePrint | null | undefined,
   row: SafetyIncident,
+  locale: PrintDocumentLocale,
 ): Promise<string> {
   const pdfs = pdfAttachments(row.photos);
   if (pdfs.length === 0) return '';
   const chunks: string[] = [];
   for (const pdf of pdfs) {
-    const pages = await renderPdfPages(pdf.downloadUrl);
+    const pages = await renderPdfPages(pdf.downloadUrl, locale);
     pages.forEach((src, index) => {
       chunks.push(
         assembleStandardPrintPageHtml({
           printedAtMs: Date.now(),
-          headerHtml: reportHeader(company, row, 'เอกสารแนบรายงานอุบัติเหตุ'),
-          mainHtml: `<p class="sd-notes"><strong>ไฟล์แนบ:</strong> ${escapeHtmlDoc(pdf.fileName || 'PDF')} · หน้า ${index + 1}/${pages.length}</p>
+          headerHtml: reportHeader(company, row, 'เอกสารแนบรายงานอุบัติเหตุ', 'Incident Report Attachment', locale),
+          mainHtml: `<p class="sd-notes"><strong>${locale === 'en' ? 'Attachment' : 'ไฟล์แนบ'}:</strong> ${escapeHtmlDoc(pdf.fileName || (locale === 'en' ? 'Document' : 'ไฟล์เอกสาร'))} · ${locale === 'en' ? 'Page' : 'หน้า'} ${index + 1}/${pages.length}</p>
             <div style="border:1px solid #334155;padding:4px;text-align:center">
-              <img src="${src}" alt="${escapeHtmlDoc(pdf.fileName || 'PDF')}" style="max-width:100%;max-height:220mm;object-fit:contain" />
+              <img src="${src}" alt="${escapeHtmlDoc(pdf.fileName || (locale === 'en' ? 'Document' : 'ไฟล์เอกสาร'))}" style="max-width:100%;max-height:220mm;object-fit:contain" />
             </div>`,
           footerHtml: '',
-          locale: 'th',
+          locale,
         }),
       );
     });
@@ -170,20 +193,23 @@ export async function buildSafetyIncidentPrintHtml(params: {
   company: CompanyProfilePrint | null | undefined;
   incident: SafetyIncident;
   printedAtMs?: number;
+  locale?: PrintDocumentLocale;
 }): Promise<string> {
   const { company, incident } = params;
+  const locale = params.locale ?? 'th';
+  const en = locale === 'en';
   const report = assembleStandardPrintPageHtml({
     printedAtMs: params.printedAtMs ?? Date.now(),
-    headerHtml: reportHeader(company, incident, 'รายงานอุบัติเหตุ'),
-    mainHtml: detailRows(incident),
+    headerHtml: reportHeader(company, incident, 'รายงานอุบัติเหตุ', 'Incident Report', locale),
+    mainHtml: detailRows(incident, locale),
     footerHtml: buildStandardSignFooterHtml({
-      left: { roleLine: 'ผู้บันทึก', name: incident.recordedByName || '—' },
-      right: { roleLine: 'ผู้ตรวจสอบ', name: incident.approvedByName || '—' },
+      left: { roleLine: en ? 'Recorded by' : 'ผู้บันทึก', name: incident.recordedByName || '—' },
+      right: { roleLine: en ? 'Reviewed by' : 'ผู้ตรวจสอบ', name: incident.approvedByName || '—' },
     }),
-    locale: 'th',
+    locale,
   });
-  const photos = photoPageHtml(company, incident);
-  const pdfs = await pdfPagesHtml(company, incident);
+  const photos = photoPageHtml(company, incident, locale);
+  const pdfs = await pdfPagesHtml(company, incident, locale);
   return `${report}${photos}${pdfs}`;
 }
 

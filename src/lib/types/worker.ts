@@ -39,10 +39,14 @@ export interface DrugTestPanelConfig {
   substances: DrugTestPanelSubstance[];
   /** จำนวนวันนับจากวันตรวจจนถึงวันหมดอายุ — ตรวจวันที่ 1 ตั้ง 3 วัน = หมดอายุวันที่ 4 */
   validityDays?: number;
-  /** ไม่ผ่านเมื่ออุณหภูมิถึงค่านี้ (°C) */
+  /** ไม่ผ่านเมื่ออุณหภูมิต่ำกว่าค่านี้ หรือถึงค่าสูงสุด (°C) */
+  minBodyTemperatureC?: number;
   maxBodyTemperatureC?: number;
+  minBloodPressureSystolic?: number;
   maxBloodPressureSystolic?: number;
+  minBloodPressureDiastolic?: number;
   maxBloodPressureDiastolic?: number;
+  minAlcoholMgPercent?: number;
   /** ไม่ผ่านเมื่อแอลกอฮอล์เกินค่านี้ (mg%) */
   maxAlcoholMgPercent?: number;
   /** รายการสิ่งของต้องห้ามก่อนขึ้นเรือ — ตั้งที่แผงงานเซฟตี้ */

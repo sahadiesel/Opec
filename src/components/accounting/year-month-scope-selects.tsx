@@ -10,17 +10,24 @@ import {
 import { cn } from '@/lib/utils';
 import {
   MONTH_SCOPE_SELECT_OPTIONS,
+  YEAR_SCOPE_ALL,
   isMonthScopeLookback,
+  isYearScopeAll,
+  parseYearScopeFromSelect,
   yearCeToBe,
+  yearScopeToSelectValue,
+  type YearScopeValue,
 } from '@/lib/date/year-month-scope-filter';
 
 type YearMonthScopeSelectsProps = {
   idPrefix: string;
-  yearCe: number;
+  yearCe: YearScopeValue;
   monthScope: string;
   yearOptionsCe: number[];
-  onYearCeChange: (yearCe: number) => void;
+  onYearCeChange: (yearCe: YearScopeValue) => void;
   onMonthScopeChange: (monthScope: string) => void;
+  /** แสดงตัวเลือก «ทุกปี» (เช่น หน้าสัญญาหลัก) */
+  allowAllYears?: boolean;
   yearTriggerClassName?: string;
   monthTriggerClassName?: string;
 };
@@ -33,19 +40,22 @@ export function YearMonthScopeSelects({
   yearOptionsCe,
   onYearCeChange,
   onMonthScopeChange,
+  allowAllYears = false,
   yearTriggerClassName,
   monthTriggerClassName,
 }: YearMonthScopeSelectsProps) {
   const lookback = isMonthScopeLookback(monthScope);
-  const years = yearOptionsCe.includes(yearCe)
-    ? yearOptionsCe
-    : [yearCe, ...yearOptionsCe].sort((a, b) => b - a);
+  const yearNumeric: number | null = isYearScopeAll(yearCe) ? null : Number(yearCe);
+  const years =
+    yearNumeric != null && !yearOptionsCe.includes(yearNumeric)
+      ? [yearNumeric, ...yearOptionsCe].sort((a, b) => b - a)
+      : [...yearOptionsCe].sort((a, b) => b - a);
 
   return (
     <>
       <Select
-        value={String(yearCe)}
-        onValueChange={(v) => onYearCeChange(Number(v))}
+        value={yearScopeToSelectValue(yearCe)}
+        onValueChange={(v) => onYearCeChange(parseYearScopeFromSelect(v))}
         disabled={lookback}
       >
         <SelectTrigger
@@ -56,6 +66,7 @@ export function YearMonthScopeSelects({
           <SelectValue placeholder="เลือกปี" />
         </SelectTrigger>
         <SelectContent>
+          {allowAllYears ? <SelectItem value={YEAR_SCOPE_ALL}>ทุกปี</SelectItem> : null}
           {years.map((y) => (
             <SelectItem key={y} value={String(y)}>
               พ.ศ. {yearCeToBe(y)}

@@ -41,6 +41,7 @@ import {
   latestOvertimeRequestBySubjectDay,
   sumShownOvertimeHoursForSubjectDays,
 } from '@/lib/attendance/overtime-display';
+import { officeRestDayWorkedFractionFromScan } from '@/lib/payroll/office-overtime-pay';
 import {
   attendanceDayPendingNotes,
   latestCorrectionRequestBySubjectDay,
@@ -170,6 +171,16 @@ function buildMonthSelectOptions(count = 36): string[] {
 }
 
 const MONTH_SELECT_OPTIONS = buildMonthSelectOptions();
+
+/** OT อนุมัติที่มีช่วงเวลา — payroll ไม่จ่าย «ค่าทำงานวันหยุดจากสแกน» ซ้ำในวันนั้น */
+function approvedOtTimeRangeBlocksRestDayScanPay(
+  request: AttendanceOvertimeRequestDoc | undefined,
+): boolean {
+  if (!request || request.status !== 'APPROVED') return false;
+  const start = String(request.approvedOtStartHm ?? request.requestedOtStartHm ?? '').trim();
+  const end = String(request.approvedOtEndHm ?? request.requestedOtEndHm ?? '').trim();
+  return Boolean(start && end);
+}
 
 function groupBySubject(rows: Array<AttendancePunchDoc & { id: string }>): Map<SubjectKey, (AttendancePunchDoc & { id: string })[]> {
   const m = new Map<SubjectKey, (AttendancePunchDoc & { id: string })[]>();
@@ -652,6 +663,8 @@ export function HrAttendanceManagePageContent() {
               วันทำงานตามปฏิทิน = ทุกวันยกเว้น{' '}
               <span className="font-semibold text-foreground">วันหยุดประจำสัปดาห์ ({weeklyRestPatternLabelTh(weeklyRestPattern)})</span>
               {' '}และวันหยุดในปฏิทิน HR Settings ({calendarHolidays.length} วัน) — ปรับได้ที่ HR Settings · วันมีบันทึก = มีเวลาเข้าและ/หรือออกที่ใช้จริง (รวมหลังแก้ไขที่อนุมัติแล้ว)
+              {' '}· คอลัมน์ OT = โอทีที่ขออนุมัติ · วันหยุดที่มาสแกนครบเงื่อนไขแสดงเป็น{' '}
+              <span className="font-medium text-foreground">½ วัน / 1 วัน</span> (ไปสลิปเป็น «ค่าทำงานวันหยุด (จากสแกน)» ไม่ใช่ OT)
             </CardDescription>
             <div className="grid gap-3 pt-2 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center">
               <Input
@@ -782,10 +795,10 @@ export function HrAttendanceManagePageContent() {
                                     <TableHead className="h-9 w-[7%] whitespace-nowrap px-1 text-center text-[10px]">เข้าบ่าย</TableHead>
                                     <TableHead className="h-9 w-[7%] whitespace-nowrap px-1 text-center text-[10px]">ออกเย็น</TableHead>
                                     <TableHead
-                                      className="h-9 w-[8%] whitespace-nowrap px-2 text-center text-xs"
-                                      title="ชั่วโมง:นาที"
+                                      className="h-9 w-[9%] whitespace-nowrap px-2 text-center text-xs"
+                                      title="OT อนุมัติ (ชม.:นาที) หรือสัดส่วนทำงานวันหยุดจากสแกน"
                                     >
-                                      OT (ชม.:นาที)
+                                      OT / วันหยุด
                                     </TableHead>
                                     <TableHead className="h-9 w-[10%] px-2 text-center text-xs">จัดการ</TableHead>
                                     <TableHead className="h-9 w-[16%] px-2 text-center text-xs">หมายเหตุ</TableHead>
@@ -804,10 +817,19 @@ export function HrAttendanceManagePageContent() {
                                     const resetKey = `${row.staffId}:${d.ymd}`;
                                     const resetBusy = resetBusyKey === resetKey;
                                     const dayKey = `${row.key}:${d.ymd}`;
+                                    const otRequest = overtimeBySubjectDay.get(dayKey);
                                     const otDisplay = attendanceOvertimeHoursForRequest(
-                                      overtimeBySubjectDay.get(dayKey),
+                                      otRequest,
                                       monthlyWorkNorm,
                                     );
+                                    const restDayFraction =
+                                      weekendOrHol && !approvedOtTimeRangeBlocksRestDayScanPay(otRequest)
+                                        ? officeRestDayWorkedFractionFromScan(
+                                            d.effectiveInMs,
+                                            d.effectiveOutMs,
+                                            monthlyWorkNorm,
+                                          )
+                                        : 0;
                                     const pendingNotes = attendanceDayPendingNotes({
                                       correction: correctionBySubjectDay.get(dayKey),
                                       overtime: overtimeBySubjectDay.get(dayKey),
@@ -870,9 +892,16 @@ export function HrAttendanceManagePageContent() {
                                             <span className="text-muted-foreground">—</span>
                                           )}
                                         </TableCell>
-                                        <TableCell className="p-2 font-mono text-center align-middle tabular-nums">
+                                        <TableCell className="p-2 font-mono text-center align-middle tabular-nums text-xs">
                                           {otDisplay.hours != null ? (
                                             formatAttendanceOvertimeHours(otDisplay.hours)
+                                          ) : restDayFraction > 0 ? (
+                                            <span
+                                              className="font-sans text-emerald-800"
+                                              title="ค่าทำงานวันหยุดในสลิป = (เงินเดือน ÷ วัน/เดือน) × ตัวคูณวันหยุด × สัดส่วนวัน"
+                                            >
+                                              {restDayFraction === 1 ? '1 วัน' : '½ วัน'}
+                                            </span>
                                           ) : (
                                             <span className="text-muted-foreground">—</span>
                                           )}

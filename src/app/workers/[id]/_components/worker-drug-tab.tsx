@@ -51,6 +51,8 @@ import { isPdfAttachment, isPdfFile, validateWorkerCredentialAttachmentFile } fr
 import {
   DEFAULT_VITAL_THRESHOLDS,
   drugTestVitalsPass,
+  drugTestVitalsWithinInputRange,
+  vitalInputRangeMessageTh,
   vitalThresholdMessageTh,
   type VitalThresholds,
 } from '@/lib/safety/vital-thresholds';
@@ -401,6 +403,10 @@ export function WorkerDrugTab({
         title: 'กรอกข้อมูลไม่ครบ',
         description: 'ใส่ค่าอุณหภูมิ ความดัน (ตัวบน/ตัวล่าง) และผลแอลกอฮอล์',
       });
+      return;
+    }
+    if (!drugTestVitalsWithinInputRange({ bodyTemperatureC: temp, bloodPressureSystolic: sys, bloodPressureDiastolic: dia, alcoholMgPercent: alc })) {
+      toast({ variant: 'destructive', title: 'ค่าที่กรอกไม่อยู่ในช่วง', description: vitalInputRangeMessageTh() });
       return;
     }
 

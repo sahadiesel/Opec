@@ -236,7 +236,9 @@ export async function recordInterBankTransfer(
   const toRef = doc(db, 'bank_accounts', toId);
   const [fromSnap, toSnap] = await Promise.all([getDoc(fromRef), getDoc(toRef)]);
   if (!fromSnap.exists() || !toSnap.exists()) throw new Error('ไม่พบบัญชีที่เลือก');
-  if (fromSnap.data()?.status !== 'ACTIVE' || toSnap.data()?.status !== 'ACTIVE') {
+  const fromStatus = String(fromSnap.data()?.status ?? '').trim().toUpperCase();
+  const toStatus = String(toSnap.data()?.status ?? '').trim().toUpperCase();
+  if ((fromStatus && fromStatus !== 'ACTIVE') || (toStatus && toStatus !== 'ACTIVE')) {
     throw new Error('บัญชีต้องเป็น ACTIVE');
   }
 

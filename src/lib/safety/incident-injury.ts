@@ -20,19 +20,34 @@ export function safetyIncidentInjuryLevel(
   return null;
 }
 
+const INJURY_LABEL_EN: Record<SafetyIncidentInjuryLevel, string> = {
+  MINOR_CAN_WORK: 'Minor injury, can continue work',
+  REST: 'Injury requiring rest',
+  HOSPITAL: 'Injury sent to hospital',
+};
+
 export function safetyIncidentInjuryLabel(
   row: Pick<SafetyIncident, 'kind' | 'injuryLevel' | 'stoppedWork' | 'sentToHospital'>,
+  locale: 'th' | 'en' = 'th',
 ): string {
-  if (row.kind === 'NEAR_MISS') return 'เกือบเกิดอุบัติเหตุ';
+  if (row.kind === 'NEAR_MISS') return locale === 'en' ? 'Near miss' : 'เกือบเกิดอุบัติเหตุ';
   const level = safetyIncidentInjuryLevel(row);
+  if (locale === 'en') return level ? INJURY_LABEL_EN[level] : 'First aid';
   const option = SAFETY_INCIDENT_INJURY_OPTIONS.find((item) => item.value === level);
   return option?.label ?? 'ปฐมพยาบาล';
 }
 
-export function safetyIncidentKindLabel(kind: SafetyIncident['kind'] | undefined): string {
-  if (kind === 'NEAR_MISS') return 'เกือบเกิดอุบัติเหตุ';
-  if (kind === 'SERIOUS') return 'ร้ายแรง';
-  return 'ปฐมพยาบาล';
+export function safetyIncidentKindLabel(kind: SafetyIncident['kind'] | undefined, locale: 'th' | 'en' = 'th'): string {
+  if (kind === 'NEAR_MISS') return locale === 'en' ? 'Near miss' : 'เกือบเกิดอุบัติเหตุ';
+  if (kind === 'SERIOUS') return locale === 'en' ? 'Serious' : 'ร้ายแรง';
+  return locale === 'en' ? 'First aid' : 'ปฐมพยาบาล';
+}
+
+export function safetyIncidentStatusLabel(status: SafetyIncident['status'], locale: 'th' | 'en' = 'th'): string {
+  if (status === 'PENDING_APPROVAL') return locale === 'en' ? 'Pending approval' : 'รออนุมัติ';
+  if (status === 'APPROVED') return locale === 'en' ? 'Approved' : 'อนุมัติแล้ว';
+  if (status === 'REJECTED') return locale === 'en' ? 'Rejected' : 'ไม่อนุมัติ';
+  return locale === 'en' ? 'Recorded' : 'บันทึกแล้ว';
 }
 
 export function safetyIncidentIsSerious(level: SafetyIncidentInjuryLevel | null): boolean {

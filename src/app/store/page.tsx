@@ -55,6 +55,7 @@ import Link from 'next/link';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { StoreCertificateExpiryPanel } from '@/components/store/store-certificate-expiry-panel';
 import {
   Dialog,
   DialogContent,
@@ -572,7 +573,7 @@ export default function StoreDashboardPage() {
         </div>
 
         {/* Action Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <QuickActionCard 
             title="เบิกอุปกรณ์" 
             sub="Issue to Worker" 
@@ -779,11 +780,12 @@ export default function StoreDashboardPage() {
         </Card>
 
         <Tabs defaultValue="alerts" className="w-full">
-          <TabsList className="grid grid-cols-4 w-full md:w-fit h-auto p-1 bg-muted/50">
-            <TabsTrigger value="alerts" className="gap-2 py-2 px-6">แจ้งเตือนสต็อก ({stockAlerts.length})</TabsTrigger>
-            <TabsTrigger value="returns" className="gap-2 py-2 px-6">รายการค้างคืน ({pendingReturns.length})</TabsTrigger>
-            <TabsTrigger value="recent" className="gap-2 py-2 px-6">ความเคลื่อนไหวล่าสุด</TabsTrigger>
-            <TabsTrigger value="requirements" className="gap-2 py-2 px-6">ความต้องการจัดซื้อ</TabsTrigger>
+          <TabsList className="grid grid-cols-2 md:grid-cols-5 w-full h-auto p-1 bg-muted/50">
+            <TabsTrigger value="alerts" className="gap-2 py-2 px-4">แจ้งเตือนสต็อก ({stockAlerts.length})</TabsTrigger>
+            <TabsTrigger value="returns" className="gap-2 py-2 px-4">รายการค้างคืน ({pendingReturns.length})</TabsTrigger>
+            <TabsTrigger value="recent" className="gap-2 py-2 px-4">ความเคลื่อนไหวล่าสุด</TabsTrigger>
+            <TabsTrigger value="requirements" className="gap-2 py-2 px-4">ความต้องการจัดซื้อ</TabsTrigger>
+            <TabsTrigger value="certificates" className="gap-2 py-2 px-4">ใบเซอร์ อุปกรณ์/PPE ใกล้หมดอายุ</TabsTrigger>
           </TabsList>
 
           <TabsContent value="alerts" className="mt-6 space-y-6">
@@ -1151,6 +1153,10 @@ export default function StoreDashboardPage() {
               </CardContent>
             </Card>
           </TabsContent>
+
+          <TabsContent value="certificates" className="mt-6">
+            <StoreCertificateExpiryPanel items={items} enabled={canAccess} />
+          </TabsContent>
         </Tabs>
       </div>
 
@@ -1233,8 +1239,8 @@ function QuickActionCard({ title, sub, icon: Icon, href, color }: any) {
     <Link href={href} className="block group">
       <Card className="h-full hover:shadow-lg transition-all border-none shadow-md overflow-hidden">
         <div className={`h-1.5 ${color}`} />
-        <CardContent className="p-4 flex items-center gap-4 group-hover:bg-muted/10">
-          <div className={`p-2 rounded-lg ${color} text-white shadow-sm`}>
+        <CardContent className="p-3 flex items-center gap-3 group-hover:bg-muted/10">
+          <div className={`p-2 rounded-lg ${color} text-white shadow-sm shrink-0`}>
             <Icon className="h-5 w-5" />
           </div>
           <div className="flex-1 min-w-0">

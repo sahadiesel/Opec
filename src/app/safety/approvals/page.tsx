@@ -145,7 +145,7 @@ export default function SafetyApprovalsPage() {
                   <div className="flex flex-wrap gap-2">
                     {row.photos.map((photo) => (
                       <a key={photo.id} href={photo.downloadUrl} target="_blank" rel="noreferrer" className="text-primary underline">
-                        {isPdfAttachment(photo) ? `PDF · ${photo.fileName}` : photo.fileName}
+                        {isPdfAttachment(photo) ? `ไฟล์เอกสาร · ${photo.fileName}` : photo.fileName}
                       </a>
                     ))}
                   </div>

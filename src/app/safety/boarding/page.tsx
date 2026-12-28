@@ -33,7 +33,13 @@ import { sanitizeFirestorePayload } from '@/lib/utils';
 import { canDeleteSafetyRecord } from '@/lib/safety/access';
 import { useWorkersDrugTests } from '@/lib/safety/use-workers-drug-tests';
 import { boardingPersonStatus, boardingPersonStatusLabel } from '@/lib/safety/boarding-check-status';
-import { drugTestVitalsPass, resolveVitalThresholds, vitalThresholdMessageTh } from '@/lib/safety/vital-thresholds';
+import {
+  drugTestVitalsPass,
+  drugTestVitalsWithinInputRange,
+  resolveVitalThresholds,
+  vitalInputRangeMessageTh,
+  vitalThresholdMessageTh,
+} from '@/lib/safety/vital-thresholds';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
 import { SafetyAdminDeleteButton } from '@/components/safety/safety-admin-delete-button';
 import { SafetyBoardingDetailDialog } from '@/components/safety/safety-boarding-detail-dialog';
@@ -341,6 +347,10 @@ function BoardingInner() {
     const alc = parseOptionalNumber(alcohol);
     if (temp == null || sys == null || dia == null || alc == null) {
       toast({ variant: 'destructive', title: 'กรอกข้อมูลไม่ครบ', description: 'ใส่อุณหภูมิ ความดันตัวบน ตัวล่าง และผลแอลกอฮอล์' });
+      return;
+    }
+    if (!drugTestVitalsWithinInputRange({ bodyTemperatureC: temp, bloodPressureSystolic: sys, bloodPressureDiastolic: dia, alcoholMgPercent: alc })) {
+      toast({ variant: 'destructive', title: 'ค่าที่กรอกไม่อยู่ในช่วง', description: vitalInputRangeMessageTh() });
       return;
     }
     if (substances.length === 0) {

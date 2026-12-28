@@ -31,9 +31,13 @@ export default function DrugTestPanelSettingsPage() {
   const [rows, setRows] = useState<DrugTestPanelSubstance[]>([]);
   const [prohibitedRows, setProhibitedRows] = useState<SafetyProhibitedItem[]>([]);
   const [validityDaysInput, setValidityDaysInput] = useState(String(DRUG_TEST_VALIDITY_DAYS));
+  const [minTempInput, setMinTempInput] = useState('35.5');
   const [maxTempInput, setMaxTempInput] = useState('37.5');
+  const [minSysInput, setMinSysInput] = useState('90');
   const [maxSysInput, setMaxSysInput] = useState('140');
+  const [minDiaInput, setMinDiaInput] = useState('60');
   const [maxDiaInput, setMaxDiaInput] = useState('90');
+  const [minAlcoholInput, setMinAlcoholInput] = useState('0');
   const [maxAlcoholInput, setMaxAlcoholInput] = useState('0');
   const [isSaving, setIsSaving] = useState(false);
 
@@ -62,9 +66,13 @@ export default function DrugTestPanelSettingsPage() {
     }
     setValidityDaysInput(String(resolveDrugTestValidityDays(panelDoc?.validityDays)));
     const limits = resolveVitalThresholds(panelDoc);
+    setMinTempInput(String(limits.minBodyTemperatureC));
     setMaxTempInput(String(limits.maxBodyTemperatureC));
+    setMinSysInput(String(limits.minBloodPressureSystolic));
     setMaxSysInput(String(limits.maxBloodPressureSystolic));
+    setMinDiaInput(String(limits.minBloodPressureDiastolic));
     setMaxDiaInput(String(limits.maxBloodPressureDiastolic));
+    setMinAlcoholInput(String(limits.minAlcoholMgPercent));
     setMaxAlcoholInput(String(limits.maxAlcoholMgPercent));
     setProhibitedRows(Array.isArray(panelDoc?.prohibitedItems) ? panelDoc.prohibitedItems : []);
   }, [panelDoc]);
@@ -96,11 +104,33 @@ export default function DrugTestPanelSettingsPage() {
       }))
       .filter((x) => x.label.length > 0);
     const limits = resolveVitalThresholds({
+      minBodyTemperatureC: Number(minTempInput),
       maxBodyTemperatureC: Number(maxTempInput),
+      minBloodPressureSystolic: Number(minSysInput),
       maxBloodPressureSystolic: Number(maxSysInput),
+      minBloodPressureDiastolic: Number(minDiaInput),
       maxBloodPressureDiastolic: Number(maxDiaInput),
+      minAlcoholMgPercent: Number(minAlcoholInput),
       maxAlcoholMgPercent: Number(maxAlcoholInput),
     });
+    if (
+      canEditSubstances &&
+      (limits.minBodyTemperatureC !== Number(minTempInput) ||
+        limits.maxBodyTemperatureC !== Number(maxTempInput) ||
+        limits.minBloodPressureSystolic !== Number(minSysInput) ||
+        limits.maxBloodPressureSystolic !== Number(maxSysInput) ||
+        limits.minBloodPressureDiastolic !== Number(minDiaInput) ||
+        limits.maxBloodPressureDiastolic !== Number(maxDiaInput) ||
+        limits.minAlcoholMgPercent !== Number(minAlcoholInput) ||
+        limits.maxAlcoholMgPercent !== Number(maxAlcoholInput))
+    ) {
+      toast({
+        variant: 'destructive',
+        title: 'เกณฑ์ไม่ถูกต้อง',
+        description: 'ค่าต่ำสุดต้องน้อยกว่าค่าสูงสุด และแอลกอฮอล์ต่ำสุดต้องไม่เกินค่าสูงสุด',
+      });
+      return;
+    }
     const validityDays = Number(validityDaysInput.trim());
     if (canEditSubstances && (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > DRUG_TEST_VALIDITY_DAYS_MAX)) {
       toast({
@@ -118,9 +148,13 @@ export default function DrugTestPanelSettingsPage() {
           substances: canEditSubstances ? cleaned : (panelDoc?.substances ?? cleaned),
           prohibitedItems,
           validityDays: canEditSubstances ? validityDays : resolveDrugTestValidityDays(panelDoc?.validityDays),
+          minBodyTemperatureC: canEditSubstances ? limits.minBodyTemperatureC : resolveVitalThresholds(panelDoc).minBodyTemperatureC,
           maxBodyTemperatureC: canEditSubstances ? limits.maxBodyTemperatureC : resolveVitalThresholds(panelDoc).maxBodyTemperatureC,
+          minBloodPressureSystolic: canEditSubstances ? limits.minBloodPressureSystolic : resolveVitalThresholds(panelDoc).minBloodPressureSystolic,
           maxBloodPressureSystolic: canEditSubstances ? limits.maxBloodPressureSystolic : resolveVitalThresholds(panelDoc).maxBloodPressureSystolic,
+          minBloodPressureDiastolic: canEditSubstances ? limits.minBloodPressureDiastolic : resolveVitalThresholds(panelDoc).minBloodPressureDiastolic,
           maxBloodPressureDiastolic: canEditSubstances ? limits.maxBloodPressureDiastolic : resolveVitalThresholds(panelDoc).maxBloodPressureDiastolic,
+          minAlcoholMgPercent: canEditSubstances ? limits.minAlcoholMgPercent : resolveVitalThresholds(panelDoc).minAlcoholMgPercent,
           maxAlcoholMgPercent: canEditSubstances ? limits.maxAlcoholMgPercent : resolveVitalThresholds(panelDoc).maxAlcoholMgPercent,
           updatedAt: Date.now(),
           updatedBy: currentUser.displayName || currentUser.email,
@@ -148,7 +182,7 @@ export default function DrugTestPanelSettingsPage() {
 
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
-      <div className="max-w-4xl mx-auto space-y-6">
+      <div className="max-w-6xl mx-auto space-y-6">
         <div>
           <SafetyBackButton href="/safety" />
           <h1 className="text-2xl font-bold text-primary flex items-center gap-2">
@@ -160,7 +194,8 @@ export default function DrugTestPanelSettingsPage() {
           </p>
         </div>
 
-        <Card>
+        <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>รายการสาร (Substances)</CardTitle>
             <CardDescription>เพิ่ม/ลบแถวได้ตามนโยบายองค์กร</CardDescription>
@@ -209,7 +244,7 @@ export default function DrugTestPanelSettingsPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="h-full">
           <CardHeader>
             <CardTitle>ระยะเวลาหมดอายุผลตรวจ</CardTitle>
             <CardDescription>
@@ -217,7 +252,7 @@ export default function DrugTestPanelSettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="max-w-xs space-y-1">
+            <div className="space-y-1">
               <Label htmlFor="drug-validity-days">จำนวนวันก่อนหมดอายุ</Label>
               <Input
                 id="drug-validity-days"
@@ -237,27 +272,46 @@ export default function DrugTestPanelSettingsPage() {
             </Button>
           </CardContent>
         </Card>
+        </div>
 
         <Card>
           <CardHeader>
             <CardTitle>เกณฑ์อุณหภูมิ ความดัน และแอลกอฮอล์</CardTitle>
-            <CardDescription>ค่าที่ถึงหรือเกินเกณฑ์ทำให้ผลตรวจไม่ผ่าน และใช้บล็อกการส่งตัว</CardDescription>
+            <CardDescription>
+              ไม่ผ่านเมื่อต่ำกว่าค่าต่ำสุด หรือถึงค่าสูงสุด แอลกอฮอล์ไม่ผ่านเมื่อเกินค่าสูงสุด ค่าที่กรอกได้คืออุณหภูมิ 34–42 °C ความดันตัวบน 60–250 ตัวล่าง 40–150 และแอลกอฮอล์ 0–500 mg%
+            </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label>อุณหภูมิไม่ผ่านเมื่อถึง (°C)</Label>
+              <Label>อุณหภูมิต่ำสุดที่ผ่าน (°C)</Label>
+              <Input value={minTempInput} disabled={!canEditSubstances} onChange={(e) => setMinTempInput(e.target.value)} inputMode="decimal" />
+            </div>
+            <div className="space-y-1">
+              <Label>อุณหภูมิสูงสุด ไม่ผ่านเมื่อถึง (°C)</Label>
               <Input value={maxTempInput} disabled={!canEditSubstances} onChange={(e) => setMaxTempInput(e.target.value)} inputMode="decimal" />
             </div>
             <div className="space-y-1">
-              <Label>ความดันตัวบนไม่ผ่านเมื่อถึง</Label>
+              <Label>ความดันตัวบนต่ำสุดที่ผ่าน</Label>
+              <Input value={minSysInput} disabled={!canEditSubstances} onChange={(e) => setMinSysInput(e.target.value)} inputMode="numeric" />
+            </div>
+            <div className="space-y-1">
+              <Label>ความดันตัวบนสูงสุด ไม่ผ่านเมื่อถึง</Label>
               <Input value={maxSysInput} disabled={!canEditSubstances} onChange={(e) => setMaxSysInput(e.target.value)} inputMode="numeric" />
             </div>
             <div className="space-y-1">
-              <Label>ความดันตัวล่างไม่ผ่านเมื่อถึง</Label>
+              <Label>ความดันตัวล่างต่ำสุดที่ผ่าน</Label>
+              <Input value={minDiaInput} disabled={!canEditSubstances} onChange={(e) => setMinDiaInput(e.target.value)} inputMode="numeric" />
+            </div>
+            <div className="space-y-1">
+              <Label>ความดันตัวล่างสูงสุด ไม่ผ่านเมื่อถึง</Label>
               <Input value={maxDiaInput} disabled={!canEditSubstances} onChange={(e) => setMaxDiaInput(e.target.value)} inputMode="numeric" />
             </div>
             <div className="space-y-1">
-              <Label>แอลกอฮอล์ไม่ผ่านเมื่อเกิน (mg%)</Label>
+              <Label>แอลกอฮอล์ต่ำสุดที่ผ่าน (mg%)</Label>
+              <Input value={minAlcoholInput} disabled={!canEditSubstances} onChange={(e) => setMinAlcoholInput(e.target.value)} inputMode="decimal" />
+            </div>
+            <div className="space-y-1">
+              <Label>แอลกอฮอล์สูงสุด ไม่ผ่านเมื่อเกิน (mg%)</Label>
               <Input value={maxAlcoholInput} disabled={!canEditSubstances} onChange={(e) => setMaxAlcoholInput(e.target.value)} inputMode="decimal" />
             </div>
             <div className="sm:col-span-2">

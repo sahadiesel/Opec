@@ -1116,15 +1116,19 @@ export default function MyProfilePage() {
                       onSave={saveSignature}
                       onDelete={deleteSignature}
                     />
-                    {linked.kind === 'executive_staff' ? (
-                      <ProfilePhotoEditor
-                        photoUrl={currentUser.profilePhotoUrl}
-                        letter={(currentUser.displayName || linked.record.fullName || '?').charAt(0)}
-                        busy={photoBusy}
-                        onSave={saveProfilePhoto}
-                        onDelete={deleteProfilePhoto}
-                      />
-                    ) : null}
+                    <ProfilePhotoEditor
+                      photoUrl={currentUser.profilePhotoUrl}
+                      letter={(
+                        currentUser.displayName ||
+                        (linked.kind === 'worker'
+                          ? `${linked.record.firstName} ${linked.record.lastName}`.trim()
+                          : linked.record.fullName) ||
+                        '?'
+                      ).charAt(0)}
+                      busy={photoBusy}
+                      onSave={saveProfilePhoto}
+                      onDelete={deleteProfilePhoto}
+                    />
                   </div>
                 </CardHeader>
                 <CardContent className="grid gap-2 text-sm sm:grid-cols-2">

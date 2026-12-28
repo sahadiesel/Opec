@@ -39,6 +39,7 @@ import {
   safetyIncidentInjuryLabel,
   safetyIncidentIsSerious,
   safetyIncidentKindLabel,
+  safetyIncidentStatusLabel,
 } from '@/lib/safety/incident-injury';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { canDeleteSafetyRecord } from '@/lib/safety/access';
@@ -49,6 +50,8 @@ import { formatDateTimeThaiBE, formatStoredDateThaiBE } from '@/lib/date-thai';
 import { buildSafetyIncidentPrintHtml, openStandardPrintWindow } from '@/lib/documents/standard-document-print';
 import type { CompanyProfilePrint } from '@/lib/documents/print/standard-html-primitives';
 import { ChevronLeft, ChevronRight, Loader2, Printer } from 'lucide-react';
+import { DocumentPrintLocaleToggle } from '@/components/documents/document-print-locale-toggle';
+import { useDocumentPrintLocale } from '@/hooks/use-document-print-locale';
 
 function recordedAtFromDate(ymd: string, nowMs: number): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd) || ymd === thailandTodayYmd()) return nowMs;
@@ -62,6 +65,7 @@ export default function SafetyIncidentsPage() {
   const firebaseApp = useFirebaseApp();
   const { currentUser } = useAppUser();
   const { toast } = useToast();
+  const { printLocale, setPrintLocale } = useDocumentPrintLocale();
 
   const mobQuery = useMemoFirebase(
     () => (firestore ? query(collection(firestore, 'mobilizations'), where('workMode', '==', 'OFFSHORE')) : null),
@@ -257,11 +261,15 @@ export default function SafetyIncidentsPage() {
       const body = await buildSafetyIncidentPrintHtml({
         company: companyProfile ?? undefined,
         incident: row,
+        locale: printLocale,
       });
       const opened = await openStandardPrintWindow({
-        windowTitle: `รายงานอุบัติเหตุ ${row.incidentDate} ${row.workerName || ''}`.trim(),
+        windowTitle:
+          printLocale === 'en'
+            ? `Incident Report ${row.incidentDate} ${row.workerName || ''}`.trim()
+            : `รายงานอุบัติเหตุ ${row.incidentDate} ${row.workerName || ''}`.trim(),
         bodyInnerHtml: body,
-        htmlLang: 'th',
+        htmlLang: printLocale,
       });
       if (!opened) {
         toast({
@@ -614,7 +622,7 @@ export default function SafetyIncidentsPage() {
               </div>
             </div>
             <div className="space-y-1">
-              <Label>แนบเอกสาร (ไม่เกิน {MAX_SAFETY_INCIDENT_ATTACHMENTS} ไฟล์ · รูปและ PDF)</Label>
+              <Label>แนบเอกสาร ไม่เกิน {MAX_SAFETY_INCIDENT_ATTACHMENTS} ไฟล์ เป็นรูปหรือไฟล์เอกสาร</Label>
               <Input
                 type="file"
                 accept={SAFETY_INCIDENT_ATTACHMENT_ACCEPT}
@@ -631,7 +639,7 @@ export default function SafetyIncidentsPage() {
                   setFiles(picked);
                 }}
               />
-              <p className="text-xs text-muted-foreground">ระบบลดขนาดแต่ละไฟล์ให้ไม่เกิน 500 KB ก่อนบันทึก</p>
+              <p className="text-xs text-muted-foreground">ระบบลดขนาดแต่ละไฟล์ให้ไม่เกิน 500 กิโลไบต์ ก่อนบันทึก</p>
               {files.length > 0 ? (
                 <ul className="text-xs text-muted-foreground">
                   {files.map((file) => (
@@ -667,6 +675,11 @@ export default function SafetyIncidentsPage() {
           <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-3 space-y-0">
             <CardTitle className="text-base">ประวัติรายงาน</CardTitle>
             <div className="flex flex-wrap items-end gap-2">
+              <DocumentPrintLocaleToggle
+                printLocale={printLocale}
+                setPrintLocale={setPrintLocale}
+                showLabel
+              />
               <div className="space-y-1">
                 <Label className="text-xs">วันที่เกิดเหตุ</Label>
                 <Input
@@ -728,7 +741,7 @@ export default function SafetyIncidentsPage() {
                     <span className="font-medium">วันที่เกิดเหตุ {formatStoredDateThaiBE(row.incidentDate)}</span>
                     <Badge variant="secondary">{safetyIncidentKindLabel(row.kind)}</Badge>
                     <Badge variant="outline">{safetyIncidentInjuryLabel(row)}</Badge>
-                    <Badge>{row.status}</Badge>
+                    <Badge>{safetyIncidentStatusLabel(row.status)}</Badge>
                   </div>
                   <div className="flex items-center gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={() => setDetailId(row.id)}>
@@ -772,7 +785,7 @@ export default function SafetyIncidentsPage() {
                         rel="noreferrer"
                         className="text-primary underline"
                       >
-                        {isPdfAttachment(photo) ? `PDF · ${photo.fileName}` : photo.fileName}
+                        {isPdfAttachment(photo) ? `ไฟล์เอกสาร · ${photo.fileName}` : photo.fileName}
                       </a>
                     ))}
                   </div>
@@ -798,6 +811,8 @@ export default function SafetyIncidentsPage() {
             firebaseApp={firebaseApp}
             onPrint={printIncident}
             printing={Boolean(detailIncident && printingId === detailIncident.id)}
+            printLocale={printLocale}
+            setPrintLocale={setPrintLocale}
           />
         ) : null}
       </div>

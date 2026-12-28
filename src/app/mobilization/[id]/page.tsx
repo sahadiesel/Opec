@@ -346,9 +346,13 @@ export default function MobilizationDetailPage({ params }: { params: Promise<{ i
   const { data: drugPanelDoc } = useDoc<{
     substances?: DrugTestPanelSubstance[];
     validityDays?: number;
+    minBodyTemperatureC?: number;
     maxBodyTemperatureC?: number;
+    minBloodPressureSystolic?: number;
     maxBloodPressureSystolic?: number;
+    minBloodPressureDiastolic?: number;
     maxBloodPressureDiastolic?: number;
+    minAlcoholMgPercent?: number;
     maxAlcoholMgPercent?: number;
   }>(panelDocRef as any);
   const panelSubstances = useMemo(

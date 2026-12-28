@@ -17,7 +17,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import { ArrowDownLeft, ArrowUpRight, Banknote, List, Loader2, Plus, Printer, Wallet } from 'lucide-react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Banknote, List, Loader2, Plus, Printer, Wallet } from 'lucide-react';
 import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
 import {
   htmlDateValueToTimestampMs,
@@ -29,8 +29,18 @@ import { BankAccount, CashbookEntry, PettyCashEntry, User } from '@/lib/types';
 import { useFirestore, useCollection, useMemoFirebase, useUser } from '@/firebase';
 import { collection, query, where } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
-import { canCreate, canView } from '@/lib/permissions';
-import { recordPettyCashMovement } from '@/lib/services/cashbook-bank-movement';
+import { canCreate } from '@/lib/permissions';
+import { recordInterBankTransfer, recordPettyCashMovement } from '@/lib/services/cashbook-bank-movement';
+import { InterAccountTransferDialog } from '@/components/accounting/inter-account-transfer-dialog';
+import {
+  isBankAccountUsableStatus,
+  isPettyCashLikeAccount,
+} from '@/lib/petty-cash/accounts';
+import {
+  canAccessOperationsPettyCashPage,
+  canOverseeAllPettyCashFunds,
+} from '@/lib/petty-cash/holder-access';
+import { usePettyCashHolder } from '@/hooks/use-petty-cash-holder';
 import { useAppUser } from '@/hooks/use-app-user';
 import { FirestorePermissionError } from '@/firebase/errors';
 import {
@@ -63,28 +73,6 @@ function compareMovement(
   return a.entryNo.localeCompare(b.entryNo, undefined, { numeric: true });
 }
 
-/** แปลงประเภทบัญชีจากข้อมูลเก่า/สตริงแสดงผล (เช่น "PETTY CASH") ให้เทียบได้ */
-function normalizedBankAccountTypeKey(a: Partial<BankAccount>): string {
-  return String(a.accountType ?? '')
-    .trim()
-    .toUpperCase()
-    .replace(/\s+/g, '_');
-}
-
-/** กอง Petty — รองรับข้อมูลเก่าที่อาจไม่มี accountType แต่ตั้ง bankName เป็น Petty Cash ตอนสร้าง */
-function isPettyCashLikeAccount(a: Partial<BankAccount>): boolean {
-  if (normalizedBankAccountTypeKey(a) === 'PETTY_CASH') return true;
-  const bn = String(a.bankName ?? '').trim().toLowerCase();
-  return bn === 'petty cash';
-}
-
-/** ยังใช้กองได้ — ข้อมูลเก่าอาจไม่มีฟิลด์ status (เดิม query status==ACTIVE ทำให้ไม่เห็นกอง) */
-function isPettyBankAccountUsableStatus(a: Partial<BankAccount>): boolean {
-  const s = a.status;
-  if (s == null || String(s).trim() === '') return true;
-  const u = String(s).trim().toUpperCase();
-  return u !== 'INACTIVE';
-}
 
 /** คำอธิบายรายการที่ฝ่ายบัญชีลงในสมุดกลาง — ฝั่ง Petty ไม่ใช่ “รายรับ-รายจ่าย P&L” แต่คือ เงินเข้า-ออกกอง */
 function ledgerLineLabelForPettyFund(
@@ -115,9 +103,19 @@ export default function OperationsPettyCashPage() {
   const firestore = useFirestore();
   const { toast } = useToast();
 
+  const { isHolder } = usePettyCashHolder(currentUser);
+  const accessUser = useMemo(() => {
+    if (!currentUser) return null;
+    return isHolder ? { ...currentUser, pettyCashHolder: true } : currentUser;
+  }, [currentUser, isHolder]);
+
   const allowed = useMemo(
-    () => (currentUser ? canView(currentUser, 'operations_petty_cash') : false),
-    [currentUser],
+    () => (accessUser ? canAccessOperationsPettyCashPage(accessUser) : false),
+    [accessUser],
+  );
+  const overseeAllFunds = useMemo(
+    () => canOverseeAllPettyCashFunds(accessUser),
+    [accessUser],
   );
 
   const canCreateBankAccounts = useMemo(
@@ -137,10 +135,16 @@ export default function OperationsPettyCashPage() {
     return query(collection(firestore, 'bank_accounts'), where('bankName', '==', 'Petty Cash'));
   }, [firestore, firebaseUser, allowed]);
 
+  const allBankAccountsQuery = useMemoFirebase(() => {
+    if (!firestore || !firebaseUser || !allowed) return null;
+    return collection(firestore, 'bank_accounts');
+  }, [firestore, firebaseUser, allowed]);
+
   const { data: pettyByType, isLoading: loadingPettyByType, error: errorPettyByType } =
     useCollection<BankAccount>(pettyAccountsByTypeQuery as any);
   const { data: pettyByName, isLoading: loadingPettyByName, error: errorPettyByName } =
     useCollection<BankAccount>(pettyAccountsByBankNameQuery as any);
+  const { data: allBankAccounts } = useCollection<BankAccount>(allBankAccountsQuery);
 
   const mergedPettyBankRows = useMemo(() => {
     const m = new Map<string, BankAccount>();
@@ -153,14 +157,25 @@ export default function OperationsPettyCashPage() {
   const bankPettyListError = errorPettyByType ?? errorPettyByName;
   const loadingPetty = loadingPettyByType || loadingPettyByName;
 
-  const pettyAccounts = useMemo(
-    () =>
-      mergedPettyBankRows
-        .filter(isPettyCashLikeAccount)
-        .filter(isPettyBankAccountUsableStatus)
-        .sort((a, b) => String(a.accountCode || '').localeCompare(String(b.accountCode || ''))),
-    [mergedPettyBankRows],
-  );
+  const pettyAccounts = useMemo(() => {
+    const uid = currentUser?.id || '';
+    return mergedPettyBankRows
+      .filter(isPettyCashLikeAccount)
+      .filter(isBankAccountUsableStatus)
+      .filter((a) => {
+        if (overseeAllFunds) return true;
+        return String(a.holderUserId || '') === uid;
+      })
+      .sort((a, b) => String(a.accountCode || '').localeCompare(String(b.accountCode || '')));
+  }, [mergedPettyBankRows, overseeAllFunds, currentUser?.id]);
+
+  const transferAccounts = useMemo(() => {
+    const map = new Map<string, BankAccount>();
+    for (const a of [...(allBankAccounts ?? []), ...mergedPettyBankRows]) {
+      if (isBankAccountUsableStatus(a)) map.set(a.id, a);
+    }
+    return [...map.values()];
+  }, [allBankAccounts, mergedPettyBankRows]);
 
   const [selectedAccountId, setSelectedAccountId] = useState('');
 
@@ -320,6 +335,8 @@ export default function OperationsPettyCashPage() {
   const [entryDate, setEntryDate] = useState(timestampToHtmlDateValue(Date.now()));
   const [saving, setSaving] = useState(false);
   const [printBusy, setPrintBusy] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferSubmitting, setTransferSubmitting] = useState(false);
 
   const closingBalance = useMemo(() => {
     if (movementRowsWithBalance.length > 0) {
@@ -439,6 +456,39 @@ export default function OperationsPettyCashPage() {
     }
   };
 
+  const handleTransfer = async (params: {
+    fromBankAccountId: string;
+    toBankAccountId: string;
+    amount: number;
+    entryDate: string;
+    memo: string;
+  }) => {
+    if (!firestore || !currentUser) return;
+    if (!params.fromBankAccountId || !params.toBankAccountId || !params.amount || params.amount <= 0) {
+      toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'เลือกบัญชีต้นทาง/ปลายทาง และยอดโอน' });
+      return;
+    }
+    const fromAcc = transferAccounts.find((a) => a.id === params.fromBankAccountId);
+    if (fromAcc && Number(fromAcc.currentBalance) + 0.0001 < params.amount) {
+      toast({ variant: 'destructive', title: 'ยอดไม่พอ', description: 'ยอดคงเหลือของบัญชีต้นทางไม่พอสำหรับโอน' });
+      return;
+    }
+    setTransferSubmitting(true);
+    try {
+      const { outEntryNo, inEntryNo } = await recordInterBankTransfer(firestore, currentUser as User, params);
+      toast({
+        title: 'บันทึกการโอนสำเร็จ',
+        description: `รายการ ${outEntryNo} / ${inEntryNo}`,
+      });
+      setTransferOpen(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถบันทึกได้';
+      toast({ variant: 'destructive', title: 'โอนไม่สำเร็จ', description: msg });
+    } finally {
+      setTransferSubmitting(false);
+    }
+  };
+
   if (appUserLoading || isUserLoading || !currentUser) return null;
 
   if (!allowed) {
@@ -480,7 +530,7 @@ export default function OperationsPettyCashPage() {
               <CardDescription>
                 {canCreateBankAccounts
                   ? 'ฝ่ายบัญชีเปิดบัญชีประเภท Petty Cash ที่เมนูบัญชีธนาคาร — ถ้าคุณมีสิทธิ์บัญชีเต็มสามารถสร้างกองได้จากปุ่มด้านล่าง (ฝ่ายปฏิบัติการไม่สร้างกองจากหน้านี้)'
-                  : 'ให้ฝ่ายบัญชีเปิดบัญชีประเภท Petty Cash ที่เมนูบัญชีธนาคาร และตั้งสถานะ ACTIVE — การสร้างกองทำได้เฉพาะฝ่ายบัญชีเท่านั้น'}
+                  : 'ให้ฝ่ายบัญชีเปิดบัญชีประเภท Petty Cash และกำหนดชื่อคุณเป็นผู้ถือบัญชี — จากนั้นเมนูนี้จะใช้ลงรายการรับ-จ่ายได้'}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -503,23 +553,54 @@ export default function OperationsPettyCashPage() {
                     บันทึกรับ/จ่ายเงินสดกอง Petty หน้างาน — ดูรายการโอนจากฝ่ายบัญชีในตารางด้านล่าง
                   </CardDescription>
                 </div>
-                {selectedAccount ? (
-                  <div className="shrink-0 rounded-lg border bg-muted/40 px-4 py-2 text-right">
-                    <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
-                      ยอดคงเหลือปัจจุบัน
-                    </p>
-                    <p className="font-mono text-xl font-black tabular-nums text-primary">
-                      {selectedAccount.currency}{' '}
-                      {(Number(selectedAccount.currentBalance) || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </p>
-                  </div>
-                ) : null}
+                <div className="flex shrink-0 flex-col items-end gap-2">
+                  {selectedAccount ? (
+                    <div className="rounded-lg border bg-muted/40 px-4 py-2 text-right">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                        ยอดคงเหลือปัจจุบัน
+                      </p>
+                      <p className="font-mono text-xl font-black tabular-nums text-primary">
+                        {selectedAccount.currency}{' '}
+                        {(Number(selectedAccount.currentBalance) || 0).toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </p>
+                      {selectedAccount.holderName ? (
+                        <p className="mt-1 text-[11px] text-muted-foreground">ผู้ถือบัญชี: {selectedAccount.holderName}</p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-10 gap-2 font-semibold"
+                    onClick={() => setTransferOpen(true)}
+                    disabled={!selectedAccountId}
+                  >
+                    <ArrowLeftRight className="h-4 w-4" /> โอนระหว่างบัญชี
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent>
                 <div className="flex flex-col gap-3 xl:flex-row xl:items-end">
+                  {pettyAccounts.length > 1 ? (
+                    <div className="w-full space-y-1.5 sm:w-auto xl:w-[16rem]">
+                      <Label>กอง Petty</Label>
+                      <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
+                        <SelectTrigger className="h-11">
+                          <SelectValue placeholder="เลือกกอง" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {pettyAccounts.map((a) => (
+                            <SelectItem key={a.id} value={a.id}>
+                              {a.accountCode} — {a.accountName}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
                   <div className="w-full space-y-1.5 sm:w-auto xl:w-[11rem]">
                     <Label>วันที่</Label>
                     <DatePickerThaiBE
@@ -764,6 +845,18 @@ export default function OperationsPettyCashPage() {
             </Card>
           </>
         )}
+
+        {transferOpen ? (
+          <InterAccountTransferDialog
+            open={transferOpen}
+            onOpenChange={setTransferOpen}
+            accounts={transferAccounts}
+            fromAccounts={pettyAccounts}
+            defaultFromId={selectedAccountId}
+            submitting={transferSubmitting}
+            onSubmit={handleTransfer}
+          />
+        ) : null}
       </div>
     </AppShell>
   );

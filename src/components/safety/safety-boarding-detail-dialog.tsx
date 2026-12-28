@@ -40,7 +40,12 @@ import { DRUG_TEST_RESULT_OPTIONS, drugTestResultLabel } from '@/lib/safety/drug
 import { MAX_WORKER_DRUG_TEST_ATTACHMENTS, uploadWorkerDrugTestPhoto } from '@/lib/storage/worker-drug-test-photos';
 import { deleteSafetyPersonPhotos } from '@/lib/storage/safety-photos';
 import { isPdfAttachment } from '@/lib/storage/worker-credential-attachment';
-import { resolveVitalThresholds, drugTestVitalsPass } from '@/lib/safety/vital-thresholds';
+import {
+  resolveVitalThresholds,
+  drugTestVitalsPass,
+  drugTestVitalsWithinInputRange,
+  vitalInputRangeMessageTh,
+} from '@/lib/safety/vital-thresholds';
 import { sanitizeFirestorePayload } from '@/lib/utils';
 import { writeAuditLog } from '@/lib/services/audit-service';
 import { Loader2, Printer } from 'lucide-react';
@@ -152,6 +157,10 @@ export function SafetyBoardingDetailDialog({
     const alc = parseOptionalNumber(alcohol);
     if (temp == null || sys == null || dia == null || alc == null) {
       setError('ใส่อุณหภูมิ ความดัน และผลแอลกอฮอล์');
+      return;
+    }
+    if (!drugTestVitalsWithinInputRange({ bodyTemperatureC: temp, bloodPressureSystolic: sys, bloodPressureDiastolic: dia, alcoholMgPercent: alc })) {
+      setError(vitalInputRangeMessageTh());
       return;
     }
     if (locationType === 'OTHER' && !locationOther.trim()) {

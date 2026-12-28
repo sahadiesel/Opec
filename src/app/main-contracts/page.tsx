@@ -15,9 +15,10 @@ import { DocumentListFilterBar } from '@/components/documents/document-list-filt
 import { DocumentStatusFilterSelect } from '@/components/documents/document-status-filter-select';
 import {
   buildYearCeOptions,
-  currentMonthMm,
-  currentYearCe,
+  MONTH_SCOPE_ALL,
+  YEAR_SCOPE_ALL,
   ymMatchesYearMonthScope,
+  type YearScopeValue,
 } from '@/lib/date/year-month-scope-filter';
 import { timestampToHtmlDateValue } from '@/lib/date-thai';
 import {
@@ -68,9 +69,9 @@ export default function MainContractsPage() {
   const [deleteTarget, setDeleteTarget] = useState<MainContract | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
-  const [yearFilterCe, setYearFilterCe] = useState(() => currentYearCe());
-  const [monthScope, setMonthScope] = useState(() => currentMonthMm());
-  const [statusFilter, setStatusFilter] = useState<'all' | string>('all');
+  const [yearFilterCe, setYearFilterCe] = useState<YearScopeValue>(() => YEAR_SCOPE_ALL);
+  const [monthScope, setMonthScope] = useState(() => MONTH_SCOPE_ALL);
+  const [statusFilter, setStatusFilter] = useState<'all' | string>('active');
   const [newContract, setNewContract] = useState<Partial<MainContract>>({
     title: '',
     contractNumber: getPreviewPattern('main_contract'),
@@ -316,15 +317,16 @@ export default function MainContractsPage() {
           yearOptionsCe={yearOptionsCe}
           onYearCeChange={setYearFilterCe}
           onMonthScopeChange={setMonthScope}
+          allowAllYears
           extraFilters={
             <DocumentStatusFilterSelect
               value={statusFilter}
               onValueChange={setStatusFilter}
               options={[
-                { value: 'pending', label: 'รอดำเนินการ' },
-                { value: 'active', label: 'ใช้งาน' },
-                { value: 'expired', label: 'หมดอายุ' },
-                { value: 'cancelled', label: 'ยกเลิก' },
+                { value: 'pending', label: 'PENDING' },
+                { value: 'active', label: 'ACTIVE' },
+                { value: 'expired', label: 'EXPIRED' },
+                { value: 'cancelled', label: 'CANCELLED' },
               ]}
             />
           }

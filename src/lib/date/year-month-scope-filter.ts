@@ -4,6 +4,10 @@ export const MONTH_SCOPE_LAST_2 = 'LAST_2';
 export const MONTH_SCOPE_LAST_3 = 'LAST_3';
 /** ทุกเดือนในปีที่เลือก */
 export const MONTH_SCOPE_ALL = 'ALL';
+/** ทุกปี (ไม่จำกัดปี ค.ศ.) */
+export const YEAR_SCOPE_ALL = 'ALL';
+
+export type YearScopeValue = number | typeof YEAR_SCOPE_ALL;
 
 export type MonthScopeLookback = typeof MONTH_SCOPE_LAST_2 | typeof MONTH_SCOPE_LAST_3;
 
@@ -27,6 +31,20 @@ const TH_MONTH_SHORT = [
 
 export function isMonthScopeAll(v: string): boolean {
   return v === MONTH_SCOPE_ALL;
+}
+
+export function isYearScopeAll(yearScope: YearScopeValue): boolean {
+  return yearScope === YEAR_SCOPE_ALL;
+}
+
+export function yearScopeToSelectValue(yearScope: YearScopeValue): string {
+  return isYearScopeAll(yearScope) ? YEAR_SCOPE_ALL : String(yearScope);
+}
+
+export function parseYearScopeFromSelect(value: string): YearScopeValue {
+  if (value === YEAR_SCOPE_ALL) return YEAR_SCOPE_ALL;
+  const y = Number(value);
+  return Number.isFinite(y) ? y : currentYearCe();
 }
 
 export function isMonthScopeLookback(v: string): v is MonthScopeLookback {
@@ -92,14 +110,26 @@ export function resolveYearMonthScopeSet(
 
 export function ymMatchesYearMonthScope(
   ym: string | null | undefined,
-  yearCe: number,
+  yearCe: YearScopeValue,
   monthScope: string,
   asOf?: Date,
 ): boolean {
   if (!ym) return false;
   const key = String(ym).trim().slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(key)) return false;
-  return resolveYearMonthScopeSet(yearCe, monthScope, asOf).has(key);
+  if (isYearScopeAll(yearCe)) {
+    if (isMonthScopeAll(monthScope)) return true;
+    if (isMonthScopeLookback(monthScope)) {
+      return resolveYearMonthScopeSet(currentYearCe(asOf), monthScope, asOf).has(key);
+    }
+    const mm =
+      /^\d{2}$/.test(monthScope) && Number(monthScope) >= 1 && Number(monthScope) <= 12
+        ? monthScope
+        : null;
+    if (mm) return key.slice(5, 7) === mm;
+    return true;
+  }
+  return resolveYearMonthScopeSet(Number(yearCe), monthScope, asOf).has(key);
 }
 
 /** รายการปี ค.ศ. สำหรับ dropdown — รวมปีปัจจุบันและปีจากข้อมูล */
@@ -115,13 +145,23 @@ export function buildYearCeOptions(
   return Array.from(set).sort((a, b) => b - a);
 }
 
-export function describeYearMonthScopeFilter(yearCe: number, monthScope: string): string {
-  if (isMonthScopeAll(monthScope)) return `ทุกเดือน พ.ศ. ${yearCeToBe(yearCe)}`;
+export function describeYearMonthScopeFilter(yearCe: YearScopeValue, monthScope: string): string {
+  if (isYearScopeAll(yearCe)) {
+    if (isMonthScopeAll(monthScope)) return 'ทุกเดือน ทุกปี';
+    if (monthScope === MONTH_SCOPE_LAST_2) return '2 เดือนย้อนหลัง (ทุกปี)';
+    if (monthScope === MONTH_SCOPE_LAST_3) return '3 เดือนย้อนหลัง (ทุกปี)';
+    const mi = Number(monthScope);
+    if (Number.isFinite(mi) && mi >= 1 && mi <= 12) {
+      return `${TH_MONTH_SHORT[mi - 1]} ทุกปี`;
+    }
+    return 'ทุกปี';
+  }
+  if (isMonthScopeAll(monthScope)) return `ทุกเดือน พ.ศ. ${yearCeToBe(Number(yearCe))}`;
   if (monthScope === MONTH_SCOPE_LAST_2) return '2 เดือนย้อนหลัง (รวมเดือนปัจจุบัน)';
   if (monthScope === MONTH_SCOPE_LAST_3) return '3 เดือนย้อนหลัง (รวมเดือนปัจจุบัน)';
   const mi = Number(monthScope);
   if (Number.isFinite(mi) && mi >= 1 && mi <= 12) {
-    return `${TH_MONTH_SHORT[mi - 1]} พ.ศ. ${yearCeToBe(yearCe)}`;
+    return `${TH_MONTH_SHORT[mi - 1]} พ.ศ. ${yearCeToBe(Number(yearCe))}`;
   }
-  return `ปี พ.ศ. ${yearCeToBe(yearCe)}`;
+  return `ปี พ.ศ. ${yearCeToBe(Number(yearCe))}`;
 }

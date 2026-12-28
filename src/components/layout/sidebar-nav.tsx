@@ -361,6 +361,7 @@ const navGroups: NavGroup[] = [
       { key: 'mobilization', title: 'อนุมัติอุบัติเหตุ', href: '/safety/approvals', icon: ShieldCheck },
       { key: 'mobilization', title: 'ตั้งแผงงานเซฟตี้', href: '/safety/panel', icon: FlaskConical },
       { key: 'store_inventory', title: UI_LABELS.STORE, href: '/store', icon: Warehouse },
+      { key: 'store_inventory', title: 'ใบเซอร์ อุปกรณ์/PPE ใกล้หมดอายุ', href: '/store/certificates', icon: Warehouse },
       { key: 'vendors', title: UI_LABELS.VENDORS, href: '/vendors', icon: Store },
       {
         key: 'store_inventory',
@@ -518,6 +519,7 @@ function navGroupsForUser(user: User): NavGroup[] {
           ...g,
           items: [
             { key: 'store_inventory', title: UI_LABELS.STORE, href: '/store', icon: Warehouse },
+            { key: 'store_inventory', title: 'ใบเซอร์ อุปกรณ์/PPE ใกล้หมดอายุ', href: '/store/certificates', icon: Warehouse },
             { key: 'vendors', title: UI_LABELS.VENDORS, href: '/vendors', icon: Store },
             {
               key: 'store_inventory',

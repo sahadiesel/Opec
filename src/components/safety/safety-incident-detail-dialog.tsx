@@ -33,7 +33,10 @@ import {
   safetyIncidentInjuryLevel,
   safetyIncidentIsSerious,
   safetyIncidentKindLabel,
+  safetyIncidentStatusLabel,
 } from '@/lib/safety/incident-injury';
+import { DocumentPrintLocaleToggle } from '@/components/documents/document-print-locale-toggle';
+import type { PrintDocumentLocale } from '@/lib/documents/document-print-i18n';
 import {
   MAX_SAFETY_INCIDENT_ATTACHMENTS,
   SAFETY_INCIDENT_ATTACHMENT_ACCEPT,
@@ -47,10 +50,7 @@ import { writeAuditLog } from '@/lib/services/audit-service';
 import { Loader2, Printer } from 'lucide-react';
 
 function statusLabel(status: SafetyIncident['status']): string {
-  if (status === 'PENDING_APPROVAL') return 'รออนุมัติ';
-  if (status === 'APPROVED') return 'อนุมัติแล้ว';
-  if (status === 'REJECTED') return 'ไม่อนุมัติ';
-  return 'บันทึกแล้ว';
+  return safetyIncidentStatusLabel(status);
 }
 
 function recordedDateOf(incident: SafetyIncident | null): string {
@@ -90,6 +90,8 @@ export function SafetyIncidentDetailDialog({
   firebaseApp,
   onPrint,
   printing,
+  printLocale,
+  setPrintLocale,
 }: {
   incident: SafetyIncident | null;
   open: boolean;
@@ -99,6 +101,8 @@ export function SafetyIncidentDetailDialog({
   firebaseApp: FirebaseApp;
   onPrint: (row: SafetyIncident) => void;
   printing: boolean;
+  printLocale: PrintDocumentLocale;
+  setPrintLocale: (locale: PrintDocumentLocale) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -341,7 +345,7 @@ export function SafetyIncidentDetailDialog({
                   {keptPhotos.map((photo) => (
                     <div key={photo.id} className="flex items-center justify-between gap-2 rounded-md border px-2 py-1">
                       <a href={photo.downloadUrl} target="_blank" rel="noreferrer" className="truncate text-primary underline">
-                        {isPdfAttachment(photo) ? `PDF · ${photo.fileName}` : photo.fileName}
+                        {isPdfAttachment(photo) ? `ไฟล์เอกสาร · ${photo.fileName}` : photo.fileName}
                       </a>
                       <Button type="button" variant="ghost" size="sm" onClick={() => setKeptPhotos((prev) => prev.filter((item) => item.id !== photo.id))}>
                         เอาออก
@@ -395,7 +399,7 @@ export function SafetyIncidentDetailDialog({
                   <div className="flex flex-wrap gap-2">
                     {incident.photos.map((photo) => (
                       <a key={photo.id} href={photo.downloadUrl} target="_blank" rel="noreferrer" className="text-primary underline">
-                        {isPdfAttachment(photo) ? `PDF · ${photo.fileName}` : photo.fileName}
+                        {isPdfAttachment(photo) ? `ไฟล์เอกสาร · ${photo.fileName}` : photo.fileName}
                       </a>
                     ))}
                   </div>
@@ -426,10 +430,17 @@ export function SafetyIncidentDetailDialog({
         ) : null}
         <DialogFooter>
           {incident ? (
-            <Button type="button" variant="outline" disabled={printing} onClick={() => onPrint(incident)}>
-              {printing ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Printer className="mr-1 h-4 w-4" />}
-              พิมพ์
-            </Button>
+            <>
+              <DocumentPrintLocaleToggle
+                printLocale={printLocale}
+                setPrintLocale={setPrintLocale}
+                showLabel
+              />
+              <Button type="button" variant="outline" disabled={printing} onClick={() => onPrint(incident)}>
+                {printing ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Printer className="mr-1 h-4 w-4" />}
+                พิมพ์
+              </Button>
+            </>
           ) : null}
           {editing ? (
             <>

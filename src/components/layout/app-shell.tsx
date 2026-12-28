@@ -19,6 +19,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { userMayAccessPath } from '@/lib/navigation/nav-access';
 import { isClient, isStoreOfficer } from '@/lib/permissions';
+import { usePettyCashHolder } from '@/hooks/use-petty-cash-holder';
+import { withPettyCashHolderOverlay } from '@/lib/petty-cash/holder-access';
 import { fixExecutiveSpelling } from '@/lib/executive-display-fix';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -156,7 +158,9 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
 
   const { profiles } = usePermissionProfiles(user);
   const permissionProfile = profiles?.[0] ?? null;
-  const routeAllowed = user ? userMayAccessPath(user, permissionProfile, pathname) : true;
+  const { isHolder } = usePettyCashHolder(user);
+  const accessUser = user ? withPettyCashHolderOverlay(user, isHolder) : null;
+  const routeAllowed = accessUser ? userMayAccessPath(accessUser, permissionProfile, pathname) : true;
 
   const handleLogout = async () => {
     markFirestoreLoggingOut();
@@ -188,7 +192,7 @@ export function AppShell({ children, user, onLogout }: AppShellProps) {
   return (
     <SidebarProvider>
       <div className="flex min-h-screen w-full bg-background">
-        <SidebarNav user={user} profiles={profiles} />
+        <SidebarNav user={accessUser ?? user} profiles={profiles} />
         <SidebarInset className="min-w-0">
           <OpsFlowTopBar user={user} profiles={profiles} onLogout={handleLogout} />
           <main className="min-w-0 flex-1 p-6">

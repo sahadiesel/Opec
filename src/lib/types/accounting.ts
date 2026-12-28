@@ -413,6 +413,10 @@ export interface BankAccount {
   odLimit?: number;
   status: BankAccountStatus;
   notes?: string;
+  /** ผู้ถือกอง Petty Cash — users/{uid} ที่จะเห็นเมนู PCASH และลงรายการได้ */
+  holderUserId?: string;
+  holderName?: string;
+  holderStaffId?: string;
   createdAt: number;
   updatedAt: number;
 }

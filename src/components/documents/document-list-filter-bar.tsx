@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { YearMonthScopeSelects } from '@/components/accounting/year-month-scope-selects';
+import type { YearScopeValue } from '@/lib/date/year-month-scope-filter';
 import { cn } from '@/lib/utils';
 
 type DocumentListFilterBarProps = {
@@ -12,11 +13,13 @@ type DocumentListFilterBarProps = {
   onSearchChange: (value: string) => void;
   searchPlaceholder: string;
   searchAriaLabel?: string;
-  yearCe: number;
+  yearCe: YearScopeValue;
   monthScope: string;
   yearOptionsCe: number[];
-  onYearCeChange: (yearCe: number) => void;
+  onYearCeChange: (yearCe: YearScopeValue) => void;
   onMonthScopeChange: (monthScope: string) => void;
+  /** ตัวเลือก «ทุกปี» ในช่องปี */
+  allowAllYears?: boolean;
   /** เช่น Select สถานะ / คู่ค้า */
   extraFilters?: ReactNode;
   /** ปุ่มขวา เช่น สร้าง / พิมพ์ */
@@ -40,6 +43,7 @@ export function DocumentListFilterBar({
   yearOptionsCe,
   onYearCeChange,
   onMonthScopeChange,
+  allowAllYears,
   extraFilters,
   actions,
   className,
@@ -71,6 +75,7 @@ export function DocumentListFilterBar({
           yearOptionsCe={yearOptionsCe}
           onYearCeChange={onYearCeChange}
           onMonthScopeChange={onMonthScopeChange}
+          allowAllYears={allowAllYears}
           yearTriggerClassName="h-11 w-[7.5rem]"
           monthTriggerClassName="h-11 w-[9.5rem]"
         />

@@ -15,7 +15,6 @@ import {
   Info, 
   Trash2,
   Wallet,
-  Loader2,
   ArrowLeftRight
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
@@ -27,21 +26,11 @@ import { deleteDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { useToast } from '@/hooks/use-toast';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { canView, canCreate } from '@/lib/permissions';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { DatePickerThaiBE } from '@/components/date/date-picker-thai-be';
-import { htmlDateValueToTimestampMs, timestampToHtmlDateValue } from '@/lib/date-thai';
 import { recordInterBankTransfer } from '@/lib/services/cashbook-bank-movement';
 import { syncBankCurrentBalanceIfDrift } from '@/lib/services/bank-balance-reconcile';
 import { computeOdBalanceDelta, formatSignedBahtDelta, hasConfiguredOdLimit, isCurrentBankAccount } from '@/lib/bank-account-od';
+import { InterAccountTransferDialog } from '@/components/accounting/inter-account-transfer-dialog';
+import { isPettyCashLikeAccount } from '@/lib/petty-cash/accounts';
 
 function accountTypeLabel(t: BankAccountType | string): string {
   switch (t) {
@@ -89,11 +78,6 @@ export default function BankAccountsPage() {
 
   const [transferOpen, setTransferOpen] = useState(false);
   const [transferSubmitting, setTransferSubmitting] = useState(false);
-  const [fromId, setFromId] = useState('');
-  const [toId, setToId] = useState('');
-  const [transferAmount, setTransferAmount] = useState(0);
-  const [transferDate, setTransferDate] = useState(timestampToHtmlDateValue(Date.now()));
-  const [transferMemo, setTransferMemo] = useState('โอนระหว่างบัญชี');
   const [searchQuery, setSearchQuery] = useState('');
 
   const accountsQuery = useMemoFirebase(() => {
@@ -115,6 +99,7 @@ export default function BankAccountsPage() {
         acc.accountNumber,
         acc.accountType,
         acc.status,
+        acc.holderName,
       ]
         .filter(Boolean)
         .join(' ')
@@ -153,29 +138,26 @@ export default function BankAccountsPage() {
     };
   }, [firestore, accountIdsKey, canReconcileBalances, toast]);
 
-  const handleTransfer = async () => {
+  const handleTransfer = async (params: {
+    fromBankAccountId: string;
+    toBankAccountId: string;
+    amount: number;
+    entryDate: string;
+    memo: string;
+  }) => {
     if (!firestore || !currentUser) return;
-    if (!fromId || !toId || !transferAmount || transferAmount <= 0) {
+    if (!params.fromBankAccountId || !params.toBankAccountId || !params.amount || params.amount <= 0) {
       toast({ variant: 'destructive', title: 'ข้อมูลไม่ครบ', description: 'เลือกบัญชีต้นทาง/ปลายทาง และยอดโอน' });
       return;
     }
     setTransferSubmitting(true);
     try {
-      const { outEntryNo, inEntryNo } = await recordInterBankTransfer(firestore, currentUser, {
-        fromBankAccountId: fromId,
-        toBankAccountId: toId,
-        amount: transferAmount,
-        entryDate: transferDate,
-        memo: transferMemo,
-      });
+      const { outEntryNo, inEntryNo } = await recordInterBankTransfer(firestore, currentUser, params);
       toast({
         title: 'บันทึกการโอนสำเร็จ',
         description: `รายการ ${outEntryNo} / ${inEntryNo}`,
       });
       setTransferOpen(false);
-      setFromId('');
-      setToId('');
-      setTransferAmount(0);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ไม่สามารถบันทึกได้';
       toast({ variant: 'destructive', title: 'โอนไม่สำเร็จ', description: msg });
@@ -260,78 +242,15 @@ export default function BankAccountsPage() {
           </div>
         </div>
 
-        <Dialog open={transferOpen} onOpenChange={setTransferOpen}>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>โอนระหว่างบัญชี</DialogTitle>
-              <DialogDescription>
-                สร้างคู่รายการรับ/จ่ายใน Cashbook และปรับยอดบัญชีทั้งสองบัญชี
-              </DialogDescription>
-            </DialogHeader>
-            <div className="grid gap-4 py-2">
-              <div className="space-y-2">
-                <Label>จากบัญชี</Label>
-                <Select value={fromId} onValueChange={setFromId}>
-                  <SelectTrigger className="h-11">
-                    <SelectValue placeholder="เลือกบัญชีต้นทาง" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {accounts?.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.accountCode} — {b.bankName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>ไปบัญชี</Label>
-                <Select value={toId} onValueChange={setToId}>
-                  <SelectTrigger className="h-11">
-                    <SelectValue placeholder="เลือกบัญชีปลายทาง" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {accounts?.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.accountCode} — {b.bankName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>วันที่ทำรายการ</Label>
-                <DatePickerThaiBE
-                  className="h-11"
-                  value={htmlDateValueToTimestampMs(transferDate)}
-                  onChange={(ms) => setTransferDate(timestampToHtmlDateValue(ms))}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>จำนวนเงิน</Label>
-                <Input
-                  type="number"
-                  className="h-11 font-bold text-lg"
-                  value={transferAmount || ''}
-                  onChange={(e) => setTransferAmount(parseFloat(e.target.value) || 0)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>หมายเหตุ</Label>
-                <Input className="h-11" value={transferMemo} onChange={(e) => setTransferMemo(e.target.value)} />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setTransferOpen(false)} disabled={transferSubmitting}>
-                ยกเลิก
-              </Button>
-              <Button className="font-bold" onClick={handleTransfer} disabled={transferSubmitting}>
-                {transferSubmitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                บันทึกการโอน
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {transferOpen ? (
+          <InterAccountTransferDialog
+            open={transferOpen}
+            onOpenChange={setTransferOpen}
+            accounts={accounts ?? []}
+            submitting={transferSubmitting}
+            onSubmit={handleTransfer}
+          />
+        ) : null}
 
         <Card className="shadow-lg border-none overflow-hidden">
           <CardContent className="p-0">
@@ -363,6 +282,9 @@ export default function BankAccountsPage() {
                         <div className="flex flex-col">
                           <span className="font-bold text-base text-primary">{acc.bankName}</span>
                           <span className="text-xs text-muted-foreground font-medium">{acc.accountName}</span>
+                          {isPettyCashLikeAccount(acc) && acc.holderName ? (
+                            <span className="text-[11px] text-muted-foreground">ผู้ถือบัญชี: {acc.holderName}</span>
+                          ) : null}
                         </div>
                       </TableCell>
                       <TableCell className="font-mono text-sm">{acc.accountNumber}</TableCell>

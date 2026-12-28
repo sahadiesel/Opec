@@ -689,6 +689,17 @@ export function getPermissions(
 
   if (ADMIN_ONLY_MODULE_KEYS.has(moduleKey)) return clonePermission(NO_ACCESS);
 
+  /** ผู้ถือกอง Petty Cash — เปิดเมนูลงรายการของตนเอง แม้บทบาทปกติไม่มีสิทธิ์นี้ */
+  if (moduleKey === 'operations_petty_cash' && (u.pettyCashHolder || (u.pettyCashAccountIds?.length ?? 0) > 0)) {
+    return clonePermission({
+      view: true,
+      create: true,
+      edit: true,
+      delete: false,
+      approve: false,
+    });
+  }
+
   /** เจ้าหน้าที่บัญชี — เมทริกซ์เฉพาะ (menu-permissions) ก่อน branch บัญชี/ภายในแบบเต็ม */
   if (isAccountingOfficer(u)) {
     return clonePermission(getAccountingOfficerModulePermission(moduleKey));
@@ -776,11 +787,21 @@ export function getPermissions(
 
   /**
    * Petty Cash หน้างาน — ผู้จัดการปฏิบัติการ (operations_manager) + แอดมิน
+   * และผู้ถือกองที่ถูกกำหนดบนบัญชี (pettyCashHolder)
    * รองรับ matrix / assigned role ที่ยังไม่ sync กับ getPrimaryLegacyRole (เช่นเดียวกับ draft_invoices)
    * ต้องสอดคล้อง firestore — ถ้าเปิดในแอปกว้างกว่า rules จะ query bank_accounts ได้ว่างทั้งที่มีกอง Petty อยู่จริง
    */
   if (moduleKey === 'operations_petty_cash') {
     if (isSystemAdmin(u) || isSimpleAdmin(u)) return clonePermission(FULL_ACCESS);
+    if (u.pettyCashHolder || (u.pettyCashAccountIds?.length ?? 0) > 0) {
+      return clonePermission({
+        view: true,
+        create: true,
+        edit: true,
+        delete: false,
+        approve: false,
+      });
+    }
     if (isOperationManager(u)) return clonePermission(FULL_ACCESS);
     if (
       isOperationsPillarExecutive(u) &&

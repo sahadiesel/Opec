@@ -334,46 +334,43 @@ export function PoQuotaQueueTable({
 
   return (
     <div className="w-full min-w-0">
-      <Table className="w-full min-w-[920px] table-fixed">
+      <Table className="w-full min-w-[860px] table-fixed">
         <TableHeader className="bg-muted/40">
           <TableRow>
-            <TableHead className="pl-4 sm:pl-6 font-bold w-[27%] min-w-[11rem]">
+            <TableHead className="h-7 pl-4 sm:pl-6 py-1 font-bold w-[49%] min-w-[16rem]">
               PO Active / ลูกค้า
             </TableHead>
-            <TableHead className="font-bold hidden md:table-cell w-[15%] min-w-[5.5rem]">
-              ลูกค้า
-            </TableHead>
             <TableHead
-              className="text-center font-bold w-[6%] min-w-[2.25rem] px-0.5 tabular-nums text-[11px] sm:text-xs"
+              className="h-7 text-center font-bold w-[6%] min-w-[2.25rem] px-0.5 py-1 tabular-nums text-[11px] sm:text-xs"
               title="โควต้าตามบรรทัด PO"
             >
               โควต้า
             </TableHead>
             <TableHead
-              className="text-center font-bold w-[6%] min-w-[2.25rem] px-0.5 tabular-nums text-[11px] sm:text-xs"
+              className="h-7 text-center font-bold w-[6%] min-w-[2.25rem] px-0.5 py-1 tabular-nums text-[11px] sm:text-xs"
               title="จองโควต้าแล้ว (ยังไม่ถอน / ไม่ปิดรายการ)"
             >
               มอบหมาย
             </TableHead>
             <TableHead
-              className={`${Q_STATUS_HEAD_L} w-[7%] min-w-[2.5rem] px-0.5 text-[10px] leading-tight sm:text-[11px] tabular-nums`}
+              className={`${Q_STATUS_HEAD_L} h-7 w-[7%] min-w-[2.5rem] px-0.5 py-1 text-[10px] leading-tight sm:text-[11px] tabular-nums`}
               title="ขึ้นไซต์และเริ่มงานแล้ว (บันทึกวันเริ่มงาน / เริ่มงานแล้ว / ACTIVE)"
             >
               On-site
             </TableHead>
             <TableHead
-              className={`${Q_STATUS_HEAD_M} w-[7%] min-w-[2.5rem] px-0.5 text-[10px] leading-tight sm:text-[11px] tabular-nums`}
+              className={`${Q_STATUS_HEAD_M} h-7 w-[7%] min-w-[2.5rem] px-0.5 py-1 text-[10px] leading-tight sm:text-[11px] tabular-nums`}
               title="จองโควต้าแล้วแต่ยังรอ mobilization หรือยังไม่เริ่มงานบนไซต์"
             >
               Standby
             </TableHead>
             <TableHead
-              className={`${Q_STATUS_HEAD_R} w-[7%] min-w-[2.5rem] px-0.5 tabular-nums text-[11px] sm:text-xs`}
+              className={`${Q_STATUS_HEAD_R} h-7 w-[7%] min-w-[2.5rem] px-0.5 py-1 tabular-nums text-[11px] sm:text-xs`}
               title="โควต้าที่ยังว่างจากโควต้ารวม"
             >
               โควต้าว่าง
             </TableHead>
-            <TableHead className="text-right pr-4 sm:pr-6 font-bold w-[25%] min-w-[11.5rem]">
+            <TableHead className="h-7 text-right pr-4 sm:pr-6 py-1 font-bold w-[18%] min-w-[11.5rem]">
               ดำเนินการ
             </TableHead>
           </TableRow>
@@ -396,20 +393,19 @@ export function PoQuotaQueueTable({
           const linesExpanded = expandedBundleKeys.has(bundleKey);
           return (
             <Fragment key={bundleKey}>
-              <TableRow className="align-top">
-                <TableCell className="pl-4 sm:pl-6 py-4">
-                  <div className="flex flex-col gap-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Layers className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-                      <Badge variant="outline" className="text-[10px] font-semibold shrink-0">
+              <TableRow className="align-middle">
+                <TableCell className="pl-4 sm:pl-6 py-[0.4125rem]">
+                  <div className="flex h-[4.125rem] flex-col justify-center gap-0.5 min-w-0">
+                    <div className="flex h-[1.375rem] items-center gap-1.5 min-w-0">
+                      <Layers className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+                      <Badge variant="outline" className="text-[10px] font-semibold shrink-0 px-1.5 py-0">
                         {workModeBadgeLabel(workMode)}
                       </Badge>
-                      <span className="text-[11px] text-muted-foreground font-mono truncate max-w-[220px]" title={bundleKey}>
-                        {!isOrphan ? bundleKey : pos[0]?.poCode}
+                      <span className="font-semibold text-xs leading-none truncate min-w-0" title={cust?.name ?? undefined}>
+                        {cust?.name ?? '—'}
                       </span>
                     </div>
-                    <span className="font-semibold text-sm leading-snug">{cust?.name ?? '—'}</span>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="h-[1.1rem] truncate text-[11px] text-muted-foreground leading-[1.1rem]" title={poCodesLine}>
                       <span className="font-medium text-foreground">PO ในชุด:</span> {poCodesLine}
                     </p>
                     {activeLines.length > 0 ? (
@@ -417,46 +413,43 @@ export function PoQuotaQueueTable({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="h-7 px-1.5 -ml-1.5 mt-0.5 w-fit text-[11px] font-semibold text-primary hover:bg-primary/10"
+                        className="h-[1.375rem] px-1 -ml-1 w-fit text-[10px] font-semibold text-primary hover:bg-primary/10"
                         onClick={() => toggleBundleLineDetails(bundleKey)}
                       >
                         {linesExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5 mr-1 shrink-0" />
+                          <ChevronDown className="h-3 w-3 mr-0.5 shrink-0" />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5 mr-1 shrink-0" />
+                          <ChevronRight className="h-3 w-3 mr-0.5 shrink-0" />
                         )}
                         {linesExpanded
                           ? 'ซ่อนรายละเอียดบรรทัดโควต้า'
                           : `ขยายรายละเอียด (${activeLines.length} บรรทัด)`}
                       </Button>
                     ) : (
-                      <p className="text-[10px] text-muted-foreground pt-0.5">ไม่มีบรรทัดโควต้า active</p>
+                      <p className="h-[1.375rem] text-[10px] text-muted-foreground leading-[1.375rem]">ไม่มีบรรทัดโควต้า active</p>
                     )}
                   </div>
                 </TableCell>
-                <TableCell className="hidden md:table-cell text-sm text-muted-foreground max-w-[180px]">
-                  {cust?.name ?? '—'}
-                </TableCell>
-                <TableCell className="text-center font-semibold tabular-nums px-0.5 text-sm">
+                <TableCell className="text-center font-semibold tabular-nums px-0.5 py-[0.4125rem] text-sm">
                   {totals.required}
                 </TableCell>
-                <TableCell className="text-center tabular-nums px-0.5 text-sm">{totals.assigned}</TableCell>
-                <TableCell className={`${Q_STATUS_CELL_L} tabular-nums px-0.5 py-3 align-middle text-sm`}>
+                <TableCell className="text-center tabular-nums px-0.5 py-[0.4125rem] text-sm">{totals.assigned}</TableCell>
+                <TableCell className={`${Q_STATUS_CELL_L} tabular-nums px-0.5 py-[0.4125rem] align-middle text-sm`}>
                   <span className="font-semibold text-emerald-800">{totals.onSite}</span>
                 </TableCell>
-                <TableCell className={`${Q_STATUS_CELL_M} tabular-nums px-0.5 py-3 align-middle text-sm`}>
+                <TableCell className={`${Q_STATUS_CELL_M} tabular-nums px-0.5 py-[0.4125rem] align-middle text-sm`}>
                   <span className="font-semibold text-sky-800">{totals.onStandby}</span>
                 </TableCell>
-                <TableCell className={`${Q_STATUS_CELL_R} px-0.5 py-3 align-middle`}>
+                <TableCell className={`${Q_STATUS_CELL_R} px-0.5 py-[0.4125rem] align-middle`}>
                   <Badge className="bg-amber-100 text-amber-900 border-amber-200 font-bold tabular-nums text-xs px-1.5 py-0">
                     {totals.openSlots}
                   </Badge>
                 </TableCell>
-                <TableCell className="text-right pr-4 sm:pr-6 py-4 align-middle">
-                  <div className="flex flex-col items-stretch gap-1 min-w-0">
+                <TableCell className="text-right pr-4 sm:pr-6 py-[0.4125rem] align-middle">
+                  <div className="ml-auto flex w-full max-w-[11.5rem] flex-col items-stretch gap-1">
                     <Button
                       size="sm"
-                      className="h-8 text-xs font-semibold whitespace-nowrap justify-center"
+                      className="h-7 w-full px-2 text-[11px] font-semibold whitespace-nowrap justify-center"
                       asChild
                     >
                       <Link href={assignHref}>
@@ -466,7 +459,7 @@ export function PoQuotaQueueTable({
                     <Button
                       variant="outline"
                       size="sm"
-                      className="h-8 text-xs whitespace-nowrap justify-center"
+                      className="h-7 w-full px-2 text-[11px] font-semibold whitespace-nowrap justify-center"
                       asChild
                     >
                       <Link href={secondaryHref}>
@@ -478,7 +471,7 @@ export function PoQuotaQueueTable({
               </TableRow>
               {linesExpanded && activeLines.length > 0 ? (
               <TableRow key={`${bundleKey}-lines`} className="border-b-2">
-                <TableCell colSpan={8} className="p-0 bg-muted/15">
+                <TableCell colSpan={7} className="p-0 bg-muted/15">
                   <div className="px-3 py-3 sm:px-4 md:pl-8 w-full min-w-0 overflow-x-auto">
                     <Table className="w-full min-w-[680px] table-fixed">
                       <TableHeader className="bg-transparent">
