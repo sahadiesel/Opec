@@ -61,11 +61,14 @@ Re-run: `npx tsx scripts/generate-role-permission-matrix.ts`
 | `workers` — ทะเบียนคนงาน | VCEDA | VCEDA | VCE | VCEA | VCEDA | — | — | VCEDA | VCEA | — | VCEDA | — | V | — | V |
 | `worker_documents` — เอกสารบุคลากรกลาง | VCEDA | VCEDA | VCE | VCE | VCEDA | — | — | VCEDA | V | — | VCEDA | — | — | — | V |
 | `office_staff` — พนักงานออฟฟิศ | VCEDA | VCEDA | — | VCE | VCEDA | — | — | VCEDA | — | — | VCEDA | — | — | — | V |
+| `bank_registry` — ทะเบียนธนาคาร | VCEDA | VCEDA | VCEDA | — | VCEDA | — | — | VCEDA | — | — | VCEDA | — | — | — | V |
+| `sso_hospital_registry` — ทะเบียนโรงพยาบาล สปส. | VCEDA | VCEDA | VCEDA | — | VCEDA | — | — | VCEDA | — | — | VCEDA | — | — | — | V |
 | `cash_advances` — เบิกเงินล่วงหน้า | VCEDA | VCEDA | — | VCEDA | — | — | — | VCEDA | — | — | VCEDA | V | — | VC | V |
 | `employee_self_profile` — โปรไฟล์ของฉัน | VCEDA | VCE | VCE | VCE | VCE | VCE | VCE | VCE | VCE | — | VCE | VCE | — | VCE | V |
 | `waves` — กลุ่มรอบการทำงาน | VCEDA | VCEDA | VCEDA | VCE | VCEDA | — | — | VCEDA | VCEDA | — | VCEDA | VCEA | — | — | V |
 | `assignments` — การมอบหมายงาน | VCEDA | VCEDA | VCEDA | VCE | VCEDA | — | — | VCEDA | VCEDA | — | VCEDA | VCEA | — | — | V |
 | `mobilization` — การเตรียมส่งตัว | VCEDA | VCEDA | VCEDA | VCE | VCEDA | — | — | VCEDA | VCEDA | — | VCEDA | VCEA | — | — | V |
+| `safety` — งานด้านความปลอดภัย | VCEDA | VCEA | — | — | — | — | — | VCEA | VCE | — | — | — | — | — | V |
 | `draft_invoices` — รายการใบแจ้งหนี้ — เรียกเก็บลูกค้า | VCEDA | VCEDA | — | — | V | — | — | VCEDA | — | — | VCEDA | VCEA | — | — | V |
 | `operations_petty_cash` — Petty Cash — เบิกจ่ายหน้างาน | VCEDA | — | — | — | — | — | — | VCEDA | — | — | — | — | — | — | V |
 | `vendors` — คู่ค้า/ผู้ขาย | VCEDA | VCEDA | VCEDA | — | VCEDA | VCE | VCEDA | VCEDA | — | — | VCEDA | VCED | — | — | V |

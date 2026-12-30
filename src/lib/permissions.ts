@@ -203,6 +203,7 @@ export const SYSTEM_MODULES = [
   { group: 'Operations (ปฏิบัติการ)', key: 'waves', label: 'กลุ่มรอบการทำงาน (Waves)' },
   { group: 'Operations (ปฏิบัติการ)', key: 'assignments', label: 'การมอบหมายงาน (Assignments)' },
   { group: 'Operations (ปฏิบัติการ)', key: 'mobilization', label: 'การเตรียมส่งตัว (Mobilization)' },
+  { group: 'Operations (ปฏิบัติการ)', key: 'safety', label: 'งานด้านความปลอดภัย (Safety)' },
   {
     group: 'Operations (ปฏิบัติการ)',
     key: 'draft_invoices',
@@ -325,6 +326,9 @@ export function getOperationsOfficerModulePermission(moduleKey: ModuleKey): Modu
   if (moduleKey === 'waves' || moduleKey === 'assignments' || moduleKey === 'mobilization') {
     return { ...FULL_ACCESS };
   }
+  if (moduleKey === 'safety') {
+    return { view: true, create: true, edit: true, delete: false, approve: false };
+  }
   if (moduleKey === 'timesheets') {
     return { ...FULL_ACCESS };
   }
@@ -438,6 +442,9 @@ export function getPayrollOfficerModulePermission(moduleKey: ModuleKey): ModuleP
   if (moduleKey === 'waves' || moduleKey === 'assignments' || moduleKey === 'mobilization') {
     return { ...OFFICER_ACCESS };
   }
+  if (moduleKey === 'safety') {
+    return { ...NO_ACCESS };
+  }
   if (moduleKey === 'hr_hub' || moduleKey === 'labor_cost_contract_terms') {
     return { ...READ_ONLY };
   }
@@ -528,6 +535,9 @@ export function getAccountingOfficerModulePermission(moduleKey: ModuleKey): Modu
     moduleKey === 'draft_invoices'
   ) {
     return { ...ACCOUNTING_OFFICER_OPS_ACCESS };
+  }
+  if (moduleKey === 'safety') {
+    return { ...NO_ACCESS };
   }
   if (moduleKey === 'operations_petty_cash') {
     return { ...NO_ACCESS };
@@ -688,6 +698,24 @@ export function getPermissions(
   if (!MODULE_KEY_SET.has(moduleKey)) return clonePermission(NO_ACCESS);
 
   if (ADMIN_ONLY_MODULE_KEYS.has(moduleKey)) return clonePermission(NO_ACCESS);
+
+  /**
+   * งานเซฟตี้ — ตาม canUseSafetyWork / canApproveSafetyIncident
+   * เจ้าหน้าที่ปฏิบัติการดู สร้าง แก้ได้ แต่อนุมัติอุบัติเหตุไม่ได้
+   */
+  if (moduleKey === 'safety') {
+    if (isOperationsOfficer(u) || isOperationManager(u) || isHrManager(u)) {
+      const canApproveIncident = isOperationManager(u) || isHrManager(u);
+      return {
+        view: true,
+        create: true,
+        edit: true,
+        delete: false,
+        approve: canApproveIncident,
+      };
+    }
+    return clonePermission(NO_ACCESS);
+  }
 
   /** ผู้ถือกอง Petty Cash — เปิดเมนูลงรายการของตนเอง แม้บทบาทปกติไม่มีสิทธิ์นี้ */
   if (moduleKey === 'operations_petty_cash' && (u.pettyCashHolder || (u.pettyCashAccountIds?.length ?? 0) > 0)) {
@@ -1214,6 +1242,7 @@ export function getBaselineProfiles(): Partial<PermissionProfile>[] {
         ...accountingPerms,
         employee_self_profile: clonePermission({ ...READ_ONLY, create: true, edit: true }),
         operations_petty_cash: clonePermission(NO_ACCESS),
+        safety: clonePermission(NO_ACCESS),
       },
     },
     {

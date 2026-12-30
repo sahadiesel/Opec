@@ -143,6 +143,17 @@ export const MODULE_FIRESTORE_SPECS: ModuleFirestoreSpec[] = [
     ],
   },
   {
+    moduleKey: 'safety',
+    label: 'งานด้านความปลอดภัย',
+    domain: 'ops',
+    fnPrefix: 'Safety',
+    paths: [
+      { path: 'system/drug_test_panel', shape: 'crud' },
+      { path: 'safety_boarding_checks/{id}', shape: 'crud' },
+      { path: 'safety_incidents/{id}', shape: 'crud' },
+    ],
+  },
+  {
     moduleKey: 'draft_invoices',
     label: 'ใบแจ้งหนี้ (commercial invoice)',
     domain: 'ops',

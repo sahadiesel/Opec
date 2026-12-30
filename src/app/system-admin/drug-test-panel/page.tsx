@@ -11,7 +11,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { User, DrugTestPanelConfig, DrugTestPanelSubstance, SafetyProhibitedItem } from '@/lib/types';
 import { canEditSafetyPanelSubstances, canUseSafetyWork } from '@/lib/safety/access';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Plus, Trash2, FlaskConical, Save } from 'lucide-react';
+import { Loader2, Plus, Trash2, FlaskConical, Save, Pencil, X } from 'lucide-react';
 import { SafetyBackButton } from '@/components/safety/safety-back-button';
 import {
   DRUG_TEST_PANEL_DOC_PATH,
@@ -40,6 +40,7 @@ export default function DrugTestPanelSettingsPage() {
   const [minAlcoholInput, setMinAlcoholInput] = useState('0');
   const [maxAlcoholInput, setMaxAlcoholInput] = useState('0');
   const [isSaving, setIsSaving] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
 
   useEffect(() => {
     const s = localStorage.getItem('opsflow_user');
@@ -58,14 +59,14 @@ export default function DrugTestPanelSettingsPage() {
   );
   const { data: panelDoc, isLoading } = useDoc<DrugTestPanelConfig>(panelRef as any);
 
-  useEffect(() => {
-    if (panelDoc?.substances && Array.isArray(panelDoc.substances)) {
-      setRows(panelDoc.substances);
+  const applyPanelDoc = (docData: DrugTestPanelConfig | null | undefined) => {
+    if (docData?.substances && Array.isArray(docData.substances)) {
+      setRows(docData.substances);
     } else {
       setRows([]);
     }
-    setValidityDaysInput(String(resolveDrugTestValidityDays(panelDoc?.validityDays)));
-    const limits = resolveVitalThresholds(panelDoc);
+    setValidityDaysInput(String(resolveDrugTestValidityDays(docData?.validityDays)));
+    const limits = resolveVitalThresholds(docData);
     setMinTempInput(String(limits.minBodyTemperatureC));
     setMaxTempInput(String(limits.maxBodyTemperatureC));
     setMinSysInput(String(limits.minBloodPressureSystolic));
@@ -74,11 +75,17 @@ export default function DrugTestPanelSettingsPage() {
     setMaxDiaInput(String(limits.maxBloodPressureDiastolic));
     setMinAlcoholInput(String(limits.minAlcoholMgPercent));
     setMaxAlcoholInput(String(limits.maxAlcoholMgPercent));
-    setProhibitedRows(Array.isArray(panelDoc?.prohibitedItems) ? panelDoc.prohibitedItems : []);
-  }, [panelDoc]);
+    setProhibitedRows(Array.isArray(docData?.prohibitedItems) ? docData.prohibitedItems : []);
+  };
+
+  useEffect(() => {
+    if (isEditing) return;
+    applyPanelDoc(panelDoc);
+  }, [panelDoc, isEditing]);
 
   const canOpen = useMemo(() => canUseSafetyWork(currentUser), [currentUser]);
   const canEditSubstances = useMemo(() => canEditSafetyPanelSubstances(currentUser), [currentUser]);
+  const fieldsLocked = !canEditSubstances || !isEditing;
 
   const addRow = () => {
     const id =
@@ -91,7 +98,7 @@ export default function DrugTestPanelSettingsPage() {
   const removeRow = (id: string) => setRows((r) => r.filter((x) => x.id !== id));
 
   const handleSave = async () => {
-    if (!firestore || !currentUser) return;
+    if (!firestore || !currentUser || !canEditSubstances || !isEditing) return;
     const cleaned = rows
       .map((x) => ({ id: x.id, label: x.label.trim() }))
       .filter((x) => x.label.length > 0);
@@ -162,12 +169,18 @@ export default function DrugTestPanelSettingsPage() {
         { merge: true }
       );
       toast({ title: 'บันทึกแล้ว', description: 'แผงงานเซฟตี้ถูกอัปเดต' });
+      setIsEditing(false);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'บันทึกไม่สำเร็จ';
       toast({ variant: 'destructive', title: 'Error', description: msg });
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handleCancelEdit = () => {
+    applyPanelDoc(panelDoc);
+    setIsEditing(false);
   };
 
   if (isUserLoading || !currentUser) return null;
@@ -183,15 +196,37 @@ export default function DrugTestPanelSettingsPage() {
   return (
     <AppShell user={currentUser} onLogout={() => {}}>
       <div className="max-w-6xl mx-auto space-y-6">
-        <div>
-          <SafetyBackButton href="/safety" />
-          <h1 className="text-2xl font-bold text-primary flex items-center gap-2">
-            <FlaskConical className="h-7 w-7" />
-            ตั้งแผงงานเซฟตี้
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            กำหนดรายการสารที่ต้องตรวจ ระยะหมดอายุผลตรวจ และรายการสิ่งของต้องห้ามก่อนขึ้นเรือ
-          </p>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <SafetyBackButton href="/safety" />
+            <h1 className="text-2xl font-bold text-primary flex items-center gap-2">
+              <FlaskConical className="h-7 w-7" />
+              ตั้งแผงงานเซฟตี้
+            </h1>
+            <p className="text-muted-foreground mt-1">
+              กำหนดรายการสารที่ต้องตรวจ ระยะหมดอายุผลตรวจ และรายการสิ่งของต้องห้ามก่อนขึ้นเรือ
+              {canEditSubstances ? ' กดแก้ไขก่อน จึงจะเพิ่มรายการหรือเปลี่ยนตัวเลขได้' : ''}
+            </p>
+          </div>
+          {canEditSubstances && (
+            <div className="flex flex-wrap gap-2">
+              {isEditing ? (
+                <>
+                  <Button type="button" variant="outline" onClick={handleCancelEdit} disabled={isSaving} className="gap-2">
+                    <X className="h-4 w-4" /> ยกเลิก
+                  </Button>
+                  <Button type="button" onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
+                    {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                    บันทึก
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" onClick={() => setIsEditing(true)} disabled={isLoading} className="gap-2">
+                  <Pencil className="h-4 w-4" /> แก้ไข
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -217,27 +252,29 @@ export default function DrugTestPanelSettingsPage() {
                         <Label className="text-xs text-muted-foreground">ชื่อสาร #{idx + 1}</Label>
                         <Input
                           value={row.label}
-                          disabled={!canEditSubstances}
+                          disabled={fieldsLocked}
                           onChange={(e) =>
                             setRows((r) => r.map((x) => (x.id === row.id ? { ...x, label: e.target.value } : x)))
                           }
                           placeholder="เช่น Amphetamine, Cannabis, ฯลฯ"
                         />
                       </div>
-                      <Button type="button" variant="outline" size="icon" disabled={!canEditSubstances} onClick={() => removeRow(row.id)} className="shrink-0">
+                      <Button type="button" variant="outline" size="icon" disabled={fieldsLocked} onClick={() => removeRow(row.id)} className="shrink-0">
                         <Trash2 className="h-4 w-4 text-destructive" />
                       </Button>
                     </div>
                   ))}
                 </div>
                 <div className="flex flex-wrap gap-2 pt-2">
-                  <Button type="button" variant="outline" onClick={addRow} disabled={!canEditSubstances} className="gap-2">
+                  <Button type="button" variant="outline" onClick={addRow} disabled={fieldsLocked} className="gap-2">
                     <Plus className="h-4 w-4" /> เพิ่มสาร
                   </Button>
-                  <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
-                    {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                    บันทึกการตั้งค่า
-                  </Button>
+                  {isEditing && (
+                    <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
+                      {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                      บันทึกการตั้งค่า
+                    </Button>
+                  )}
                 </div>
               </>
             )}
@@ -262,14 +299,16 @@ export default function DrugTestPanelSettingsPage() {
                 max={DRUG_TEST_VALIDITY_DAYS_MAX}
                 step={1}
                 value={validityDaysInput}
-                disabled={!canEditSubstances}
+                disabled={fieldsLocked}
                 onChange={(e) => setValidityDaysInput(e.target.value)}
               />
             </div>
-            <Button type="button" onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
-              {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-              บันทึกการตั้งค่า
-            </Button>
+            {isEditing && (
+              <Button type="button" onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                บันทึกการตั้งค่า
+              </Button>
+            )}
           </CardContent>
         </Card>
         </div>
@@ -278,48 +317,50 @@ export default function DrugTestPanelSettingsPage() {
           <CardHeader>
             <CardTitle>เกณฑ์อุณหภูมิ ความดัน และแอลกอฮอล์</CardTitle>
             <CardDescription>
-              ไม่ผ่านเมื่อต่ำกว่าค่าต่ำสุด หรือถึงค่าสูงสุด แอลกอฮอล์ไม่ผ่านเมื่อเกินค่าสูงสุด ค่าที่กรอกได้คืออุณหภูมิ 34–42 °C ความดันตัวบน 60–250 ตัวล่าง 40–150 และแอลกอฮอล์ 0–500 mg%
+              ไม่ผ่านเมื่อต่ำกว่าค่าต่ำสุด หรือเกินค่าสูงสุด ค่าที่กรอกได้คืออุณหภูมิ 34–42 °C ความดันตัวบน 60–250 ตัวล่าง 40–150 และแอลกอฮอล์ 0–500 mg%
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <Label>อุณหภูมิต่ำสุดที่ผ่าน (°C)</Label>
-              <Input value={minTempInput} disabled={!canEditSubstances} onChange={(e) => setMinTempInput(e.target.value)} inputMode="decimal" />
+              <Label>อุณหภูมิต่ำสุด ไม่ผ่านเมื่อต่ำกว่า (°C)</Label>
+              <Input value={minTempInput} disabled={fieldsLocked} onChange={(e) => setMinTempInput(e.target.value)} inputMode="decimal" />
             </div>
             <div className="space-y-1">
-              <Label>อุณหภูมิสูงสุด ไม่ผ่านเมื่อถึง (°C)</Label>
-              <Input value={maxTempInput} disabled={!canEditSubstances} onChange={(e) => setMaxTempInput(e.target.value)} inputMode="decimal" />
+              <Label>อุณหภูมิสูงสุด ไม่ผ่านเมื่อเกิน (°C)</Label>
+              <Input value={maxTempInput} disabled={fieldsLocked} onChange={(e) => setMaxTempInput(e.target.value)} inputMode="decimal" />
             </div>
             <div className="space-y-1">
-              <Label>ความดันตัวบนต่ำสุดที่ผ่าน</Label>
-              <Input value={minSysInput} disabled={!canEditSubstances} onChange={(e) => setMinSysInput(e.target.value)} inputMode="numeric" />
+              <Label>ความดันตัวบนต่ำสุด ไม่ผ่านเมื่อต่ำกว่า</Label>
+              <Input value={minSysInput} disabled={fieldsLocked} onChange={(e) => setMinSysInput(e.target.value)} inputMode="numeric" />
             </div>
             <div className="space-y-1">
-              <Label>ความดันตัวบนสูงสุด ไม่ผ่านเมื่อถึง</Label>
-              <Input value={maxSysInput} disabled={!canEditSubstances} onChange={(e) => setMaxSysInput(e.target.value)} inputMode="numeric" />
+              <Label>ความดันตัวบนสูงสุด ไม่ผ่านเมื่อเกิน</Label>
+              <Input value={maxSysInput} disabled={fieldsLocked} onChange={(e) => setMaxSysInput(e.target.value)} inputMode="numeric" />
             </div>
             <div className="space-y-1">
-              <Label>ความดันตัวล่างต่ำสุดที่ผ่าน</Label>
-              <Input value={minDiaInput} disabled={!canEditSubstances} onChange={(e) => setMinDiaInput(e.target.value)} inputMode="numeric" />
+              <Label>ความดันตัวล่างต่ำสุด ไม่ผ่านเมื่อต่ำกว่า</Label>
+              <Input value={minDiaInput} disabled={fieldsLocked} onChange={(e) => setMinDiaInput(e.target.value)} inputMode="numeric" />
             </div>
             <div className="space-y-1">
-              <Label>ความดันตัวล่างสูงสุด ไม่ผ่านเมื่อถึง</Label>
-              <Input value={maxDiaInput} disabled={!canEditSubstances} onChange={(e) => setMaxDiaInput(e.target.value)} inputMode="numeric" />
+              <Label>ความดันตัวล่างสูงสุด ไม่ผ่านเมื่อเกิน</Label>
+              <Input value={maxDiaInput} disabled={fieldsLocked} onChange={(e) => setMaxDiaInput(e.target.value)} inputMode="numeric" />
             </div>
             <div className="space-y-1">
-              <Label>แอลกอฮอล์ต่ำสุดที่ผ่าน (mg%)</Label>
-              <Input value={minAlcoholInput} disabled={!canEditSubstances} onChange={(e) => setMinAlcoholInput(e.target.value)} inputMode="decimal" />
+              <Label>แอลกอฮอล์ต่ำสุด ไม่ผ่านเมื่อต่ำกว่า (mg%)</Label>
+              <Input value={minAlcoholInput} disabled={fieldsLocked} onChange={(e) => setMinAlcoholInput(e.target.value)} inputMode="decimal" />
             </div>
             <div className="space-y-1">
               <Label>แอลกอฮอล์สูงสุด ไม่ผ่านเมื่อเกิน (mg%)</Label>
-              <Input value={maxAlcoholInput} disabled={!canEditSubstances} onChange={(e) => setMaxAlcoholInput(e.target.value)} inputMode="decimal" />
+              <Input value={maxAlcoholInput} disabled={fieldsLocked} onChange={(e) => setMaxAlcoholInput(e.target.value)} inputMode="decimal" />
             </div>
-            <div className="sm:col-span-2">
-              <Button type="button" onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
-                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                บันทึกเกณฑ์
-              </Button>
-            </div>
+            {isEditing && (
+              <div className="sm:col-span-2">
+                <Button type="button" onClick={handleSave} disabled={isSaving || isLoading} className="gap-2">
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  บันทึกเกณฑ์
+                </Button>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -341,6 +382,7 @@ export default function DrugTestPanelSettingsPage() {
                     </Label>
                     <Input
                       value={row.label}
+                      disabled={fieldsLocked}
                       onChange={(e) =>
                         setProhibitedRows((r) => r.map((x) => (x.id === row.id ? { ...x, label: e.target.value } : x)))
                       }
@@ -351,6 +393,7 @@ export default function DrugTestPanelSettingsPage() {
                     <Label className="text-xs text-muted-foreground">รายละเอียด</Label>
                     <Input
                       value={row.details || ''}
+                      disabled={fieldsLocked}
                       onChange={(e) =>
                         setProhibitedRows((r) => r.map((x) => (x.id === row.id ? { ...x, details: e.target.value } : x)))
                       }
@@ -361,6 +404,7 @@ export default function DrugTestPanelSettingsPage() {
                     type="button"
                     variant="outline"
                     size="icon"
+                    disabled={fieldsLocked}
                     onClick={() => setProhibitedRows((r) => r.filter((x) => x.id !== row.id))}
                     className="shrink-0"
                   >
@@ -374,6 +418,7 @@ export default function DrugTestPanelSettingsPage() {
                 type="button"
                 variant="outline"
                 className="gap-2"
+                disabled={fieldsLocked}
                 onClick={() => {
                   const id =
                     typeof crypto !== 'undefined' && crypto.randomUUID
@@ -388,6 +433,7 @@ export default function DrugTestPanelSettingsPage() {
                 type="button"
                 variant="outline"
                 className="gap-2"
+                disabled={fieldsLocked}
                 onClick={() => {
                   const id =
                     typeof crypto !== 'undefined' && crypto.randomUUID
@@ -398,10 +444,12 @@ export default function DrugTestPanelSettingsPage() {
               >
                 <Plus className="h-4 w-4" /> เพิ่มรายการยา
               </Button>
-              <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
-                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                บันทึกการตั้งค่า
-              </Button>
+              {isEditing && (
+                <Button type="button" onClick={handleSave} disabled={isSaving} className="gap-2">
+                  {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  บันทึกการตั้งค่า
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>

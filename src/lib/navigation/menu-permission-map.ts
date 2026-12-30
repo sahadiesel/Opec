@@ -7,7 +7,9 @@
  * รายการนี้สะท้อนโครงสร้างใน `src/components/layout/sidebar-nav.tsx`
  */
 
+import type { ModulePermission, User } from '@/lib/types';
 import type { ModuleKey } from '@/lib/permissions';
+import { canManageEquipmentRentalContracts, getPermissions, NO_ACCESS } from '@/lib/permissions';
 
 export interface MenuPermissionItem {
   /** Module key ที่ใช้ดึงสิทธิ์ผ่าน `getPermissions()` */
@@ -29,6 +31,24 @@ export interface MenuPermissionGroup {
   items: MenuPermissionItem[];
   /** กลุ่ม HR ที่ประกอบใน sidebar จาก hr-nav-items — สคริปต์เทียบเมทริกซ์ใช้ข้ามรายการขาย */
   hrStructured?: boolean;
+}
+
+export function menuPermissionCellKey(item: MenuPermissionItem): string {
+  if (item.path === '/rent-contracts') return 'rent_contracts';
+  return item.moduleKey;
+}
+
+export function getMenuItemBaselinePermission(user: User, item: MenuPermissionItem): ModulePermission {
+  if (item.path === '/rent-contracts') {
+    const contracts = getPermissions(user, 'main_contracts', null);
+    if (canManageEquipmentRentalContracts(user)) {
+      if (contracts.view) return contracts;
+      return { view: true, create: true, edit: true, delete: false, approve: false };
+    }
+    if (contracts.view) return contracts;
+    return { ...NO_ACCESS };
+  }
+  return getPermissions(user, item.moduleKey, null);
 }
 
 export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
@@ -82,24 +102,32 @@ export const MENU_PERMISSION_GROUPS: MenuPermissionGroup[] = [
     items: [
       {
         moduleKey: 'waves',
-        label: 'การจัดการ Manpower (Waves / Assignments)',
+        label: 'คิวเติมโควต้า (PO Active)',
         path: '/po-active-quota-queue',
-        note: 'รวม PO Active, assignments, mobilization',
+      },
+      { moduleKey: 'assignments', label: 'การมอบหมายงาน (Assignments)', path: '/assignments' },
+      { moduleKey: 'mobilization', label: 'การเตรียมส่งตัว (Mobilization)', path: '/mobilization' },
+      {
+        moduleKey: 'safety',
+        label: 'งานด้านความปลอดภัย',
+        path: '/safety',
+        note: 'ตรวจก่อนขึ้นเรือ รายงานอุบัติเหตุ ตั้งแผงงานเซฟตี้ · อนุมัติอุบัติเหตุเฉพาะผู้จัดการ/แอดมิน · เจ้าหน้าที่ปฏิบัติการแก้แผงได้',
       },
       {
         moduleKey: 'store_inventory',
-        label: 'การจัดการคลังสินค้า/เอกสาร (Store & Vendor)',
+        label: 'คลังอุปกรณ์ (Store)',
         path: '/store',
-        note: 'รวม vendors, PR, purchases, vendor bills, หัก ณ ที่จ่ายคู่ค้า',
+        note: 'รวมใบเซอร์อุปกรณ์/PPE ใกล้หมดอายุ และคำขออนุมัติสั่งซื้อ',
       },
-      {
-        moduleKey: 'mobilization',
-        label: 'งานด้านความปลอดภัย',
-        path: '/safety',
-        note: 'รวมแดชบอร์ดเซฟตี้ ตรวจก่อนขึ้นเรือ รายงานและอนุมัติอุบัติเหตุ ตั้งแผงงานเซฟตี้',
-      },
+      { moduleKey: 'vendors', label: 'คู่ค้า/ผู้ขาย (Vendors)', path: '/vendors' },
+      { moduleKey: 'purchases', label: 'ใบสั่งซื้อ (Purchases)', path: '/purchases' },
       { moduleKey: 'draft_invoices', label: 'การออกใบแจ้งหนี้ (Invoice)', path: '/draft-invoices' },
-      { moduleKey: 'operations_petty_cash', label: 'Petty Cash — เบิกหน้างาน', path: '/operations/petty-cash' },
+      {
+        moduleKey: 'operations_petty_cash',
+        label: 'Petty Cash — เบิกหน้างาน',
+        path: '/operations/petty-cash',
+        note: 'ผู้จัดการปฏิบัติการและผู้ถือกองที่ถูกกำหนดบนบัญชี',
+      },
     ],
   },
   {

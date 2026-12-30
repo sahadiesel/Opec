@@ -77,6 +77,8 @@ import { ACTIVE_BUSINESS_ROLE_KEYS, ROLE_CATALOG } from '@/lib/roles/role-catalo
 import { getPermissions } from '@/lib/permissions';
 import {
   MENU_PERMISSION_GROUPS,
+  getMenuItemBaselinePermission,
+  menuPermissionCellKey,
   type MenuPermissionGroup,
   type MenuPermissionItem,
 } from '@/lib/navigation/menu-permission-map';
@@ -331,9 +333,6 @@ export default function MenuPermissionMatrixPage() {
    */
   const baselineMatrix = useMemo(() => {
     const allModuleKeys = new Set<string>();
-    for (const grp of MENU_PERMISSION_GROUPS) {
-      for (const item of grp.items) allModuleKeys.add(item.moduleKey);
-    }
     for (const spec of MODULE_FIRESTORE_SPECS) allModuleKeys.add(spec.moduleKey);
 
     const out: Record<string, Record<string, CapabilityCell>> = {};
@@ -342,6 +341,11 @@ export default function MenuPermissionMatrixPage() {
       const row: Record<string, CapabilityCell> = {};
       for (const mk of allModuleKeys) {
         row[mk] = toCell(getPermissions(u, mk, null));
+      }
+      for (const grp of MENU_PERMISSION_GROUPS) {
+        for (const item of grp.items) {
+          row[menuPermissionCellKey(item)] = toCell(getMenuItemBaselinePermission(u, item));
+        }
       }
       out[rk] = row;
     }
@@ -940,13 +944,14 @@ function MultiRoleGroupView({
                   </td>
                   {rolesByHeader.flatMap(([, roles]) =>
                     roles.map((rk) => {
-                      const baseline = baselineMatrix[rk]?.[item.moduleKey];
-                      if (!baseline) return <td key={rk + item.moduleKey} className="p-2 border-b border-r">—</td>;
-                      const effective = matrixApi.effective(rk, item.moduleKey, baseline);
-                      const isOverridden = matrixApi.hasOverrideAt(rk, item.moduleKey);
+                      const cellKey = menuPermissionCellKey(item);
+                      const baseline = baselineMatrix[rk]?.[cellKey];
+                      if (!baseline) return <td key={rk + cellKey} className="p-2 border-b border-r">—</td>;
+                      const effective = matrixApi.effective(rk, cellKey, baseline);
+                      const isOverridden = matrixApi.hasOverrideAt(rk, cellKey);
                       return (
                         <td
-                          key={rk + item.moduleKey}
+                          key={rk + cellKey}
                           className={cn(
                             'p-2 border-b border-r align-top',
                             isOverridden && 'bg-amber-50'
@@ -987,12 +992,12 @@ function SingleRoleGroupView({
   const header = ROLE_TO_GROUP_HEADER[roleKey];
 
   const totalGranted = group.items.filter((i) => {
-    const baseline = baselineMatrix[roleKey]?.[i.moduleKey];
+    const baseline = baselineMatrix[roleKey]?.[menuPermissionCellKey(i)];
     if (!baseline) return false;
-    return matrixApi.effective(roleKey, i.moduleKey, baseline).view;
+    return matrixApi.effective(roleKey, menuPermissionCellKey(i), baseline).view;
   }).length;
 
-  const overrideCount = group.items.filter((i) => matrixApi.hasOverrideAt(roleKey, i.moduleKey)).length;
+  const overrideCount = group.items.filter((i) => matrixApi.hasOverrideAt(roleKey, menuPermissionCellKey(i))).length;
 
   return (
     <Card className="shadow-sm">
@@ -1030,11 +1035,12 @@ function SingleRoleGroupView({
       <CardContent>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {group.items.map((item) => {
-            const baseline = baselineMatrix[roleKey]?.[item.moduleKey];
+            const cellKey = menuPermissionCellKey(item);
+            const baseline = baselineMatrix[roleKey]?.[cellKey];
             if (!baseline) return null;
-            const effective = matrixApi.effective(roleKey, item.moduleKey, baseline);
+            const effective = matrixApi.effective(roleKey, cellKey, baseline);
             const isGranted = effective.view;
-            const isOverridden = matrixApi.hasOverrideAt(roleKey, item.moduleKey);
+            const isOverridden = matrixApi.hasOverrideAt(roleKey, cellKey);
             return (
               <div
                 key={item.moduleKey + (item.path ?? '')}
@@ -1054,7 +1060,7 @@ function SingleRoleGroupView({
                       <button
                         type="button"
                         className="text-[10px] text-amber-700 underline hover:text-amber-900"
-                        onClick={() => matrixApi.resetCell(roleKey, item.moduleKey)}
+                        onClick={() => matrixApi.resetCell(roleKey, cellKey)}
                       >
                         คืน baseline เมนูนี้
                       </button>
@@ -1065,7 +1071,7 @@ function SingleRoleGroupView({
                   cell={effective}
                   baseline={baseline}
                   editable={editable}
-                  onToggle={(cap) => matrixApi.toggle(roleKey, item.moduleKey, cap, baseline)}
+                  onToggle={(cap) => matrixApi.toggle(roleKey, cellKey, cap, baseline)}
                 />
               </div>
             );

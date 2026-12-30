@@ -102,7 +102,7 @@ export function resolveVitalThresholds(panel?: VitalPanelFields | null): VitalTh
 }
 
 export function vitalThresholdMessageTh(limits: VitalThresholds): string {
-  return `ไม่ผ่านเมื่ออุณหภูมิต่ำกว่า ${limits.minBodyTemperatureC} หรือถึง ${limits.maxBodyTemperatureC} °C, ความดันตัวบนต่ำกว่า ${limits.minBloodPressureSystolic} หรือถึง ${limits.maxBloodPressureSystolic}, ความดันตัวล่างต่ำกว่า ${limits.minBloodPressureDiastolic} หรือถึง ${limits.maxBloodPressureDiastolic} หรือแอลกอฮอล์เกิน ${limits.maxAlcoholMgPercent} mg%`;
+  return `ไม่ผ่านเมื่ออุณหภูมิต่ำกว่า ${limits.minBodyTemperatureC} หรือเกิน ${limits.maxBodyTemperatureC} °C, ความดันตัวบนต่ำกว่า ${limits.minBloodPressureSystolic} หรือเกิน ${limits.maxBloodPressureSystolic}, ความดันตัวล่างต่ำกว่า ${limits.minBloodPressureDiastolic} หรือเกิน ${limits.maxBloodPressureDiastolic} หรือแอลกอฮอล์เกิน ${limits.maxAlcoholMgPercent} mg%`;
 }
 
 export function vitalInputRangeMessageTh(): string {
@@ -155,9 +155,9 @@ export function drugTestVitalsPass(
   const dia = test.bloodPressureDiastolic;
   const alc = test.alcoholMgPercent;
   if (temp == null && sys == null && dia == null && alc == null) return true;
-  if (temp != null && (temp < limits.minBodyTemperatureC || temp >= limits.maxBodyTemperatureC)) return false;
-  if (sys != null && (sys < limits.minBloodPressureSystolic || sys >= limits.maxBloodPressureSystolic)) return false;
-  if (dia != null && (dia < limits.minBloodPressureDiastolic || dia >= limits.maxBloodPressureDiastolic)) return false;
+  if (temp != null && (temp < limits.minBodyTemperatureC || temp > limits.maxBodyTemperatureC)) return false;
+  if (sys != null && (sys < limits.minBloodPressureSystolic || sys > limits.maxBloodPressureSystolic)) return false;
+  if (dia != null && (dia < limits.minBloodPressureDiastolic || dia > limits.maxBloodPressureDiastolic)) return false;
   if (alc != null && (alc < limits.minAlcoholMgPercent || alc > limits.maxAlcoholMgPercent)) return false;
   return true;
 }

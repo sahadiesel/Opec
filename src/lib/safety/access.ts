@@ -22,8 +22,7 @@ export function canApproveSafetyIncident(user: User | null | undefined): boolean
 }
 
 export function canEditSafetyPanelSubstances(user: User | null | undefined): boolean {
-  if (!user) return false;
-  return isSystemAdmin(user) || isSimpleAdmin(user);
+  return canUseSafetyWork(user);
 }
 
 export function canDeleteSafetyRecord(user: User | null | undefined): boolean {

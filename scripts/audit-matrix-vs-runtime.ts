@@ -4,6 +4,7 @@
  */
 import { getFieldsForBusinessRole } from '../src/lib/auth-mapping';
 import { getPermissions, getBaselineProfiles } from '../src/lib/permissions';
+import { getMenuItemBaselinePermission } from '../src/lib/navigation/menu-permission-map';
 import { ACTIVE_BUSINESS_ROLE_KEYS, ROLE_CATALOG } from '../src/lib/roles/role-catalog';
 import { MENU_PERMISSION_GROUPS } from '../src/lib/navigation/menu-permission-map';
 import { userMayAccessPath } from '../src/lib/navigation/nav-access';
@@ -105,7 +106,7 @@ function main() {
     for (const group of MENU_PERMISSION_GROUPS) {
       if (sidebarHidesCommercialGroup(user) && group.label.startsWith('งานขายและสัญญา')) {
         for (const item of group.items) {
-          const matrixView = getPermissions(user, item.moduleKey, null).view;
+          const matrixView = getMenuItemBaselinePermission(user, item).view;
           if (matrixView) {
             mismatches.push({
               role: roleKey,
@@ -119,7 +120,7 @@ function main() {
 
       if (minimalNav === 'timekeeper' && !group.label.startsWith('ลงเวลา')) {
         for (const item of group.items) {
-          const matrixView = getPermissions(user, item.moduleKey, null).view;
+          const matrixView = getMenuItemBaselinePermission(user, item).view;
           if (matrixView && canSeeMenuGroup(user, group.audience)) {
             mismatches.push({
               role: roleKey,
@@ -141,7 +142,7 @@ function main() {
         ]);
         if (group.hrStructured || group.label.startsWith('งานขายและสัญญา')) {
           for (const item of group.items) {
-            const matrixView = getPermissions(user, item.moduleKey, null).view;
+            const matrixView = getMenuItemBaselinePermission(user, item).view;
             if (matrixView) {
               mismatches.push({
                 role: roleKey,
@@ -155,7 +156,7 @@ function main() {
         if (group.label.startsWith('งานปฏิบัติการ')) {
           for (const item of group.items) {
             if (!storeVisibleModules.has(item.moduleKey)) {
-              const matrixView = getPermissions(user, item.moduleKey, null).view;
+              const matrixView = getMenuItemBaselinePermission(user, item).view;
               if (matrixView) {
                 mismatches.push({
                   role: roleKey,
@@ -171,7 +172,7 @@ function main() {
       if (!canSeeMenuGroup(user, group.audience)) continue;
 
       for (const item of group.items) {
-        const matrixView = getPermissions(user, item.moduleKey, null).view;
+        const matrixView = getMenuItemBaselinePermission(user, item).view;
         const path = item.path ?? '/';
         const pathOk = userMayAccessPath(user, null, path);
 
